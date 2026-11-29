@@ -44,6 +44,8 @@ class AgentStorage internal constructor(context: Context, private val key: () ->
             managementKey = readSecret("encrypted_management_key", "management_key_iv"),
             activityManagementKey = readSecret("encrypted_activity_management_key", "activity_management_key_iv"),
             openAiKey = readSecret("encrypted_openai_key", "openai_key_iv"),
+            modelProviders = decodeProviderKeys(readSecret("encrypted_model_provider_keys", "model_provider_keys_iv"),
+                saved.modelProviders),
             workspaceKeys = readSecret("encrypted_workspace_keys", "workspace_keys_iv").takeIf { it.isNotBlank() }
                 ?.let { json.decodeFromString<Map<String, String>>(it) }.orEmpty())
     }
@@ -73,13 +75,15 @@ class AgentStorage internal constructor(context: Context, private val key: () ->
     }
 
     fun saveConfig(config: AgentConfig) {
-        val clean = config.copy(apiKey = "", mcpToken = "", managementKey = "", openAiKey = "", workspaceKeys = emptyMap())
+        val clean = config.copy(apiKey = "", mcpToken = "", managementKey = "", openAiKey = "", workspaceKeys = emptyMap(),
+            modelProviders = config.modelProviders.map { it.copy(apiKey = "") })
         val edit = prefs.edit().putString("config", json.encodeToString(AgentConfig.serializer(), clean))
         putSecret(edit, "encrypted_key", "key_iv", config.apiKey)
         putSecret(edit, "encrypted_mcp_token", "mcp_token_iv", config.mcpToken)
         putSecret(edit, "encrypted_management_key", "management_key_iv", config.managementKey)
         putSecret(edit, "encrypted_activity_management_key", "activity_management_key_iv", config.activityManagementKey)
         putSecret(edit, "encrypted_openai_key", "openai_key_iv", config.openAiKey)
+        putSecret(edit, "encrypted_model_provider_keys", "model_provider_keys_iv", encodeProviderKeys(config.modelProviders))
         putSecret(edit, "encrypted_workspace_keys", "workspace_keys_iv",
             if (config.workspaceKeys.isEmpty()) "" else json.encodeToString(config.workspaceKeys))
         if (!edit.commit()) throw IOException("Android could not save settings.")
