@@ -168,7 +168,9 @@ class ModerationReportUiTest {
             assertEquals("Harassment", json.getString("reason"))
             assertTrue(vm.reportMessage == null || vm.reportMessage == "Report submitted. Thank you.")
 
-            composeRule.onNodeWithContentDescription("Settings").performClick()
+            // Settings now sits in the slim top bar's More options menu.
+            composeRule.onNodeWithContentDescription("More options").performClick()
+            composeRule.onNodeWithText("Settings").performClick()
             composeRule.onNodeWithText("Settings").assertIsDisplayed()
             composeRule.onAllNodesWithText("Providers").assertCountEquals(0)
         }

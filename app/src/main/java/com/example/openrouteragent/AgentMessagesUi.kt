@@ -150,23 +150,8 @@ internal fun AgentResponseCard(
                 CopyableText(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.tertiary)
             }
 
-            // Optional collapsible reasoning summary
-            if (entry.toolActivity.isNotEmpty()) {
-                var showToolActivity by rememberSaveable { mutableStateOf(false) }
-                TextButton(onClick = { showToolActivity = !showToolActivity }) {
-                    Text(if (showToolActivity) "Hide tool activity" else "Tool activity")
-                }
-                if (showToolActivity) entry.toolActivity.forEach { ToolActivityRow(it) }
-            }
-            if (showReasoning && !entry.reasoningSummary.isNullOrBlank()) {
-                CollapsibleReasoningBox(entry.reasoningSummary)
-            }
-
-            // Hosted Linux sandbox runs stay folded into one row, like sources, so they never crowd out the reply.
-            SandboxRunsDisclosure(entry.shellSteps, onFileClick)
-
-            // Searches and sources stay folded into one row so they never crowd out the reply.
-            SourcesDisclosure(entry.citations, entry.searchQueries)
+            // Reasoning, tool activity, sandbox runs and sources share one folded row, so they never crowd out the reply.
+            ReplyDetailsDisclosure(entry, showReasoning, onFileClick)
 
             // Footer with usage metadata, Copy reply (when safe), and Report button on every AI bubble
             HorizontalDivider(

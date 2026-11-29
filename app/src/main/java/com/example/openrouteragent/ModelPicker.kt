@@ -50,6 +50,8 @@ internal fun ModelPicker(
     routedPrice: (suspend (String) -> String?)? = null,
     /** The workspace whose provider and model rules filter the list, if any. */
     workspaceName: String? = null,
+    /** Opens the API keys page, so a key can be added or changed from where models are chosen; null hides it. */
+    onOpenKeys: (() -> Unit)? = null,
     onSelect: (CatalogModel) -> Unit,
 ) {
     var query by rememberSaveable { mutableStateOf("") }
@@ -62,7 +64,12 @@ internal fun ModelPicker(
     }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("OpenRouter models") },
+        title = {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("OpenRouter models", Modifier.weight(1f))
+                onOpenKeys?.let { SymbolAction("API key", StudioSymbols.Key, it) }
+            }
+        },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 CopyableOutlinedTextField(query, { query = it }, label = { Text("Search models") },

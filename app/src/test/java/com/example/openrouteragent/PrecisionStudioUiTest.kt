@@ -168,7 +168,7 @@ class PrecisionStudioUiTest {
         composeRule.setContent {
             OpenRouterAgentTheme(darkTheme = false) {
                 androidx.compose.foundation.layout.Column {
-                    ChatToolsActions(expanded = false, onToggle = {}, attachmentCount = 0)
+                    ToolHubHeaderActions()
                     AgentInputBar(
                         value = "Run check",
                         onValueChange = {},
@@ -214,7 +214,7 @@ class PrecisionStudioUiTest {
         composeRule.setContent {
             OpenRouterAgentTheme(darkTheme = false) {
                 Column {
-                    ChatToolsActions(expanded = false, onToggle = {}, attachmentCount = 0)
+                    ToolHubHeaderActions()
                     Box(Modifier.weight(1f)) {
                         EmptyAgentState(hasApiKey = true, onOpenSettings = {}, onSelectPrompt = { selectedPrompt = it })
                     }
@@ -304,14 +304,15 @@ class PrecisionStudioUiTest {
         composeRule.onNodeWithContentDescription("Reply cost").performScrollTo().performClick()
         composeRule.onNodeWithText("Model: anthropic/claude-3.7-sonnet").performScrollTo().assertIsDisplayed()
 
+        // Reasoning and sandbox runs share one folded row until it is opened.
+        composeRule.onAllNodesWithText("Sandbox run 1").assertCountEquals(0)
+        composeRule.onAllNodesWithText("Reasoning").assertCountEquals(0)
+        composeRule.onNodeWithText("Reasoning · 2 sandbox runs · 1 failed · 1 file").performScrollTo().performClick()
+        composeRule.waitForIdle()
+
         // Expand reasoning rail
         composeRule.onNodeWithText("Reasoning").performScrollTo().performClick()
         composeRule.onNodeWithText("Checked distribution parameters.").performScrollTo().assertIsDisplayed()
-
-        // Sandbox runs are folded into one row until it is opened.
-        composeRule.onAllNodesWithText("Sandbox run 1").assertCountEquals(0)
-        composeRule.onNodeWithText("2 sandbox runs · 1 failed · 1 file").performScrollTo().performClick()
-        composeRule.waitForIdle()
 
         // Expand sandbox terminal cards and click file chip
         composeRule.onNodeWithText("Sandbox run 1").performScrollTo().performClick()

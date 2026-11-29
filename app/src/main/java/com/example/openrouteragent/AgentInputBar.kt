@@ -22,6 +22,10 @@ import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -78,6 +82,8 @@ internal fun AgentInputBar(
      */
     acceptsInputWhileRunning: Boolean = false,
     sendWhileRunning: Boolean = false,
+    /** Opens the toolbox: tools, skills, subagents, mini apps and the other places. Null hides the button. */
+    onOpenTools: (() -> Unit)? = null,
 ) {
     val showLabels = LocalControlLabels.current.visible
     Surface(color = MaterialTheme.colorScheme.surfaceContainer, modifier = Modifier.fillMaxWidth()) {
@@ -149,6 +155,21 @@ internal fun AgentInputBar(
                                     modifier = Modifier.heightIn(min = 48.dp),
                                 )
                             }
+                        }
+                    }
+                }
+                if (onOpenTools != null) {
+                    // Stays usable during a run: files and mini apps can be opened while the agent works.
+                    ControlTooltip("Tools & apps", enabled = !showLabels) {
+                        FilledTonalButton(
+                            onClick = onOpenTools,
+                            enabled = !isLoading,
+                            contentPadding = PaddingValues(horizontal = if (showLabels) 14.dp else 12.dp),
+                            modifier = Modifier.heightIn(min = 48.dp).padding(vertical = 4.dp)
+                                .semantics { contentDescription = "Tools & apps" },
+                        ) {
+                            Icon(StudioSymbols.Toolbox, contentDescription = null, modifier = Modifier.size(20.dp))
+                            if (showLabels) Text("Tools", modifier = Modifier.padding(start = 6.dp))
                         }
                     }
                 }

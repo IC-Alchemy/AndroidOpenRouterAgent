@@ -172,6 +172,14 @@ internal object StudioSymbols {
     val Video = symbol("Video", "M3 6 H15 V18 H3 Z M15 10 L21 7 V17 L15 14")
     val Audio = symbol("Audio", "M9 18 V5 L20 3 V16 M9 18 A3 3 0 1 1 3 18 A3 3 0 1 1 9 18 M20 16 A3 3 0 1 1 14 16 " +
         "A3 3 0 1 1 20 16")
+    /** The toolbox that opens tools, skills, subagents, mini apps and the other places from one screen. */
+    val Toolbox = symbol("Tools and apps", "M3 9 H21 V20 H3 Z M8 9 V5 H16 V9 M3 14 H21 M10 12.5 V15.5 H14 V12.5")
+    val Key = symbol("Key", "M3.5 12 A4 4 0 1 0 11.5 12 A4 4 0 1 0 3.5 12 M11.5 12 H21 M17.5 12 V15.5 M21 12 V14.5")
+    val Tools = symbol("Tools", "M14.5 3.5 A5 5 0 0 0 10.5 10 L3.5 17 L7 20.5 L14 13.5 A5 5 0 0 0 20.5 9.5 L17.5 12.5 " +
+        "L13.5 11.5 L12.5 7.5 Z")
+    val Skills = symbol("Skills", "M3 5 H9 A3 3 0 0 1 12 8 V20 A2 2 0 0 0 10 18 H3 Z M21 5 H15 A3 3 0 0 0 12 8 V20 " +
+        "A2 2 0 0 1 14 18 H21 Z")
+    val Guide = symbol("Guide", "M3 12 A9 9 0 1 0 21 12 A9 9 0 1 0 3 12 M9.5 9.5 A2.5 2.5 0 1 1 12 12 V14 M12 17 V17.2")
     val NewMiniApp = symbol("Create mini app", "M4 4 H10 V10 H4 Z M4 14 H10 V20 H4 Z M14 14 H20 V20 H14 Z M14 7 H20 M17 4 V10")
 
     val Attach = symbol("Attach", "M16 7 V16 A4 4 0 0 1 8 16 V6 A2.5 2.5 0 0 1 13 6 V15 A1 1 0 0 1 11 15 V8")
