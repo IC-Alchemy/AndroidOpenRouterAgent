@@ -50,6 +50,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
@@ -65,7 +66,6 @@ import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
 import java.time.format.TextStyle
-import java.util.Locale
 import kotlin.math.roundToInt
 
 private enum class UsageView(val label: String) {
@@ -275,13 +275,14 @@ private fun UsageCalendar(
     onSelect: (Int) -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
+    val locale = LocalConfiguration.current.locales[0]
     val peak = daily.maxOf { metric.value(it.second) }.takeIf { it > 0 } ?: 1.0
     val first = daily.first().first
     val calendarStart = first.minusDays((first.dayOfWeek.value - 1).toLong())
     val totalCells = first.dayOfWeek.value - 1 + daily.size
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         DayOfWeek.values().forEach { day ->
-            Text(day.getDisplayName(TextStyle.NARROW, Locale.getDefault()), Modifier.weight(1f),
+            Text(day.getDisplayName(TextStyle.NARROW, locale), Modifier.weight(1f),
                 textAlign = TextAlign.Center, style = MaterialTheme.typography.labelSmall)
         }
     }

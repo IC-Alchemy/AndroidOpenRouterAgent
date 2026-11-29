@@ -150,36 +150,15 @@ internal fun AgentResponseCard(
                 CopyableText(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.tertiary)
             }
 
-            // Optional collapsible reasoning summary
-            if (entry.toolActivity.isNotEmpty()) {
-                var showToolActivity by rememberSaveable { mutableStateOf(false) }
-                TextButton(onClick = { showToolActivity = !showToolActivity }) {
-                    Text(if (showToolActivity) "Hide tool activity" else "Tool activity")
-                }
-                if (showToolActivity) entry.toolActivity.forEach { ToolActivityRow(it) }
-            }
-            if (showReasoning && !entry.reasoningSummary.isNullOrBlank()) {
-                CollapsibleReasoningBox(entry.reasoningSummary)
-            }
-
-            // Hosted Linux Sandbox Execution Cards
-            entry.shellSteps.forEachIndexed { idx, step ->
-                SandboxTerminalCard(
-                    stepIndex = idx + 1,
-                    step = step,
-                    onFileClick = onFileClick
-                )
-            }
-
-            // Searches and sources stay folded into one row so they never crowd out the reply.
-            SourcesDisclosure(entry.citations, entry.searchQueries)
+            // Reasoning, tool activity, sandbox runs and sources share one folded row, so they never crowd out the reply.
+            ReplyDetailsDisclosure(entry, showReasoning, onFileClick)
 
             // Footer with usage metadata, Copy reply (when safe), and Report button on every AI bubble
             HorizontalDivider(
                 thickness = StudioHairlineWidth,
                 color = MaterialTheme.colorScheme.outlineVariant,
             )
-            val usageDetails = replyUsageDetails(entry.modelUsed, entry.usage)
+            val usageDetails = replyUsageDetails(entry.modelUsed, entry.usage, entry.tokensPerSecond)
             var showUsageDetails by rememberSaveable(entry.id) { mutableStateOf(false) }
             val footerTextColor = if (isWarningCard) MaterialTheme.colorScheme.onErrorContainer
                 else MaterialTheme.colorScheme.onSurfaceVariant
@@ -192,7 +171,7 @@ internal fun AgentResponseCard(
                     // Unweighted actions are measured first, so the cost line takes what's left
                     // and never pushes the buttons off a narrow phone.
                     ReplyUsageToggle(
-                        summary = replyUsageSummary(entry.usage),
+                        summary = replyUsageSummary(entry.usage, entry.tokensPerSecond),
                         expanded = showUsageDetails,
                         color = footerTextColor,
                         onToggle = { showUsageDetails = !showUsageDetails },

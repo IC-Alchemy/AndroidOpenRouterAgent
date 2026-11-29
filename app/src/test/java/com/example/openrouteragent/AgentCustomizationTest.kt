@@ -43,6 +43,57 @@ class AgentCustomizationTest {
     }
 
     @Test
+    fun toolsThatAreOffOrBrokenNeverBlockARun() {
+        val good = CustomAgentTool(name = "safe_tool", description = "Format a response", value = "{{title}}",
+            schema = """{"type":"object","properties":{"title":{"type":"string"}}}""")
+        val broken = CustomAgentTool(name = "half_done", description = "Half done", value = "x", handler = "http_post")
+        val duplicate = good.copy(id = "other")
+        val config = AgentConfig(customTools = listOf(good, broken, duplicate, good.copy(id = "off", name = "off_tool", enabled = false)))
+        assertNull(config.settingsError())
+        assertEquals(listOf(good), config.usableCustomTools())
+        assertEquals(listOf("half_done", "safe_tool"), config.skippedCustomTools().map { it.name })
+        assertTrue(skippedToolsNotice(config.skippedCustomTools())!!.contains("half_done"))
+        assertNull(skippedToolsNotice(emptyList()))
+        val off = AgentConfig(enableShellSandbox = false, enableWebSearch = false, enableDateTime = false,
+            webFetch = false, deviceTools = false, imageGeneration = false, advisorTool = false, fusionTool = false,
+            modelSearchTool = false, decisionsTool = false, enableWorkspaceFiles = false, extraToolsJson = "",
+            customTools = listOf(good.copy(enabled = false), broken))
+        assertFalse(off.agentToolsEnabled())
+        assertTrue(off.copy(customTools = listOf(good)).agentToolsEnabled())
+    }
+
+    @Test
+    fun templatePlaceholdersMustBeSchemaProperties() {
+        val tool = CustomAgentTool(name = "note", description = "Note", value = "Note {{ id }} by {{author}}",
+            schema = """{"type":"object","properties":{"id":{"type":"number"}}}""")
+        assertNull(tool.problem())
+        assertEquals(listOf("author"), tool.unknownPlaceholders())
+        assertTrue(tool.saveProblem()!!.contains("{{author}}"))
+        assertNull(tool.copy(value = "Note {{id}}").saveProblem())
+        assertNotNull(tool.copy(handler = "unknown").problem())
+    }
+
+    @Test
+    fun placeholderPatternEscapesBothBracesForAndroid() {
+        // Android's ICU regex engine rejects a bare "}" (the desktop JVM accepts it), which closed the app on launch.
+        assertTrue(templatePlaceholder.pattern.endsWith("\\}\\}"))
+        assertEquals(listOf("a", "b"), templatePlaceholder.findAll("{{a}} and {{ b }}").map { it.groupValues[1] }.toList())
+    }
+
+    @Test
+    fun olderToolRecordsAreMigratedOnLoad() {
+        val legacy = CustomAgentTool(name = "hook", description = "Hook", handler = " HTTP ", value = " https://example.com/hook ")
+        val migrated = legacy.migrated()
+        assertEquals("webhook", migrated.handler)
+        assertEquals("https://example.com/hook", migrated.value)
+        assertEquals(CUSTOM_TOOL_VERSION, migrated.version)
+        assertEquals(migrated, migrated.migrated())
+        assertEquals("ask", legacy.copy(handler = "", value = "").migrated().handler)
+        assertEquals("template", legacy.copy(handler = "Template", value = "Hi").migrated().handler)
+        assertEquals("mystery", legacy.copy(handler = "mystery").migrated().handler)
+    }
+
+    @Test
     fun apiSettingsAndCustomizationSerializeWithoutLosingDefaults() {
         val original = AgentConfig(sdk = SdkSettings(followUpTurn = 3, followUpModel = "example/fast",
             maxRunTokens = 12000, topP = 0.8, advancedJson = """{"metadata":{"task":"draft"}}"""))

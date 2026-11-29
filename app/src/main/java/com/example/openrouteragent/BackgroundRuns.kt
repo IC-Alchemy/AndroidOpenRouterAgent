@@ -38,6 +38,8 @@ class AgentApplication : Application(), ViewModelStoreOwner {
 
     override fun onCreate() {
         super.onCreate()
+        // Saves the error behind an unexpected close, so the next launch can show it.
+        CrashLog.install(this)
         RunNotifications.createChannels(this)
         // A new process has no run, so an ongoing notice left behind by a killed process is stale.
         RunNotifications.cancelOngoing(this)

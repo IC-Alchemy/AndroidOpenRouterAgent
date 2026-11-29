@@ -66,7 +66,7 @@ const actionDefinitions = {
       schema: z.string().max(8192).describe('JSON object schema string with properties and optionally required. ' +
         'Use object, array, string, number, integer, or boolean properties. Descriptions, lengths, numeric bounds, and string patterns are supported.'),
       handler: z.enum(['template', 'ask', 'webhook']),
-      value: z.string().max(12_000).optional().describe('Template text with {{property}} placeholders, or a fixed HTTPS ' +
+      value: z.string().max(12_000).optional().describe('Template text with {{property}} placeholders (each must be a schema property), or a fixed HTTPS ' +
         'webhook without credentials, query parameters, or a fragment. Omit for ask.'),
     }),
     validate(args) {
@@ -75,6 +75,16 @@ const actionDefinitions = {
         throw new Error('Choose a different custom tool name.');
       }
       if (handler === 'template' && !value?.trim()) throw new Error('Enter a response template.');
+      if (handler === 'template') {
+        let properties = {};
+        try { properties = JSON.parse(schema)?.properties ?? {}; } catch { /* reported below */ }
+        const unknown = [...new Set([...value.matchAll(/{{\s*([A-Za-z][A-Za-z0-9_]*)\s*}}/g)].map(match => match[1]))]
+          .filter(key => !Object.hasOwn(properties, key));
+        if (unknown.length) {
+          throw new Error(`The template uses ${unknown.map(key => `{{${key}}}`).join(', ')}, which the input schema ` +
+            'does not define. Add each one as a schema property or remove it from the template.');
+        }
+      }
       if (handler === 'ask' && value?.trim()) throw new Error('The ask handler takes no value.');
       if (handler === 'webhook') webhookEndpoint(value);
       try {

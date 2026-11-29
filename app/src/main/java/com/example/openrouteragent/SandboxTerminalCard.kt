@@ -32,6 +32,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -40,6 +42,18 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.runtime.saveable.rememberSaveable
+
+/** "1 sandbox run", or "10 sandbox runs · 2 failed · 3 files": the folded row over a reply's sandbox work. */
+internal fun sandboxRunsSummary(steps: List<ShellExecutionStep>): String {
+    val runs = if (steps.size == 1) "1 sandbox run" else "${steps.size} sandbox runs"
+    val failed = steps.sumOf { step -> step.results.count { it.outcome != "exit 0" && it.outcome != "done" } }
+    val files = steps.sumOf { it.files.size }
+    return listOfNotNull(
+        runs,
+        failed.takeIf { it > 0 }?.let { "$it failed" },
+        when (files) { 0 -> null; 1 -> "1 file"; else -> "$files files" },
+    ).joinToString(" · ")
+}
 
 @Composable
 internal fun SandboxTerminalCard(

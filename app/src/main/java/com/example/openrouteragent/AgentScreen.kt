@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -23,6 +24,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.AlertDialog
@@ -99,8 +101,13 @@ fun OpenRouterAgentScreen(agent: AgentViewModel = viewModel()) {
         }
     }
     var showUsage by rememberSaveable { mutableStateOf(false) }
-    var showChatTools by rememberSaveable { mutableStateOf(false) }
+    var showHub by rememberSaveable { mutableStateOf(false) }
     var showSettings by rememberSaveable { mutableStateOf(false) }
+    var settingsSection by rememberSaveable { mutableStateOf<String?>(null) }
+    fun openKeys() {
+        settingsSection = "keys"
+        showSettings = true
+    }
     var showWorkspaces by rememberSaveable { mutableStateOf(false) }
     var showGuide by rememberSaveable { mutableStateOf(false) }
     var showMiniApps by rememberSaveable { mutableStateOf(false) }
@@ -270,140 +277,99 @@ fun OpenRouterAgentScreen(agent: AgentViewModel = viewModel()) {
         } else {
             Scaffold(
                 topBar = {
-                    Column {
-                        TopAppBar(
-                            title = {
-                                Column {
-                                    Text(
-                                        chatTitle ?: "OpenRouter Agent",
-                                        style = MaterialTheme.typography.titleMedium,
-                                        fontWeight = FontWeight.SemiBold,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                    val context = agent.chatProject?.name
-                                    if (context != null) {
-                                        Text(context, style = MaterialTheme.typography.labelMedium,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    }
-                                }
-                            },
-                            navigationIcon = {
-                                ControlTooltip("Chats") {
+                    // One slim row: the chat's text is what people came for, so the bar keeps only what they reach
+                    // for often. Everything else is one tap away in the toolbox.
+                    Surface(color = MaterialTheme.colorScheme.surface) {
+                        Column(Modifier.windowInsetsPadding(TopAppBarDefaults.windowInsets),
+                            horizontalAlignment = Alignment.CenterHorizontally) {
+                            Row(
+                                Modifier.widthIn(max = 840.dp).fillMaxWidth().heightIn(min = 48.dp)
+                                    .padding(horizontal = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                ControlTooltip(chatTitle?.let { "Chats · $it" } ?: "Chats") {
                                     IconButton(onClick = { showChatLibrary = true }, enabled = canManageChat) {
                                         Icon(StudioSymbols.Chats, contentDescription = "Chats")
                                     }
                                 }
-                            },
-                            actions = {
-                                ControlTooltip("Settings") {
-                                    IconButton(onClick = { showSettings = true }, enabled = canManageChat) {
-                                        Icon(Icons.Default.Settings, contentDescription = "Settings")
+                                val modelLabel = when {
+                                    model != null -> model.name
+                                    agent.catalogLoading -> "Loading models…"
+                                    agent.providerReady -> "Choose a model"
+                                    else -> "Connect a provider"
+                                }
+                                TextButton(
+                                    onClick = { if (agent.providerReady) showModels = true else showSettings = true },
+                                    enabled = canManageChat,
+                                    modifier = Modifier.weight(1f).semantics { contentDescription = "Model: $modelLabel" },
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                ) {
+                                    Row(
+                                        Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Icon(StudioSymbols.Models, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Text(modelLabel, modifier = Modifier.weight(1f, fill = false), maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall)
+                                        Icon(Icons.Default.KeyboardArrowDown, contentDescription = null,
+                                            modifier = Modifier.size(16.dp))
+                                    }
+                                }
+                                ControlTooltip("API key") {
+                                    IconButton(onClick = { openKeys() }, enabled = canManageChat) {
+                                        Icon(StudioSymbols.Key, contentDescription = "API key", modifier = Modifier.size(20.dp))
                                     }
                                 }
                                 Box {
                                     ControlTooltip("More options") {
-                                        IconButton(onClick = { showConfigure = true }, enabled = canManageChat) {
+                                        IconButton(onClick = { showConfigure = true }) {
                                             Icon(Icons.Default.MoreVert, contentDescription = "More options")
                                         }
                                     }
                                     DropdownMenu(expanded = showConfigure, onDismissRequest = { showConfigure = false }) {
-                                        DropdownMenuItem(text = { Text("Device files") },
-                                            leadingIcon = { Icon(StudioSymbols.Folder, null) }, onClick = {
-                                            showConfigure = false
-                                            deviceFilesTarget = "all"
-                                        })
-                                        if (agent.chatProject != null && agent.openRouterReady) {
-                                            DropdownMenuItem(text = { Text("All workspace files") },
-                                                leadingIcon = { Icon(StudioSymbols.Workspace, null) }, onClick = {
+                                        val context = agent.chatProject?.name
+                                        if (chatTitle != null || context != null) {
+                                            DropdownMenuItem(
+                                                text = {
+                                                    Column {
+                                                        Text(chatTitle ?: "New chat", maxLines = 2,
+                                                            overflow = TextOverflow.Ellipsis,
+                                                            style = MaterialTheme.typography.titleSmall)
+                                                        context?.let {
+                                                            Text(it, style = MaterialTheme.typography.labelMedium,
+                                                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                                        }
+                                                    }
+                                                },
+                                                enabled = false, onClick = {},
+                                            )
+                                            HorizontalDivider()
+                                        }
+                                        DropdownMenuItem(text = { Text("Tools & apps") },
+                                            leadingIcon = { Icon(StudioSymbols.Toolbox, null) }, onClick = {
                                                 showConfigure = false
-                                                workspaceFilesTarget = "all"
+                                                showHub = true
                                             })
-                                        }
-                                        // Every setting lives behind the Settings icon. This menu holds places to go.
-                                        DropdownMenuItem(text = { Text("Workspaces") }, onClick = {
-                                            showConfigure = false
-                                            showWorkspaces = true
-                                        })
-                                        DropdownMenuItem(text = { Text("Mini apps") },
-                                            leadingIcon = { Icon(StudioSymbols.MiniApps, null) }, onClick = {
-                                            showConfigure = false
-                                            showMiniApps = true
-                                        })
-                                        DropdownMenuItem(text = { Text("Decisions") },
-                                            leadingIcon = { Icon(StudioSymbols.Decisions, null) }, onClick = {
-                                            showConfigure = false
-                                            showDecisions = true
-                                        })
-                                        DropdownMenuItem(text = { Text("App guide") }, onClick = {
-                                            showConfigure = false
-                                            showGuide = true
-                                        })
-                                    }
-                                }
-                            },
-                            colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface)
-                        )
-                        Surface(color = MaterialTheme.colorScheme.surface) {
-                            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                                Row(
-                                    Modifier.widthIn(max = 840.dp).fillMaxWidth()
-                                        .padding(start = 8.dp, end = 12.dp, bottom = 2.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(2.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    val modelLabel = when {
-                                        model != null -> model.name
-                                        agent.catalogLoading -> "Loading models…"
-                                        agent.providerReady -> "Choose a model"
-                                        else -> "Connect a provider"
-                                    }
-                                    TextButton(
-                                        onClick = {
-                                            if (agent.providerReady) showModels = true else showSettings = true
-                                        },
-                                        enabled = canManageChat,
-                                        modifier = Modifier.weight(1f),
-                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                                    ) {
-                                        Row(
-                                            Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                        ) {
-                                            Icon(StudioSymbols.Models, contentDescription = null, modifier = Modifier.size(20.dp))
-                                            Text(modelLabel, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                        }
-                                    }
-                                    ChatToolsActions(
-                                        expanded = showChatTools,
-                                        onToggle = { showChatTools = !showChatTools },
-                                        attachmentCount = agent.attachedFiles.size,
-                                    )
-                                    val usageLabel = LocalControlLabels.current.visible
-                                    ControlTooltip("Usage", enabled = !usageLabel) {
-                                        FilledTonalButton(
-                                            onClick = { showUsage = true },
+                                        DropdownMenuItem(text = { Text("Settings") }, enabled = canManageChat,
+                                            leadingIcon = { Icon(Icons.Default.Settings, null) }, onClick = {
+                                                showConfigure = false
+                                                showSettings = true
+                                            })
+                                        DropdownMenuItem(text = { Text("Usage") },
                                             enabled = canManageChat && !agent.side.isOpen,
-                                            contentPadding = PaddingValues(horizontal = if (usageLabel) 12.dp else 10.dp,
-                                                vertical = 6.dp),
-                                            modifier = Modifier.semantics { contentDescription = "Usage" },
-                                        ) {
-                                            Icon(StudioSymbols.Usage, contentDescription = null, modifier = Modifier.size(18.dp))
-                                            if (usageLabel) {
-                                                Spacer(Modifier.width(6.dp))
-                                                Text("Usage")
-                                            }
-                                        }
+                                            leadingIcon = { Icon(StudioSymbols.Usage, null) }, onClick = {
+                                                showConfigure = false
+                                                showUsage = true
+                                            })
                                     }
                                 }
                             }
+                            HorizontalDivider(
+                                thickness = StudioHairlineWidth,
+                                color = MaterialTheme.colorScheme.outlineVariant,
+                            )
                         }
-                        HorizontalDivider(
-                            thickness = StudioHairlineWidth,
-                            color = MaterialTheme.colorScheme.outlineVariant,
-                        )
                     }
                 },
                 snackbarHost = { SnackbarHost(snackbar) },
@@ -434,27 +400,13 @@ fun OpenRouterAgentScreen(agent: AgentViewModel = viewModel()) {
                             // During a main run the field takes only slash commands, so /btw works while the chat continues.
                             acceptsInputWhileRunning = true,
                             sendWhileRunning = isRunning && SlashCommands.parse(agent.promptText) != null,
+                            onOpenTools = { showHub = true },
                         )
                     }
                 }
             ) { padding ->
                 Column(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding)
                     .background(MaterialTheme.colorScheme.background), horizontalAlignment = Alignment.CenterHorizontally) {
-                    if (!agent.isLoading && showChatTools) {
-                        Box(Modifier.widthIn(max = 840.dp).fillMaxWidth().padding(horizontal = 8.dp)) {
-                            StatusCapabilitiesBar(
-                                config = if (agent.chatMode) config.withoutTools() else config,
-                                activeContainerId = activeContainerId,
-                                canDetach = !isRunning && !agent.isWorkingChat && !agent.isSavingSettings,
-                                inProject = agent.chatProject != null, attachmentCount = agent.attachedFiles.size,
-                                onOpenProjectFiles = { deviceFilesTarget = "current" },
-                                onOpenWorkspaceFiles = if (agent.openRouterReady) ({ workspaceFilesTarget = "current" }) else null,
-                                onClearAttachments = agent::clearWorkspaceAttachments,
-                                onOpenFiles = { browserContainer = activeContainerId },
-                                onResetContainer = agent::detachSandbox,
-                            )
-                        }
-                    }
                     agent.storageError?.let {
                         CopyableText(it, Modifier.padding(12.dp), color = MaterialTheme.colorScheme.error,
                             style = MaterialTheme.typography.bodySmall)
@@ -576,10 +528,50 @@ fun OpenRouterAgentScreen(agent: AgentViewModel = viewModel()) {
             },
         )
     }
+    if (showHub && !agent.isLoading) {
+        ToolHubSheet(
+            sections = hubSections(config.customTools.size, config.savedSkills.size, canChangeSettings = canManageChat,
+                workspaceFiles = agent.openRouterReady),
+            onDismiss = { showHub = false },
+            onOpen = { destination ->
+                showHub = false
+                when (destination) {
+                    HubDestination.Tools -> customizeTab = "tools"
+                    HubDestination.Skills -> customizeTab = "skills"
+                    HubDestination.Subagents -> customizeTab = "subagents"
+                    HubDestination.MiniApps -> showMiniApps = true
+                    HubDestination.Decisions -> showDecisions = true
+                    HubDestination.Workspaces -> showWorkspaces = true
+                    HubDestination.DeviceFiles -> deviceFilesTarget = "all"
+                    HubDestination.AllWorkspaceFiles -> workspaceFilesTarget = "all"
+                    HubDestination.Usage -> showUsage = true
+                    HubDestination.Keys -> openKeys()
+                    HubDestination.Settings -> showSettings = true
+                    HubDestination.Guide -> showGuide = true
+                }
+            },
+            status = {
+                StatusCapabilitiesBar(
+                    config = if (agent.chatMode) config.withoutTools() else config,
+                    activeContainerId = activeContainerId,
+                    canDetach = !isRunning && !agent.isWorkingChat && !agent.isSavingSettings,
+                    inProject = agent.chatProject != null, attachmentCount = agent.attachedFiles.size,
+                    onOpenProjectFiles = { showHub = false; deviceFilesTarget = "current" },
+                    onOpenWorkspaceFiles = if (agent.openRouterReady) ({ showHub = false; workspaceFilesTarget = "current" })
+                        else null,
+                    onClearAttachments = agent::clearWorkspaceAttachments,
+                    onOpenFiles = { showHub = false; browserContainer = activeContainerId },
+                    onResetContainer = agent::detachSandbox,
+                )
+            },
+        )
+    }
     if (showSettings) {
-        SettingsBottomSheet(config, { showSettings = false }, agent::saveSettings, agent.client::validateKey, agent,
+        SettingsBottomSheet(config, { showSettings = false; settingsSection = null }, agent::saveSettings,
+            agent.client::validateKey, agent,
             routedPrice = { sdk -> model?.let { agent.routedPriceFor(it.id, sdk) } },
-            onOpenCustomization = { customizeTab = "tools" })
+            onOpenCustomization = { customizeTab = "tools" },
+            initialSection = settingsSection)
     }
     if (showWorkspaces) {
         WorkspacesSheet(agent) { showWorkspaces = false }
@@ -613,7 +605,11 @@ fun OpenRouterAgentScreen(agent: AgentViewModel = viewModel()) {
         ModelPicker(agent.availableModels, model, config.agentToolsEnabled(), agent.catalogLoading,
             agent.catalogError, { agent.refreshModels() }, { showModels = false },
             routedPrice = { id -> agent.routedPriceFor(id, config.sdk) },
-            workspaceName = agent.selectedWorkspace?.name?.takeIf { agent.workspaceRules != null }) { chosen ->
+            workspaceName = agent.selectedWorkspace?.name?.takeIf { agent.workspaceRules != null },
+            onOpenKeys = {
+                showModels = false
+                openKeys()
+            }) { chosen ->
             agent.chooseModel(chosen)
             showModels = false
         }

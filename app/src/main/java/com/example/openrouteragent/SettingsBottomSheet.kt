@@ -75,9 +75,14 @@ internal fun SettingsBottomSheet(
     routedPrice: (suspend (SdkSettings) -> String?)? = null,
     /** Opens the custom tools, subagents and skills page after Settings saves and closes. */
     onOpenCustomization: (() -> Unit)? = null,
+    /** The page to open on, such as "keys"; null picks [firstSettingsSection]. */
+    initialSection: String? = null,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    var section by rememberSaveable { mutableStateOf(firstSettingsSection(initialConfig)) }
+    var section by rememberSaveable {
+        mutableStateOf(initialSection?.takeIf { key -> SETTINGS_SECTIONS.any { it.first == key } }
+            ?: firstSettingsSection(initialConfig))
+    }
     val scroll = rememberScrollState()
     LaunchedEffect(section) { scroll.scrollTo(0) }
     var apiKey by remember { mutableStateOf(initialConfig.apiKey) }

@@ -110,26 +110,64 @@ internal fun parseRunCheckpoint(value: JSONObject, maxHistoryChars: Int): RunChe
     return RunCheckpoint(history, partial)
 }
 
-/** Joins the result of a run that was continued with what its earlier, stopped requests produced. */
-internal fun mergeContinuedRun(earlier: List<AgentRunResult>, last: AgentRunResult, continues: Int): AgentRunResult {
-    if (earlier.isEmpty() && continues == 0) return last
-    val usages = (earlier.mapNotNull { it.usage } + listOfNotNull(last.usage))
+/**
+ * Joins the result of a run that was continued with what its earlier, stopped requests produced. [cutOffParts] are
+ * replies that reached the output token limit and were continued: their text comes before [last]'s, in order.
+ */
+internal fun mergeContinuedRun(
+    earlier: List<AgentRunResult>, last: AgentRunResult, continues: Int,
+    cutOffParts: List<AgentRunResult> = emptyList(),
+): AgentRunResult {
+    if (earlier.isEmpty() && continues == 0 && cutOffParts.isEmpty()) return last
+    val before = earlier + cutOffParts
+    val usages = (before.mapNotNull { it.usage } + listOfNotNull(last.usage))
     val usage = usages.takeIf { it.isNotEmpty() }?.reduce { sum, next ->
         TokenUsage(sum.inputTokens + next.inputTokens, sum.outputTokens + next.outputTokens,
             sum.totalTokens + next.totalTokens, listOfNotNull(sum.cost, next.cost).takeIf { it.isNotEmpty() }?.sum(),
             sum.cachedTokens + next.cachedTokens, sum.reasoningTokens + next.reasoningTokens)
     }
-    val note = if (continues == 1) "The app continued this run once after a request stopped."
-        else "The app continued this run $continues times after requests stopped."
+    val note = when (continues) {
+        0 -> null
+        1 -> "The app continued this run once after a request stopped."
+        else -> "The app continued this run $continues times after requests stopped."
+    }
+    val text = if (cutOffParts.isEmpty()) last.assistantText
+        else (cutOffParts.map { it.assistantText } + last.assistantText).reduce(::joinContinuedText)
+    val summary = (cutOffParts.map { it.reasoningSummary } + last.reasoningSummary).filterNotNull()
+        .filter(String::isNotBlank).joinToString("\n").ifBlank { null }
     return last.copy(
-        shellSteps = earlier.flatMap { it.shellSteps } + last.shellSteps,
-        searchQueries = (earlier.flatMap { it.searchQueries } + last.searchQueries).distinct(),
-        citations = (earlier.flatMap { it.citations } + last.citations).distinctBy { it.url },
-        discoveredContainerId = last.discoveredContainerId ?: earlier.lastNotNullOf { it.discoveredContainerId },
+        assistantText = text,
+        reasoningSummary = summary,
+        shellSteps = before.flatMap { it.shellSteps } + last.shellSteps,
+        searchQueries = (before.flatMap { it.searchQueries } + last.searchQueries).distinct(),
+        citations = (before.flatMap { it.citations } + last.citations).distinctBy { it.url },
+        discoveredContainerId = last.discoveredContainerId ?: before.lastNotNullOf { it.discoveredContainerId },
         usage = usage,
-        notice = listOfNotNull(last.notice, note).joinToString("\n"),
-        media = earlier.flatMap { it.media } + last.media,
+        notice = listOfNotNull(last.notice, note).joinToString("\n").ifBlank { null },
+        media = before.flatMap { it.media } + last.media,
     )
+}
+
+/** How many times one reply that keeps reaching the output token limit is continued before it is kept as it is. */
+internal const val MAX_CUT_OFF_CONTINUES = 4
+
+/** Sent, hidden from the chat, when a reply reached the output token limit, so the model picks it up mid-sentence. */
+internal const val CUT_OFF_CONTINUE_PROMPT =
+    "Your last reply was cut off because it reached the output length limit. Continue it exactly where it stopped, " +
+        "even mid-word or mid-sentence. Don't repeat anything you already wrote, don't restart, and don't comment on " +
+        "the cut-off: write only the rest of the reply."
+
+/**
+ * Joins a cut-off reply with its continuation. The model was told to pick up mid-word, so the parts are joined as
+ * they are, but text it repeated at the seam (it sometimes restarts the last line) is written once.
+ */
+internal fun joinContinuedText(first: String, next: String): String {
+    if (first.isEmpty()) return next
+    val maxOverlap = minOf(first.length, next.length, 400)
+    for (size in maxOverlap downTo 12) {
+        if (first.regionMatches(first.length - size, next, 0, size)) return first + next.substring(size)
+    }
+    return first + next
 }
 
 private inline fun <T, R : Any> List<T>.lastNotNullOf(pick: (T) -> R?): R? = asReversed().firstNotNullOfOrNull(pick)

@@ -45,11 +45,16 @@ private fun prepareCustomTool(config: AgentConfig, args: JSONObject): ResourceCh
     }
     val tool = CustomAgentTool(name = name, description = args.requiredText("description", 1024),
         schema = args.optionalText("schema", 8192) ?: throw IllegalArgumentException("Enter an input schema."),
-        handler = args.requiredText("handler", 12), value = args.optionalText("value", 12_000).orEmpty())
+        handler = args.requiredText("handler", 12), value = args.optionalText("value", 12_000).orEmpty(),
+        version = CUSTOM_TOOL_VERSION)
+    require(tool.handler in CUSTOM_TOOL_HANDLERS) { "Choose a tool handler: template, ask, or webhook." }
     require(tool.handler != "ask" || tool.value.isBlank()) { "The ask handler takes no value." }
-    tool.problem(strictSchema = true)?.let { throw IllegalArgumentException(it) }
+    tool.saveProblem(strictSchema = true)?.let { throw IllegalArgumentException(it) }
     val updated = config.copy(customTools = config.customTools + tool)
-    return ResourceChange(updated, resourceResult("custom_tool", name))
+    // The saved record goes back to the model, so it confirms what was stored rather than just a name.
+    return ResourceChange(updated, resourceResult("custom_tool", name).put("saved", JSONObject()
+        .put("name", tool.name).put("description", tool.description).put("schema", tool.schema)
+        .put("handler", tool.handler).put("value", tool.value).put("enabled", tool.enabled).put("version", tool.version)))
 }
 
 private fun prepareSkill(config: AgentConfig, args: JSONObject): ResourceChange {

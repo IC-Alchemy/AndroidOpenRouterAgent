@@ -68,37 +68,10 @@ private val QUICK_PROMPTS = listOf(
     ),
 )
 
-/**
- * The Files & tools toggle, the labels toggle and the chat modes note. They sit in the
- * model row above the chat, so they don't take a row of their own away from the replies.
- */
+/** The labels toggle and the chat modes note, at the top of the toolbox. */
 @Composable
-internal fun ChatToolsActions(
-    expanded: Boolean,
-    onToggle: () -> Unit,
-    attachmentCount: Int,
-) {
-    val label = if (attachmentCount > 0) "Files & tools · $attachmentCount attached" else "Files & tools"
+internal fun ToolHubHeaderActions() {
     Row(verticalAlignment = Alignment.CenterVertically) {
-        ControlTooltip(label) {
-            TextButton(
-                onClick = onToggle,
-                modifier = Modifier.heightIn(min = 48.dp)
-                    .semantics {
-                        contentDescription = label
-                        stateDescription = if (expanded) "Expanded" else "Collapsed"
-                    },
-                contentPadding = PaddingValues(horizontal = 6.dp),
-            ) {
-                Icon(StudioSymbols.Folder, null, modifier = Modifier.size(20.dp))
-                if (attachmentCount > 0) {
-                    Text(attachmentCount.toString(), style = MaterialTheme.typography.labelSmall,
-                        modifier = Modifier.padding(start = 2.dp))
-                }
-                Icon(if (expanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown, null,
-                    modifier = Modifier.size(16.dp))
-            }
-        }
         ControlLabelsToggle()
         StudioInfoButton("Chat modes") {
             Text("Agent can use tools and work through several steps. Chat gives a direct reply.")
@@ -121,7 +94,7 @@ internal fun StatusCapabilitiesBar(
 ) {
     val showLabels = LocalControlLabels.current.visible
     Surface(
-        modifier = Modifier.widthIn(max = 840.dp).fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp),
+        modifier = Modifier.widthIn(max = 840.dp).fillMaxWidth(),
         shape = RoundedCornerShape(12.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLow,
         border = BorderStroke(StudioHairlineWidth, MaterialTheme.colorScheme.outlineVariant),

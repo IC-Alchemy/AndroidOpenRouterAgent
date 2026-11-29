@@ -19,10 +19,13 @@ data class CustomAgentTool(
     val handler: String = "template",
     val value: String = "",
     val enabled: Boolean = true,
+    /** Record format: 0 for tools saved before versioning. [migrated] brings any saved tool up to date on load. */
+    val version: Int = 0,
 ) {
     fun problem(): String? = problem(false)
 
     internal fun problem(strictSchema: Boolean): String? = when {
+        handler !in CUSTOM_TOOL_HANDLERS -> "Choose a tool handler: template, ask, or webhook."
         !Regex("[a-z][a-z0-9_]{0,62}").matches(name) || name.startsWith("remote_") ||
             name in setOf("load_skill", "device_time_zone", DECISION_TOOL_NAME) || name.startsWith("mini_app_") || name in githubActions ->
             "Use a unique name with lowercase letters, digits, and underscores."
@@ -34,9 +37,91 @@ data class CustomAgentTool(
         } != true -> "Enter a fixed HTTPS endpoint. Use a URL without credentials, query parameters, or a fragment."
         handler == "template" && (value.isBlank() || value.length > 12_000) ->
             "Enter a response template of up to 12,000 characters."
-        handler !in setOf("template", "ask", "webhook") -> "Choose a tool handler."
         else -> null
     }
+
+    /**
+     * The checks a tool must pass to be saved: [problem], plus every {{placeholder}} in a template must be a property
+     * of the input schema, since an unknown one could never be filled in.
+     */
+    internal fun saveProblem(strictSchema: Boolean = false): String? = problem(strictSchema) ?: placeholderProblem()
+
+    /** Template placeholders that are not properties of the input schema. */
+    internal fun unknownPlaceholders(): List<String> {
+        if (handler != "template") return emptyList()
+        val properties = runCatching { JSONObject(schema).optJSONObject("properties")?.keys()?.asSequence()?.toSet() }
+            .getOrNull().orEmpty()
+        return templatePlaceholder.findAll(value).map { it.groupValues[1] }.filter { it !in properties }.distinct().toList()
+    }
+
+    private fun placeholderProblem(): String? {
+        val names = unknownPlaceholders().takeIf { it.isNotEmpty() } ?: return null
+        val one = names.size == 1
+        val them = if (one) "it" else "them"
+        return "The template uses ${names.joinToString { "{{$it}}" }}, which " +
+            "${if (one) "isn't a property" else "aren't properties"} of the input schema. " +
+            "Add $them to the schema or remove $them from the template."
+    }
+
+    /**
+     * Brings a saved tool up to the current record format. Older versions could save a handler with different case,
+     * spacing, or a synonym ("http", "prompt", "text"), which the runtime would not recognize; those are mapped to the
+     * closed set. Safe to run on any tool, any number of times.
+     */
+    internal fun migrated(): CustomAgentTool {
+        if (version >= CUSTOM_TOOL_VERSION && handler in CUSTOM_TOOL_HANDLERS) return this
+        val raw = handler.trim().lowercase()
+        val fixed = when {
+            raw in CUSTOM_TOOL_HANDLERS -> raw
+            raw in setOf("http", "https", "post", "url", "web_hook", "endpoint") -> "webhook"
+            raw in setOf("prompt", "user", "question", "ask_user", "input") -> "ask"
+            raw in setOf("text", "static", "response", "fixed", "templates") -> "template"
+            raw.isEmpty() && value.trim().startsWith("https://") -> "webhook"
+            raw.isEmpty() && value.isBlank() -> "ask"
+            raw.isEmpty() -> "template"
+            else -> handler
+        }
+        return copy(handler = fixed, value = if (fixed == "webhook") value.trim() else value,
+            version = CUSTOM_TOOL_VERSION)
+    }
+}
+
+/** The current custom tool record format. Raise it, and extend [CustomAgentTool.migrated], when the record changes. */
+internal const val CUSTOM_TOOL_VERSION = 1
+
+/** The only handlers the runtime can run. Anything else is rejected when saving and skipped when running. */
+internal val CUSTOM_TOOL_HANDLERS = setOf("template", "ask", "webhook")
+
+/**
+ * Matches the runtime's template placeholders, such as {{title}} or {{ title }}. Both braces are escaped: Android's
+ * regex engine (ICU) rejects a bare "}", unlike the desktop JVM, and the error would close the app.
+ */
+internal val templatePlaceholder = Regex("""\{\{\s*([A-Za-z][A-Za-z0-9_]*)\s*\}\}""")
+
+/** A custom tool that is on but can't run, and why. */
+internal data class SkippedTool(val name: String, val reason: String)
+
+/**
+ * The custom tools a run can use: switched on, valid, and with a unique name. Invalid ones are left out instead of
+ * stopping the run; [skippedCustomTools] lists them so the reply can say so.
+ */
+internal fun AgentConfig.usableCustomTools(): List<CustomAgentTool> {
+    val seen = mutableSetOf<String>()
+    return customTools.filter { it.enabled && it.problem() == null && seen.add(it.name) }
+}
+
+internal fun AgentConfig.skippedCustomTools(): List<SkippedTool> {
+    val seen = mutableSetOf<String>()
+    return customTools.filter { it.enabled }.mapNotNull { tool ->
+        val reason = tool.problem() ?: if (!seen.add(tool.name)) "Another tool already uses this name." else null
+        reason?.let { SkippedTool(tool.name.ifBlank { "Unnamed tool" }, it) }
+    }
+}
+
+/** A note for the reply when some switched-on tools were left out of the run. */
+internal fun skippedToolsNotice(skipped: List<SkippedTool>): String? = skipped.takeIf { it.isNotEmpty() }?.let { list ->
+    "Skipped ${if (list.size == 1) "a custom tool" else "${list.size} custom tools"} that can't run: " +
+        list.joinToString("; ") { "${it.name} (${it.reason.trimEnd('.')})" } + ". Fix or turn them off in Customize."
 }
 
 private fun validInputSchema(text: String, strict: Boolean): Boolean = runCatching {

@@ -15,6 +15,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontStyle
@@ -40,6 +41,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -72,46 +74,79 @@ internal fun AgentRunStatus(
     onFollow: () -> Unit,
 ) {
     var now by remember(progress.started) { mutableLongStateOf(SystemClock.elapsedRealtime()) }
+    // The meter reads the rate once a second, not on every streamed chunk: it still looks live, and a fast model
+    // no longer re-renders the numbers dozens of times a second.
+    val latestRate by rememberUpdatedState(progress.rate)
+    var shownRate by remember(progress.started) { mutableStateOf(progress.rate) }
     LaunchedEffect(progress.started) {
         while (isActive) {
             now = SystemClock.elapsedRealtime()
-            delay(1_000)
+            shownRate = latestRate
+            delay(METER_REFRESH_MS)
         }
     }
     val idle = ((now - progress.lastEvent) / 1_000).coerceAtLeast(0)
     val runningTime = ((now - progress.started) / 1_000).coerceAtLeast(0)
     val status = if (waitingForApproval) "Waiting for your approval" else progress.status(providerName)
-    OutlinedSection(Modifier.widthIn(max = 840.dp).padding(horizontal = 14.dp, vertical = 6.dp)) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            CircularProgressIndicator(Modifier.size(15.dp), strokeWidth = 2.dp)
-            Column(Modifier.weight(1f)) {
-                Text(status, style = MaterialTheme.typography.labelMedium,
-                    maxLines = 2, overflow = TextOverflow.Ellipsis)
-                val duration = if (runningTime < 60) "${runningTime}s"
-                    else "${runningTime / 60}m ${runningTime % 60}s"
-                val model = progress.model?.let { " · $it" }.orEmpty()
-                val tokens = progress.outputTokens.takeIf { it > 0 }?.let { count ->
-                    val estimate = if ((progress.usage?.outputTokens ?: 0) >= count) "" else "~"
-                    val speed = progress.tokensPerSecond()?.let { " · ${it.toInt()} tok/s" }.orEmpty()
-                    " · $estimate${compactCount(count)} tokens$speed"
-                }.orEmpty()
-                Text(
-                    "Step ${progress.step} · $duration$tokens$model",
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    style = MaterialTheme.typography.labelSmall,
-                    fontFamily = FontFamily.Monospace,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+    val duration = if (runningTime < 60) "${runningTime}s" else "${runningTime / 60}m ${runningTime % 60}s"
+    val meta = listOfNotNull("step ${progress.step}", duration,
+        "idle ${idle}s".takeIf { !waitingForApproval && idle >= 12 }).joinToString(" · ")
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    // One thin line: the reply is what people came to read, so the run's telemetry stays out of its way.
+    Surface(color = MaterialTheme.colorScheme.surfaceContainerLow, modifier = Modifier.widthIn(max = 840.dp).fillMaxWidth()) {
+        Row(Modifier.fillMaxWidth().heightIn(min = 36.dp).padding(start = 14.dp, end = 2.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            CircularProgressIndicator(Modifier.size(11.dp), strokeWidth = 1.5.dp)
+            RunMeter(shownRate, now)
+            Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(status, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false))
+                Text(meta, style = MaterialTheme.typography.labelSmall, fontFamily = FontFamily.Monospace,
+                    color = muted, maxLines = 1, softWrap = false)
             }
-            if (!following) SymbolAction("Latest", Icons.Default.KeyboardArrowDown, onFollow)
-            SymbolAction("Activity", StudioSymbols.Activity, onActivity)
+            if (!following) CompactIconAction("Jump to latest", Icons.Default.KeyboardArrowDown, onFollow)
+            CompactIconAction("Run activity", StudioSymbols.Activity, onActivity)
         }
-        if (!waitingForApproval && idle >= 12) {
-            Text("No new events for ${idle}s", style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(bottom = 6.dp))
+    }
+}
+
+/** A small icon button for the run status line, with its name as a tooltip and for screen readers. */
+@Composable
+private fun CompactIconAction(label: String, icon: androidx.compose.ui.graphics.vector.ImageVector, onClick: () -> Unit) {
+    ControlTooltip(label) {
+        IconButton(onClick = onClick, modifier = Modifier.size(40.dp)) {
+            Icon(icon, contentDescription = label, modifier = Modifier.size(18.dp))
         }
+    }
+}
+
+/** How often the run status refreshes its clock and tokens-per-second meter. */
+internal const val METER_REFRESH_MS = 1_000L
+
+/**
+ * The run's speed and size, read first while it streams: tokens per second for the current model call (or the last
+ * one between calls) and the tokens used so far. A run of several calls also shows its call count and average.
+ */
+@Composable
+internal fun RunMeter(rate: TokenRate, now: Long) {
+    val speed = rate.tokensPerSecond
+    val total = rate.totalTokens
+    val approx = if (rate.estimated && total > 0) "~" else ""
+    val description = (if (speed == null) "Measuring tokens per second" else "${formatRateNumber(speed)} tokens per second") +
+        ", ${if (approx.isEmpty()) "" else "about "}${compactCount(total)} tokens so far"
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    // The numbers are only a step above the status text, so the line stays thin.
+    Row(Modifier.semantics(mergeDescendants = true) { contentDescription = description },
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+        Text(formatRateNumber(speed), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold,
+            fontFamily = FontFamily.Monospace, maxLines = 1, softWrap = false,
+            color = if (rate.streaming(now)) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
+        Text("tok/s", style = MaterialTheme.typography.labelSmall, color = muted, maxLines = 1, softWrap = false,
+            modifier = Modifier.padding(end = 5.dp))
+        Text(approx + compactCount(total), style = MaterialTheme.typography.labelLarge,
+            fontFamily = FontFamily.Monospace, maxLines = 1, softWrap = false)
+        Text("tok", style = MaterialTheme.typography.labelSmall, color = muted, maxLines = 1, softWrap = false)
     }
 }
 
@@ -129,15 +164,20 @@ internal fun LiveAgentReply(progress: AgentProgress, interrupted: Boolean = fals
     if (!interrupted && blocks.isEmpty() && !silentThinking) return
     OutlinedSection(title = if (interrupted) "Run interrupted" else null) {
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            blocks.forEachIndexed { index, block ->
-                val live = !interrupted && !silentThinking && index == blocks.lastIndex
+            // Back-to-back tool calls fold into one row, so a run of many commands never pushes the reply off screen.
+            liveBlockRuns(blocks, absorbThinking = !showReasoning).forEach { run ->
+                val tools = run.mapNotNull { (blocks[it] as? LiveBlock.ToolCall)?.let { call -> progress.tool(call.id) } }
                 // Keys follow each block, so expanded state stays put when old blocks are trimmed.
-                key(progress.timelineOffset + index) {
-                    when (block) {
-                        is LiveBlock.Thinking -> ThinkingBlock(block.text, live, showReasoning, onShowReasoning)
-                        is LiveBlock.ToolCall -> progress.tool(block.id)?.let { LiveToolRow(it) }
-                        is LiveBlock.Answer -> ReplyText(block.text, renderMarkdown = renderMarkdown,
-                            keepSelectionOnReplacement = live)
+                key(progress.timelineOffset + run.first) {
+                    if (tools.size > 1) LiveToolGroup(tools)
+                    else run.forEach { index ->
+                        val live = !interrupted && !silentThinking && index == blocks.lastIndex
+                        when (val block = blocks[index]) {
+                            is LiveBlock.Thinking -> ThinkingBlock(block.text, live, showReasoning, onShowReasoning)
+                            is LiveBlock.ToolCall -> progress.tool(block.id)?.let { LiveToolRow(it) }
+                            is LiveBlock.Answer -> ReplyText(block.text, renderMarkdown = renderMarkdown,
+                                keepSelectionOnReplacement = live)
+                        }
                     }
                 }
             }
@@ -212,6 +252,82 @@ private fun ThinkingBlock(text: String, live: Boolean, show: Boolean, onShow: ((
 
 private val finishedToolStatuses = setOf("completed", "failed", "cancelled", "timed_out", "expired", "incomplete", "declined",
     "stopped")
+private val failedToolStatuses = setOf("failed", "cancelled", "timed_out", "expired", "declined", "stopped")
+
+/**
+ * The live timeline split into what is drawn together: each run of back-to-back tool calls is one range, every other
+ * block its own. With [absorbThinking], hidden reasoning between two tool calls doesn't split the run, since it draws
+ * nothing; the last block is never absorbed, as it may be the live "Thinking…" line.
+ */
+internal fun liveBlockRuns(blocks: List<LiveBlock>, absorbThinking: Boolean): List<IntRange> {
+    val runs = mutableListOf<IntRange>()
+    var i = 0
+    while (i < blocks.size) {
+        if (blocks[i] !is LiveBlock.ToolCall) {
+            runs += i..i
+            i++
+            continue
+        }
+        var end = i
+        var j = i + 1
+        while (j < blocks.size) {
+            val block = blocks[j]
+            when {
+                block is LiveBlock.ToolCall -> { end = j; j++ }
+                absorbThinking && block is LiveBlock.Thinking && j < blocks.lastIndex -> j++
+                else -> break
+            }
+        }
+        runs += i..end
+        i = end + 1
+    }
+    return runs
+}
+
+/** "7 tool calls · shell ×6, web search · 1 running": the folded row over back-to-back tool calls. */
+internal fun toolGroupSummary(tools: List<LiveTool>): String {
+    val names = tools.groupingBy { toolLabel(it.name) }.eachCount().entries
+        .joinToString(", ") { (name, count) -> if (count > 1) "$name ×$count" else name }
+    val running = tools.count { it.status !in finishedToolStatuses }
+    val failed = tools.count { it.status in failedToolStatuses }
+    return listOfNotNull("${tools.size} tool calls", names.ifBlank { null },
+        running.takeIf { it > 0 }?.let { "$it running" }, failed.takeIf { it > 0 }?.let { "$it failed" })
+        .joinToString(" · ")
+}
+
+/** Several tool calls in one row. Opening it lists each call, newest at the bottom. */
+@Composable
+private fun LiveToolGroup(tools: List<LiveTool>) {
+    var expanded by rememberSaveable { mutableStateOf(false) }
+    val active = tools.any { it.status !in finishedToolStatuses }
+    val failed = tools.any { it.status in failedToolStatuses }
+    Column(Modifier.fillMaxWidth()) {
+        Row(Modifier.fillMaxWidth().heightIn(min = 40.dp)
+            .semantics { stateDescription = if (expanded) "Expanded" else "Collapsed" }
+            .clickable(role = Role.Button, onClickLabel = if (expanded) "Hide tool calls" else "Show tool calls") {
+                expanded = !expanded
+            },
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Box(Modifier.size(16.dp), contentAlignment = Alignment.Center) {
+                when {
+                    active -> CircularProgressIndicator(Modifier.size(12.dp), strokeWidth = 1.5.dp)
+                    failed -> Text("✕", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.error)
+                    else -> Text("✓", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                }
+            }
+            Text(toolGroupSummary(tools), style = MaterialTheme.typography.labelMedium, maxLines = 1,
+                overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+            Icon(if (expanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
+                contentDescription = null, modifier = Modifier.size(18.dp))
+        }
+        if (expanded) {
+            Column(Modifier.fillMaxWidth().heightIn(max = 320.dp).verticalScroll(rememberScrollState())
+                .padding(start = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                tools.forEach { tool -> key(tool.id) { LiveToolRow(tool) } }
+            }
+        }
+    }
+}
 
 /** One tool call in the live timeline: a spinner while it runs, its streaming input or result underneath. */
 @Composable
@@ -319,15 +435,20 @@ internal fun formatCost(value: Double): String =
  * The one short line shown under a reply: its cost, or its token total when the
  * provider reported no cost, or a dash when there is no usage at all.
  */
-internal fun replyUsageSummary(usage: TokenUsage?): String = when {
-    usage == null -> "–"
-    usage.cost != null -> formatCost(usage.cost)
-    else -> "${usage.totalTokens} tokens"
+internal fun replyUsageSummary(usage: TokenUsage?, tokensPerSecond: Double? = null): String {
+    val main = when {
+        usage == null -> if (tokensPerSecond != null) null else "–"
+        usage.cost != null -> formatCost(usage.cost)
+        else -> "${usage.totalTokens} tokens"
+    }
+    // The reply's speed reads first, as it did while the reply streamed.
+    return listOfNotNull(tokensPerSecond?.let(::formatRate), main).joinToString(" · ")
 }
 
 /** The full details shown when the reply's usage line is expanded, one fact per line. */
-internal fun replyUsageDetails(model: String?, usage: TokenUsage?): List<String> = buildList {
+internal fun replyUsageDetails(model: String?, usage: TokenUsage?, tokensPerSecond: Double? = null): List<String> = buildList {
     model?.takeIf { it.isNotBlank() }?.let { add("Model: $it") }
+    tokensPerSecond?.let { add("Speed: ${formatRate(it)}") }
     usage?.let {
         add("Tokens: ${it.totalTokens} total · ${it.inputTokens} in / ${it.outputTokens} out")
         if (it.cachedTokens > 0) add("Cached: ${it.cachedTokens} tokens")
@@ -351,6 +472,7 @@ internal fun AgentProgress.status(providerName: String = "OpenRouter"): String =
     }
     "answering" -> "Streaming reply"
     "finishing" -> "Saving reply"
+    "extending" -> "Reply reached the length limit · continuing it" + detail?.let { " ($it)" }.orEmpty()
     "continuing" -> "Request stopped · continuing from saved progress" + detail?.let { " ($it)" }.orEmpty()
     "repetition" -> "Agent detected repeating steps"
     else -> "Waiting for updates"

@@ -979,3 +979,13 @@ test('image generation from settings goes on the wire with its model, aspect rat
     { type: 'openrouter:image_generation' });
   assert.ok(!requests[2].tools?.length);
 });
+
+test('a saved custom tool with an unknown handler is skipped instead of stopping the run', () => {
+  const good = { name: 'format_city', description: 'Format a city', handler: 'template', value: '{{city}}',
+    schema: '{"type":"object","properties":{"city":{"type":"string"}}}' };
+  const tools = buildTools({ ...base, customTools: [{ ...good, name: 'broken_tool', handler: 'http' }, good] }, {},
+    new AbortController().signal);
+  const names = tools.map(item => item.function?.name);
+  assert.ok(names.includes('format_city'));
+  assert.ok(!names.includes('broken_tool'));
+});

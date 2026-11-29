@@ -137,4 +137,36 @@ class RunRecoveryTest {
         assertEquals(listOf("stopped", "completed"), progress.stopped().tools.map { it.status })
         assertEquals("continuing", progress.continuing(1, 3).phase)
     }
+
+    @Test
+    fun replyCutOffByTheOutputLimitIsMarkedForContinuing() {
+        val cut = parseAgentResult("""{"status":"incomplete","incomplete_details":{"reason":"max_output_tokens"},
+            "output":[{"type":"message","content":[{"type":"output_text","text":"The first half of the sto"}]}]}""")
+        assertTrue(cut.cutOff)
+        val filtered = parseAgentResult("""{"status":"incomplete","incomplete_details":{"reason":"content_filter"},
+            "output":[{"type":"message","content":[{"type":"output_text","text":"Partial"}]}]}""")
+        assertFalse(filtered.cutOff)
+        val done = parseAgentResult("""{"status":"completed",
+            "output":[{"type":"message","content":[{"type":"output_text","text":"Done."}]}]}""")
+        assertFalse(done.cutOff)
+    }
+
+    @Test
+    fun cutOffRepliesAreJoinedIntoOneReply() {
+        fun part(text: String, cutOff: Boolean, output: Int) = AgentRunResult(text, null, emptyList(), emptyList(),
+            emptyList(), null, TokenUsage(10, output, 10 + output), null, cutOff = cutOff)
+        val merged = mergeContinuedRun(emptyList(), part("ry ends here.", false, 5), 0,
+            listOf(part("Once upon a time the sto", true, 100)))
+        assertEquals("Once upon a time the story ends here.", merged.assistantText)
+        assertEquals(105, merged.usage?.outputTokens)
+        assertFalse(merged.cutOff)
+        assertNull(merged.notice)
+    }
+
+    @Test
+    fun repeatedTextAtTheSeamIsWrittenOnce() {
+        assertEquals("Line one.\nLine two is long enough.",
+            joinContinuedText("Line one.\nLine two is long", "Line two is long enough."))
+        assertEquals("Paragraph.\n\nNext", joinContinuedText("Paragraph.", "\n\nNext"))
+    }
 }

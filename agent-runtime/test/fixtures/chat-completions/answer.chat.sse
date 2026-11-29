@@ -1,0 +1,14 @@
+data: {"id": "chatcmpl-fixture", "object": "chat.completion.chunk", "created": 1700000000, "model": "upstream-model", "choices": [{"index": 0, "delta": {"role": "assistant", "content": "The plan "}, "finish_reason": null}]}
+
+: keepalive
+
+data: {"id": "chatcmpl-fixture", "object": "chat.completion.chunk", "created": 1700000000, "model": "upstream-model", "choices": [{"index": 0, "delta": {"content": "is ready — "}, "finish_reason": null}]}
+
+data: {"id": "chatcmpl-fixture", "object": "chat.completion.chunk", "created": 1700000000, "model": "upstream-model", "choices": [{"index": 0, "delta": {"content": "ship it ✅."}, "finish_reason": null}]}
+
+data: {"id": "chatcmpl-fixture", "object": "chat.completion.chunk", "created": 1700000000, "model": "upstream-model", "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]}
+
+data: {"id": "chatcmpl-fixture", "object": "chat.completion.chunk", "created": 1700000000, "model": "upstream-model", "choices": [], "usage": {"prompt_tokens": 200, "completion_tokens": 9, "total_tokens": 209, "cost": 0.0003}}
+
+data: [DONE]
+

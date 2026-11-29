@@ -43,7 +43,7 @@ class DecisionsTest {
             DecisionOption("C", emptyList()),
         ))
         val criteria = decisionRequestBody(ask).getJSONObject("questions").getJSONObject("decision").getJSONObject("criteria")
-        assertEquals(setOf("A", "B"), criteria.keySet())
+        assertEquals(setOf("A", "B"), criteria.keys().asSequence().toSet())
         assertEquals("Nova", criteria.getString("A"))
     }
 
