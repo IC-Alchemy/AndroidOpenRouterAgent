@@ -41,6 +41,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -73,10 +74,15 @@ internal fun AgentRunStatus(
     onFollow: () -> Unit,
 ) {
     var now by remember(progress.started) { mutableLongStateOf(SystemClock.elapsedRealtime()) }
+    // The meter reads the rate once a second, not on every streamed chunk: it still looks live, and a fast model
+    // no longer re-renders the numbers dozens of times a second.
+    val latestRate by rememberUpdatedState(progress.rate)
+    var shownRate by remember(progress.started) { mutableStateOf(progress.rate) }
     LaunchedEffect(progress.started) {
         while (isActive) {
             now = SystemClock.elapsedRealtime()
-            delay(1_000)
+            shownRate = latestRate
+            delay(METER_REFRESH_MS)
         }
     }
     val idle = ((now - progress.lastEvent) / 1_000).coerceAtLeast(0)
@@ -87,7 +93,7 @@ internal fun AgentRunStatus(
             horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             CircularProgressIndicator(Modifier.size(15.dp), strokeWidth = 2.dp)
             Column(Modifier.weight(1f)) {
-                RunMeter(progress.rate, now)
+                RunMeter(shownRate, now)
                 Text(status, style = MaterialTheme.typography.labelMedium,
                     maxLines = 2, overflow = TextOverflow.Ellipsis)
                 val duration = if (runningTime < 60) "${runningTime}s"
@@ -111,6 +117,9 @@ internal fun AgentRunStatus(
         }
     }
 }
+
+/** How often the run status refreshes its clock and tokens-per-second meter. */
+internal const val METER_REFRESH_MS = 1_000L
 
 /**
  * The run's speed and size, read first while it streams: tokens per second for the current model call (or the last
