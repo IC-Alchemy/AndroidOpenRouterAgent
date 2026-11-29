@@ -29,8 +29,8 @@ import androidx.compose.ui.unit.dp
 
 /**
  * The OpenRouter models a settings picker offers: the account's model list, which OpenRouter already filters by the
- * provider and model preferences set on openrouter.ai. OpenAI (direct) models are left out, because routing, the
- * advisor and the other OpenRouter tools can't use them.
+ * provider and model preferences set on openrouter.ai. Routing, the advisor and other OpenRouter tools
+ * only use OpenRouter models.
  */
 internal data class ModelChoices(
     val models: List<CatalogModel>,
@@ -38,7 +38,7 @@ internal data class ModelChoices(
     val error: String?,
     val onRefresh: () -> Unit,
 ) {
-    val openRouterModels: List<CatalogModel> get() = models.filterNot { it.id.startsWith(OPENAI_MODEL_PREFIX) }
+    val openRouterModels: List<CatalogModel> get() = models.filterNot { it.id.startsWith(OPENAI_MODEL_PREFIX) || isCustomModel(it.id) }
 
     /** The model's display name, or the ID itself when the list doesn't have it. */
     fun label(id: String): String = openRouterModels.firstOrNull { it.id == id }?.name ?: id

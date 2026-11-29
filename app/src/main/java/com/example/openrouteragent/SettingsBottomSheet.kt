@@ -93,6 +93,7 @@ internal fun SettingsBottomSheet(
     }
     var showApiKey by remember { mutableStateOf(false) }
     var openAiKey by remember { mutableStateOf(initialConfig.openAiKey) }
+    var modelProviders by remember { mutableStateOf(initialConfig.modelProviders) }
     var showOpenAiKey by remember { mutableStateOf(false) }
     var openAiTestResult by remember { mutableStateOf<String?>(null) }
     var openAiWebSearch by remember { mutableStateOf(initialConfig.openAiWebSearch) }
@@ -132,9 +133,10 @@ internal fun SettingsBottomSheet(
     val scope = rememberCoroutineScope()
     val uriHandler = LocalUriHandler.current
     val choices = ModelChoices(agent.availableModels, agent.catalogLoading, agent.catalogError) { agent.refreshModels() }
-    // OpenAI-only settings and notes show only once an OpenAI key is entered.
     val hasOpenAi = openAiKey.isNotBlank()
-    val base = initialConfig.copy(apiKey = apiKey, openAiKey = openAiKey, openAiWebSearch = openAiWebSearch,
+    val hasDirectProvider = hasOpenAi || modelProviders.any { it.apiKey.isNotBlank() }
+    val base = initialConfig.copy(apiKey = apiKey, openAiKey = openAiKey, modelProviders = modelProviders,
+        openAiWebSearch = openAiWebSearch,
         openAiImageGeneration = openAiImageGeneration, openAiCodeInterpreter = openAiCodeInterpreter,
         openAiFileSearchStores = openAiFileSearchStores.trim(), enableShellSandbox = enableShell, enableWebSearch = enableWeb,
         enableDateTime = enableDateTime, webFetch = webFetch, enableWorkspaceFiles = workspaceFiles,
@@ -165,7 +167,9 @@ internal fun SettingsBottomSheet(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                error = e.userMessage(apiKey.trim())
+                error = modelProviders.fold(e.userMessage(apiKey.trim()).redact(openAiKey)) { message, provider ->
+                    message.redact(provider.apiKey)
+                }
             } finally {
                 working = false
             }
@@ -318,13 +322,22 @@ internal fun SettingsBottomSheet(
                                 Text("Removing the key hides OpenAI (direct) models.", style = MaterialTheme.typography.bodySmall)
                             }
                         }
+                        CustomProviderSettings(
+                            providers = modelProviders,
+                            onChange = { modelProviders = it; error = null },
+                            openRouterKey = apiKey,
+                            openAiKey = openAiKey,
+                            enabled = !working,
+                            onTest = agent::validateProviderKey,
+                        )
                     }
                     "tools" -> {
                         OutlinedSection(title = "Agent tools", highlighted = true) {
+                            if (hasDirectProvider) {
+                                Note("Hosted tools named openrouter:… and workspace files require an OpenRouter model.")
+                            }
                             if (hasOpenAi) {
-                                Note("Tools named openrouter:…, image generation and workspace files run on OpenRouter. " +
-                                    "With an OpenAI (direct) model they're skipped; use the OpenAI tools below instead. " +
-                                    "Decisions still works with an OpenAI model when an OpenRouter key is saved.")
+                                Note("OpenAI (direct) models can use the OpenAI tools below and use Decisions with an OpenRouter key.")
                             }
                             SettingsToggleRow("Web search (openrouter:web_search)", "Real-time search with cited URLs.",
                                 enableWeb, { enableWeb = it })
@@ -438,7 +451,7 @@ internal fun SettingsBottomSheet(
                         }
 
                         OutlinedSection(title = "OpenRouter plugins") {
-                            if (hasOpenAi) OpenRouterOnlyNote()
+                            if (hasDirectProvider) OpenRouterOnlyNote()
                             SettingsToggleRow("Response healing (response-healing)", "Repairs malformed JSON replies. " +
                                 "OpenRouter applies it only to replies that aren't streamed and use a JSON response format.",
                                 responseHealing, { responseHealing = it })
@@ -455,7 +468,7 @@ internal fun SettingsBottomSheet(
                                 modifier = Modifier.fillMaxWidth(), minLines = 2, maxLines = 8)
                         }
                     }
-                    "routing" -> RoutingSettings(sdkState, choices, showOpenRouterOnlyNote = hasOpenAi, routedPrice)
+                    "routing" -> RoutingSettings(sdkState, choices, showOpenRouterOnlyNote = hasDirectProvider, routedPrice)
                     "model" -> {
                         OutlinedSection(title = "System instructions") {
                             CopyableOutlinedTextField(instructions, { instructions = it },
@@ -550,7 +563,7 @@ private fun ImageGenerationSettings(
     }
 }
 
-/** Says a setting only applies to OpenRouter models, so OpenAI (direct) chats skip it. */
+/** Describes the scope of an OpenRouter setting. */
 @Composable
 internal fun OpenRouterOnlyNote(modifier: Modifier = Modifier) {
     Text(OPENROUTER_ONLY_NOTE, modifier = modifier, style = MaterialTheme.typography.bodySmall,

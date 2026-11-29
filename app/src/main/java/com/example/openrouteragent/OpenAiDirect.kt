@@ -32,7 +32,7 @@ internal const val OPENAI_KEYS_PAGE = "https://platform.openai.com/api-keys"
 internal const val OPENAI_RUNTIME_PLACEHOLDER_KEY = "openai-direct-key-held-by-android"
 
 /** Short note shown wherever an OpenRouter-only feature can't apply to OpenAI models. */
-internal const val OPENROUTER_ONLY_NOTE = "OpenRouter only. Not used with OpenAI (direct) models."
+internal const val OPENROUTER_ONLY_NOTE = "Applies to OpenRouter models."
 
 /** A string field, or "" when it is missing or JSON null (optString would return "null"). */
 private fun JSONObject.text(key: String): String = if (isNull(key)) "" else optString(key)

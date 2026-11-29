@@ -2,18 +2,19 @@ package com.example.openrouteragent
 
 import android.app.Application
 import android.os.Looper
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
 import androidx.test.core.app.ApplicationProvider
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -98,6 +99,99 @@ class SettingsLayoutTest {
         composeRule.onNodeWithText("Sampling (rarely supported)").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText(SAMPLING_NOTE).performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("Top K").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    fun providerPresetsPrefillTheNameAndBaseUrl() {
+        composeRule.setContent {
+            OpenRouterAgentTheme {
+                CustomProviderSettings(emptyList(), {}, "", "", enabled = true, onTest = { error("Unexpected test") })
+            }
+        }
+
+        for (preset in PROVIDER_PRESETS) {
+            composeRule.onNodeWithText("Add ${preset.name}").performClick()
+            composeRule.onNodeWithText(preset.name).assertIsDisplayed()
+            composeRule.onNodeWithText(preset.baseUrl).assertIsDisplayed()
+            composeRule.onNodeWithText("Provider API key").assertIsDisplayed()
+            composeRule.onNodeWithText("Cancel").performClick()
+        }
+    }
+
+    @Test
+    fun genericProviderValidatesBeforeTestingAndStagesNormalizedSettings() {
+        var providers by mutableStateOf(emptyList<ModelProvider>())
+        var tested: ModelProvider? = null
+        composeRule.setContent {
+            OpenRouterAgentTheme {
+                CustomProviderSettings(
+                    providers = providers,
+                    onChange = { providers = it },
+                    openRouterKey = "OpenRouter-Secret",
+                    openAiKey = "",
+                    enabled = true,
+                    onTest = {
+                        tested = it
+                        "Loaded 12 models, 12 with prices."
+                    },
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("Add custom provider").performClick()
+        composeRule.onNodeWithText("Provider name").performTextInput("Work")
+        composeRule.onNodeWithText("HTTPS base URL").performTextInput("http://example.com/v1")
+        composeRule.onNodeWithText("Provider API key").performScrollTo().performTextInput("OpenRouter-Secret")
+        composeRule.onNodeWithText("Test provider key").performScrollTo().performClick()
+        composeRule.onNodeWithText("Enter an HTTPS base URL without credentials, such as https://api.example.com/v1.")
+            .performScrollTo().assertIsDisplayed()
+        assertEquals(null, tested)
+        composeRule.onNodeWithText("Add provider").performClick()
+        assertEquals(emptyList<ModelProvider>(), providers)
+
+        composeRule.onNodeWithText("HTTPS base URL").performScrollTo().performTextReplacement(" https://example.com/v1/ ")
+        composeRule.onNodeWithText("Test provider key").performScrollTo().performClick()
+        composeRule.onNodeWithText("A provider key must differ from the OpenRouter and OpenAI keys.")
+            .performScrollTo().assertIsDisplayed()
+        assertEquals(null, tested)
+
+        composeRule.onNodeWithText("Provider API key").performScrollTo().performTextReplacement("Work-Secret")
+        composeRule.onNodeWithText("Test provider key").performScrollTo().performClick()
+        composeRule.onNodeWithText("Loaded 12 models, 12 with prices.").performScrollTo().assertIsDisplayed()
+        assertEquals("https://example.com/v1", tested?.baseUrl)
+        assertEquals("Work-Secret", tested?.apiKey)
+        assertEquals(emptyList<ModelProvider>(), providers)
+
+        composeRule.onNodeWithText("Add provider").performClick()
+        composeRule.onNodeWithText("Work").assertIsDisplayed()
+        assertEquals(tested, providers.single())
+    }
+
+    @Test
+    fun removingAProviderStagesRemovalOfTheProviderAndItsKey() {
+        val vm = viewModel()
+        val provider = PROVIDER_PRESETS.first().copy(apiKey = "provider-secret")
+        var saved: AgentConfig? = null
+        composeRule.setContent {
+            OpenRouterAgentTheme {
+                SettingsBottomSheet(
+                    initialConfig = AgentConfig(modelProviders = listOf(provider)),
+                    onDismiss = {},
+                    onSave = { saved = it },
+                    onValidate = {},
+                    agent = vm,
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("Custom providers").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText(provider.name).performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("Remove ${provider.name}").performScrollTo().performClick()
+        composeRule.onNodeWithText(provider.name).assertDoesNotExist()
+        assertEquals(null, saved)
+        composeRule.onNodeWithText("Save settings").performClick()
+        composeRule.waitForIdle()
+        assertEquals(emptyList<ModelProvider>(), saved?.modelProviders)
     }
 
     @Test

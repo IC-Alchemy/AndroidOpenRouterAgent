@@ -15,6 +15,16 @@ import org.robolectric.annotation.Config
 @Config(sdk = [35])
 class OpenRouterOnlySettingsTest {
     @Test
+    fun openRouterSettingsOnlyOfferOpenRouterModels() {
+        val router = CatalogModel("openai/gpt-5", "GPT-5", 400_000, setOf("tools"))
+        val direct = router.copy(id = "${OPENAI_MODEL_PREFIX}gpt-5")
+        val custom = router.copy(id = customModelId("example", "gpt-5"))
+        val choices = ModelChoices(listOf(router, direct, custom), loading = false, error = null, onRefresh = {})
+
+        assertEquals(listOf(router), choices.openRouterModels)
+    }
+
+    @Test
     fun legacyProviderSettingsDoNotOverrideOpenRouterOrRequireOldCredentials() {
         val context = ApplicationProvider.getApplicationContext<Application>()
         val prefs = context.getSharedPreferences("agent_settings", Context.MODE_PRIVATE)
