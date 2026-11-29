@@ -242,8 +242,9 @@ internal class CustomizationAssistant(
             handler = handler,
             value = value,
             enabled = enabled,
+            version = CUSTOM_TOOL_VERSION,
         )
-        tool.problem(strictSchema = true)?.let { throw IllegalArgumentException(it) }
+        tool.saveProblem(strictSchema = true)?.let { throw IllegalArgumentException(it) }
 
         val nextTools = if (existing == null) {
             config.customTools + tool

@@ -869,7 +869,9 @@ class AgentViewModel internal constructor(
                         shellSteps = result.shellSteps, searchQueries = result.searchQueries,
                         citations = (result.citations + progress?.sources.orEmpty()).distinctBy { it.url },
                         usage = result.usage, modelUsed = result.modelUsed,
-                        notice = result.notice,
+                        notice = listOfNotNull(result.notice,
+                            if (noTools) null else skippedToolsNotice(currentConfig.skippedCustomTools()))
+                            .joinToString("\n").ifBlank { null },
                         media = result.media,
                         tokensPerSecond = progress?.rate?.finished(SystemClock.elapsedRealtime())?.averageTokensPerSecond,
                         toolActivity = progress?.tools.orEmpty().map {

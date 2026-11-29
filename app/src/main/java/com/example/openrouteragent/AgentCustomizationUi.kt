@@ -526,14 +526,25 @@ internal fun CustomizationSheet(
                                 description = "Create a template, ask-me prompt, or HTTPS webhook manually or with the selected model.",
                             )
                         } else {
-                            config.customTools.forEach { item ->
+                            config.customTools.forEachIndexed { index, item ->
+                                // A later tool with the same name as a working one is the one runs skip.
+                                val broken = item.enabled && (item.problem() != null || config.customTools.take(index)
+                                    .any { it.enabled && it.problem() == null && it.name == item.name })
+                                val reason = item.problem() ?: "Another tool already uses this name."
                                 CustomizationItemCard(
                                     title = item.name,
                                     description = item.description,
-                                    statusLabel = if (item.enabled) "On" else "Off",
-                                    statusTone = if (item.enabled) BadgeTone.SECONDARY else BadgeTone.MUTED,
-                                    metadata = if (item.enabled) "Handler: ${toolHandlerLabel(item.handler)}"
-                                        else "Off · not sent to the model",
+                                    statusLabel = when {
+                                        broken -> "Needs fixing"
+                                        item.enabled -> "On"
+                                        else -> "Off"
+                                    },
+                                    statusTone = if (item.enabled && !broken) BadgeTone.SECONDARY else BadgeTone.MUTED,
+                                    metadata = when {
+                                        broken -> "Skipped in runs: $reason"
+                                        item.enabled -> "Handler: ${toolHandlerLabel(item.handler)}"
+                                        else -> "Off · not sent to the model"
+                                    },
                                     isOn = item.enabled,
                                     onToggle = { on ->
                                         commit(
@@ -724,9 +735,10 @@ internal fun CustomizationSheet(
                                     name = draft.name.trim(),
                                     description = draft.description.trim(),
                                     value = if (draft.handler == "webhook") draft.value.trim() else draft.value,
+                                    version = CUSTOM_TOOL_VERSION,
                                 )
                                 val tools = config.customTools.filterNot { it.id == draft.id }
-                                error = revised.problem()
+                                error = revised.saveProblem()
                                     ?: if (tools.any { it.name == revised.name }) "That tool name is already in use." else null
                                 if (error == null) {
                                     val nextTools = if (config.customTools.any { it.id == revised.id }) {

@@ -118,7 +118,7 @@ internal open class AgentSdkRuntime(private val context: Context) {
             throw IOException("Add your OpenRouter API key in Settings to use ${model.name}, or choose an OpenAI (direct) model.")
         }
         approvedToolOrigins = if (settings.sdk.toolChoice == "none") emptySet() else
-            (listOf(settings.mcpUrl) + settings.customTools.filter { it.enabled && it.handler == "webhook" }
+            (listOf(settings.mcpUrl) + settings.usableCustomTools().filter { it.handler == "webhook" }
                 .map { it.value }).mapNotNull { it.toHttpUrlOrNull() }
                 .map { Triple(it.scheme, it.host, it.port) }.toSet()
         val run = ActiveRun(UUID.randomUUID().toString(), CompletableDeferred(),
@@ -536,7 +536,7 @@ internal fun runtimeOptions(
         modelDetails.put(it.id, JSONObject().put("tools", it.supportsTools).put("parameters", JSONArray(it.parameters))
             .put("input", JSONArray(it.inputModalities)).put("output", JSONArray(it.outputModalities)))
     }
-    val effectiveTools = config.customTools.filter { it.enabled && config.sdk.toolChoice != "none" }
+    val effectiveTools = if (config.sdk.toolChoice == "none") emptyList() else config.usableCustomTools()
     val skills = (listOfNotNull(guide) + config.savedSkills).filter { it.enabled }
     return JSONObject().put("apiKey", config.apiKey).put("model", model.id).put("history", history)
         .put("prompt", prompt).put("instructions", runInstructions(config))

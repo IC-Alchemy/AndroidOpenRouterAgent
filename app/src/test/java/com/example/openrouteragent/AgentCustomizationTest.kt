@@ -43,22 +43,47 @@ class AgentCustomizationTest {
     }
 
     @Test
-    fun toolsThatAreTurnedOffHaveNoEffect() {
-        val good = CustomAgentTool(name = "safe_tool", description = "Format a response", value = "{{title}}")
-        val broken = CustomAgentTool(name = "half_done", description = "", value = "", enabled = false)
-        val duplicate = good.copy(id = "other", enabled = false)
-        val config = AgentConfig(customTools = listOf(good, broken, duplicate))
-        // A broken or duplicate tool that is off doesn't block runs, and isn't counted as a tool.
+    fun toolsThatAreOffOrBrokenNeverBlockARun() {
+        val good = CustomAgentTool(name = "safe_tool", description = "Format a response", value = "{{title}}",
+            schema = """{"type":"object","properties":{"title":{"type":"string"}}}""")
+        val broken = CustomAgentTool(name = "half_done", description = "Half done", value = "x", handler = "http_post")
+        val duplicate = good.copy(id = "other")
+        val config = AgentConfig(customTools = listOf(good, broken, duplicate, good.copy(id = "off", name = "off_tool", enabled = false)))
         assertNull(config.settingsError())
-        assertEquals("Check your enabled custom tools for invalid or duplicate names.",
-            config.copy(customTools = listOf(good, broken.copy(enabled = true))).settingsError())
-        assertNotNull(config.copy(customTools = listOf(good, duplicate.copy(enabled = true))).settingsError())
+        assertEquals(listOf(good), config.usableCustomTools())
+        assertEquals(listOf("half_done", "safe_tool"), config.skippedCustomTools().map { it.name })
+        assertTrue(skippedToolsNotice(config.skippedCustomTools())!!.contains("half_done"))
+        assertNull(skippedToolsNotice(emptyList()))
         val off = AgentConfig(enableShellSandbox = false, enableWebSearch = false, enableDateTime = false,
             webFetch = false, deviceTools = false, imageGeneration = false, advisorTool = false, fusionTool = false,
             modelSearchTool = false, decisionsTool = false, enableWorkspaceFiles = false, extraToolsJson = "",
-            customTools = listOf(good.copy(enabled = false)))
+            customTools = listOf(good.copy(enabled = false), broken))
         assertFalse(off.agentToolsEnabled())
         assertTrue(off.copy(customTools = listOf(good)).agentToolsEnabled())
+    }
+
+    @Test
+    fun templatePlaceholdersMustBeSchemaProperties() {
+        val tool = CustomAgentTool(name = "note", description = "Note", value = "Note {{ id }} by {{author}}",
+            schema = """{"type":"object","properties":{"id":{"type":"number"}}}""")
+        assertNull(tool.problem())
+        assertEquals(listOf("author"), tool.unknownPlaceholders())
+        assertTrue(tool.saveProblem()!!.contains("{{author}}"))
+        assertNull(tool.copy(value = "Note {{id}}").saveProblem())
+        assertNotNull(tool.copy(handler = "unknown").problem())
+    }
+
+    @Test
+    fun olderToolRecordsAreMigratedOnLoad() {
+        val legacy = CustomAgentTool(name = "hook", description = "Hook", handler = " HTTP ", value = " https://example.com/hook ")
+        val migrated = legacy.migrated()
+        assertEquals("webhook", migrated.handler)
+        assertEquals("https://example.com/hook", migrated.value)
+        assertEquals(CUSTOM_TOOL_VERSION, migrated.version)
+        assertEquals(migrated, migrated.migrated())
+        assertEquals("ask", legacy.copy(handler = "", value = "").migrated().handler)
+        assertEquals("template", legacy.copy(handler = "Template", value = "Hi").migrated().handler)
+        assertEquals("mystery", legacy.copy(handler = "mystery").migrated().handler)
     }
 
     @Test
