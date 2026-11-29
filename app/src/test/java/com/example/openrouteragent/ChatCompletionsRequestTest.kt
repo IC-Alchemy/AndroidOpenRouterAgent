@@ -165,4 +165,47 @@ class ChatCompletionsRequestTest {
         assertFalse(body.has("tools"))
         assertFalse(body.has("tool_choice"))
     }
+
+    private fun call(id: String, name: String) = JSONObject().put("type", "function_call").put("call_id", id)
+        .put("name", name).put("arguments", "{}")
+
+    private fun output(id: String) = JSONObject().put("type", "function_call_output").put("call_id", id)
+        .put("output", "r")
+
+    @Test
+    fun orphanedToolOutputAndCallsAreDropped() {
+        val input = JSONArray().put(userMessage("hi"))
+            .put(call("c1", "")).put(output("c1"))
+            .put(call("c2", "unanswered"))
+            .put(output("never_called"))
+        val list = messages(convert(JSONObject().put("input", input)))
+        assertEquals(1, list.size)
+        assertEquals("user", list[0].getString("role"))
+    }
+
+    @Test
+    fun unansweredCallIsDroppedButAnsweredSiblingStays() {
+        val input = JSONArray().put(call("a", "x")).put(call("b", "y")).put(output("b"))
+        val list = messages(convert(JSONObject().put("input", input)))
+        assertEquals(2, list.size)
+        val calls = list[0].getJSONArray("tool_calls")
+        assertEquals(1, calls.length())
+        assertEquals("b", calls.getJSONObject(0).getString("id"))
+        assertTrue(list[0].isNull("content"))
+    }
+
+    @Test
+    fun assistantTextAndFollowingCallsShareOneMessage() {
+        val input = JSONArray().put(userMessage("hi"))
+            .put(JSONObject().put("type", "message").put("role", "assistant").put("content", JSONArray()
+                .put(JSONObject().put("type", "output_text").put("text", "Checking."))
+                .put(JSONObject().put("type", "output_text").put("text", ""))))
+            .put(call("c1", "f")).put(output("c1"))
+        val list = messages(convert(JSONObject().put("input", input)))
+        assertEquals(3, list.size)
+        assertEquals("assistant", list[1].getString("role"))
+        assertEquals("Checking.", list[1].getString("content"))
+        assertEquals("c1", list[1].getJSONArray("tool_calls").getJSONObject(0).getString("id"))
+        assertEquals("tool", list[2].getString("role"))
+    }
 }

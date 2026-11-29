@@ -56,7 +56,12 @@ private fun chatMessages(source: JSONObject): JSONArray {
             var pendingCalls = JSONArray()
             fun flushCalls() {
                 if (pendingCalls.length() > 0) {
-                    messages.put(JSONObject().put("role", "assistant").put("tool_calls", pendingCalls))
+                    val last = messages.optJSONObject(messages.length() - 1)
+                    if (last != null && last.str("role") == "assistant" && !last.has("tool_calls")) {
+                        last.put("tool_calls", pendingCalls)
+                    } else {
+                        messages.put(JSONObject().put("role", "assistant").put("tool_calls", pendingCalls))
+                    }
                     pendingCalls = JSONArray()
                 }
             }
@@ -98,7 +103,51 @@ private fun chatMessages(source: JSONObject): JSONArray {
         }
         else -> Unit
     }
-    return messages
+    return withoutOrphanedToolMessages(messages)
+}
+
+/**
+ * Chat Completions rejects a tool message without a preceding tool_calls entry, and a tool_calls entry without a
+ * tool reply. Drops both kinds, and any assistant message left with neither content nor tool_calls.
+ */
+private fun withoutOrphanedToolMessages(messages: JSONArray): JSONArray {
+    val emitted = HashSet<String>()
+    val replied = HashSet<String>()
+    val firstPass = ArrayList<JSONObject>()
+    for (index in 0 until messages.length()) {
+        val message = messages.optJSONObject(index) ?: continue
+        if (message.str("role") == "tool") {
+            val id = message.str("tool_call_id")
+            if (id !in emitted) continue
+            replied.add(id)
+        } else {
+            val calls = message.optJSONArray("tool_calls")
+            if (calls != null) {
+                for (c in 0 until calls.length()) calls.optJSONObject(c)?.str("id")?.let { emitted.add(it) }
+            }
+        }
+        firstPass.add(message)
+    }
+    val out = JSONArray()
+    for (message in firstPass) {
+        val calls = message.optJSONArray("tool_calls")
+        if (message.str("role") == "assistant" && calls != null) {
+            val kept = JSONArray()
+            for (c in 0 until calls.length()) {
+                val call = calls.optJSONObject(c) ?: continue
+                if (call.str("id") in replied) kept.put(call)
+            }
+            message.remove("tool_calls")
+            if (kept.length() > 0) {
+                message.put("tool_calls", kept)
+                if (!message.has("content")) message.put("content", JSONObject.NULL)
+            } else if (message.str("content").isEmpty()) {
+                continue
+            }
+        }
+        out.put(message)
+    }
+    return out
 }
 
 private fun chatMessage(item: JSONObject): JSONObject? {
@@ -112,8 +161,9 @@ private fun chatMessage(item: JSONObject): JSONObject? {
             for (index in 0 until raw.length()) {
                 val part = raw.opt(index) as? JSONObject ?: continue
                 when (part.str("type")) {
-                    "input_text", "output_text" ->
-                        parts.put(JSONObject().put("type", "text").put("text", part.str("text")))
+                    "input_text", "output_text" -> part.str("text").takeIf(String::isNotEmpty)?.let {
+                        parts.put(JSONObject().put("type", "text").put("text", it))
+                    }
                     "input_image" -> if (chatRole == "user") {
                         val url = part.str("image_url").ifEmpty { part.str("imageUrl") }
                         if (url.isNotEmpty()) {
