@@ -7,13 +7,13 @@ plugins {
 
 android {
     namespace = "com.example.openrouteragent"
-    compileSdk = 35
-    buildToolsVersion = "35.0.0"
+    compileSdk = 36
+    buildToolsVersion = "36.0.0"
 
     defaultConfig {
         applicationId = "com.icalchemy.openrouteragent"
         minSdk = 26
-        targetSdk = 35
+        targetSdk = 36
         versionCode = 7
         versionName = "2.5.0"
         val moderationReportUrl = providers.gradleProperty("moderationReportUrl").orNull.orEmpty()

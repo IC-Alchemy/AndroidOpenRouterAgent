@@ -339,44 +339,46 @@ class PrecisionStudioUiTest {
 
         composeRule.setContent {
             OpenRouterAgentTheme(darkTheme = true) {
-                androidx.compose.foundation.layout.Column {
-                    AgentRunStatus(
-                        progress = progress,
-                        waitingForApproval = false,
-                        following = false,
-                        providerName = "OpenRouter",
-                        onActivity = {},
-                        onFollow = {},
-                    )
-                    LiveAgentReply(
-                        progress = progress,
-                        interrupted = false,
-                        showReasoning = true,
-                    )
-                    LiveAgentReply(
-                        progress = progress,
-                        interrupted = false,
-                        showReasoning = false,
-                    )
+                CompositionLocalProvider(LocalControlLabels provides ControlLabels(visible = true, setVisible = {})) {
+                    Column(Modifier.verticalScroll(rememberScrollState())) {
+                        AgentRunStatus(
+                            progress = progress,
+                            waitingForApproval = false,
+                            following = false,
+                            providerName = "OpenRouter",
+                            onActivity = {},
+                            onFollow = {},
+                        )
+                        LiveAgentReply(
+                            progress = progress,
+                            interrupted = false,
+                            showReasoning = true,
+                        )
+                        LiveAgentReply(
+                            progress = progress,
+                            interrupted = false,
+                            showReasoning = false,
+                        )
+                    }
                 }
             }
         }
 
         composeRule.onNodeWithText("Model is reasoning").assertIsDisplayed()
-        composeRule.onNodeWithContentDescription("Jump to latest").assertIsDisplayed()
-        composeRule.onNodeWithContentDescription("Run activity").assertIsDisplayed()
-        composeRule.onAllNodesWithText("Thought").assertCountEquals(2)
-        composeRule.onAllNodesWithText("Thought")[1].assertIsDisplayed().assertHeightIsAtLeast(48.dp)
+        composeRule.onNodeWithText("Latest").assertIsDisplayed()
+        composeRule.onNodeWithText("Activity").assertIsDisplayed()
+        composeRule.onAllNodesWithText("Thought").assertCountEquals(1)
+        composeRule.onNodeWithText("Thought").performScrollTo().assertIsDisplayed().assertHeightIsAtLeast(48.dp)
         composeRule
             .onAllNodes(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Collapsed"))
-            .assertCountEquals(2)
+            .assertCountEquals(1)
         composeRule.onAllNodesWithText("Analyzing sandbox environment").assertCountEquals(0)
-        composeRule.onAllNodesWithText("Thought")[1].performClick()
+        composeRule.onNodeWithText("Thought").performClick()
         composeRule
             .onAllNodes(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Expanded"))
             .assertCountEquals(1)
-        composeRule.onNodeWithText("Analyzing sandbox environment").assertIsDisplayed()
-        composeRule.onAllNodesWithText("Partial stream")[0].assertIsDisplayed()
+        composeRule.onNodeWithText("Analyzing sandbox environment").performScrollTo().assertIsDisplayed()
+        composeRule.onAllNodesWithText("Partial stream")[0].performScrollTo().assertIsDisplayed()
         assertEquals(
             StudioLightColorScheme.onErrorContainer,
             agentResponseReportContentColor(isWarningCard = true, colors = StudioLightColorScheme),
@@ -388,13 +390,15 @@ class PrecisionStudioUiTest {
     }
 
     @Test
-    fun streamedThinkingStartsCollapsedAndCanBeOpenedWhileRunning() {
-        val progress = AgentProgress(started = 0L, phase = "reasoning", summary = "Thinking text")
+    fun streamedThinkingShowsRecentTextAndCanBeExpandedWhileRunning() {
+        val thinking = "Beginning of reasoning. " + "streaming details ".repeat(50) + "Newest ending."
+        val progress = AgentProgress(started = 0L, phase = "reasoning", summary = thinking)
         composeRule.setContent { OpenRouterAgentTheme { LiveAgentReply(progress, showReasoning = true) } }
 
-        composeRule.onAllNodesWithText("Thinking text").assertCountEquals(0)
+        composeRule.onAllNodesWithText("Beginning of reasoning.", substring = true).assertCountEquals(0)
+        composeRule.onNodeWithText("Newest ending.", substring = true).assertIsDisplayed()
         composeRule.onNodeWithText("Thinking…").performClick()
-        composeRule.onNodeWithText("Thinking text").assertIsDisplayed()
+        composeRule.onNodeWithText("Beginning of reasoning.", substring = true).assertIsDisplayed()
     }
 
     @Test

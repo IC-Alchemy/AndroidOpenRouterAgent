@@ -135,9 +135,24 @@ The worker sees the task description supplied by the main model. Worker usage is
 
 ### Prerequisites
 
-- **JDK 17** or later (`java -version`)
-- **Android SDK Platform 35** and **Build-Tools 35.0.0**
+- **Android Studio Meerkat Feature Drop 2024.3.2 or newer**, with **JDK 17**
+- **Android SDK Platform 36** and **Build-Tools 36.0.0**
 - *(Optional)* **Node.js 22+** — only required if you modify the bundled TypeScript Agent SDK runtime under `agent-runtime/` (the prebuilt `app/src/main/assets/agent/agent.js` bundle is checked into git).
+
+### Open in Android Studio
+
+Choose **File → Open**, select the repository root (the folder containing
+`settings.gradle.kts`), and let Gradle sync using the checked-in wrapper. Set
+the Gradle JDK to the bundled JDK or another JDK 17 installation. Use SDK
+Manager to install the platform and build tools above if they are missing.
+Select the `app` run configuration and a device or emulator to run the debug
+build. The debug application ID ends in `.studio` and is separate from the
+release application ID.
+
+For Play testing, see the [testing and monetization plan](docs/PLAY_STORE_PLAN.md)
+and the [draft store listing](docs/PLAY_STORE_LISTING.md). A release bundle
+needs an upload key and the moderation reporting destination configured before
+it is distributed; a debug APK is not a Play release.
 
 ### Configure the Android SDK path
 
@@ -202,13 +217,17 @@ adb install -r app\build\outputs\apk\debug\app-debug.apk
 
 1. On your VPS, add an n8n **Webhook** trigger with HTTP method **POST**, path `moderation-reports`, and **Authentication** set to **None**. Use HTTPS and rate-limit this public route at your reverse proxy. Keep the n8n editor and report storage private.
 2. Save `{{ $json.body.prompt }}`, `{{ $json.body.response }}`, and `{{ $json.body.reason }}` to your private review queue. Set the webhook to **Using 'Respond to Webhook' Node**. After the write succeeds, have that node respond with **No Data** and HTTP `204`. Let a failed write fail the workflow or return a non-`2xx` status. The app treats any `2xx` response as successful.
-3. Publish the workflow and copy its **Production URL** into `gradle.properties`. Replace the example below with your full webhook URL, including the `/webhook/` path.
+3. Publish the workflow and set its **Production URL** in your Gradle user
+   properties file (`~/.gradle/gradle.properties`, or
+   `%USERPROFILE%\.gradle\gradle.properties` on Windows). Keep the checked-in
+   project default empty. Replace the example below with the full webhook URL,
+   including the `/webhook/` path.
 
    ```properties
    moderationReportUrl=https://n8n.example.com/webhook/moderation-reports
    ```
 
-4. Rebuild the app and send a report from **Report response** on an AI reply. Check that the report reached your queue. You can also set or override the URL for a build with `-PmoderationReportUrl=https://n8n.example.com/webhook/moderation-reports`. A blank URL leaves reporting unconfigured.
+4. Rebuild the app and send a report from **Report response** on an AI reply. Check that the report reached your queue. You can also set or override the URL for a build with `-PmoderationReportUrl=https://n8n.example.com/webhook/moderation-reports`. A blank URL leaves reporting unconfigured. The URL is embedded in the app and must not be treated as a secret or as authentication; protect and rate-limit the receiver accordingly.
 
 [n8n Webhook node documentation](https://docs.n8n.io/integrations/builtin/core-nodes/n8n-nodes-base.webhook/)
 

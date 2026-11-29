@@ -1,6 +1,8 @@
 package com.example.openrouteragent
 
 import android.app.Application
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.os.Looper
 import androidx.test.core.app.ApplicationProvider
 import kotlinx.coroutines.runBlocking
@@ -15,6 +17,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowNetworkCapabilities
 
 /** A failed or stopped run keeps the chat, and a run that stopped mid-way continues from its checkpoint. */
 @RunWith(RobolectricTestRunner::class)
@@ -113,6 +116,15 @@ class RunRecoveryViewModelTest {
                 .setHeader("X-Test-Checkpoint", """[{"type":"message","role":"user","content":"Long job"}]""")
                 .setHeader("X-Test-Partial", "Step 1 done"))
             server.enqueue(MockResponse().setBody("All steps done"))
+            // Recovery waits for a validated network before retrying; MockWebServer alone does not provide one.
+            val app = ApplicationProvider.getApplicationContext<Application>()
+            val connectivity = app.getSystemService(ConnectivityManager::class.java)
+            shadowOf(connectivity).setDefaultNetworkActive(true)
+            val capabilities = ShadowNetworkCapabilities.newInstance()
+            shadowOf(capabilities).addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+            shadowOf(capabilities).addCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+            shadowOf(connectivity).setNetworkCapabilities(checkNotNull(connectivity.activeNetwork), capabilities)
+            assertTrue("The mock device needs a validated network for an automatic continuation", RunEnvironment.networkReady())
             vm.send("Long job")
             awaitCondition { vm.activePrompt == null && vm.workspace.messages.size == 2 }
 
