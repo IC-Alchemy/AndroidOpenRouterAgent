@@ -74,6 +74,13 @@ class AgentCustomizationTest {
     }
 
     @Test
+    fun placeholderPatternEscapesBothBracesForAndroid() {
+        // Android's ICU regex engine rejects a bare "}" (the desktop JVM accepts it), which closed the app on launch.
+        assertTrue(templatePlaceholder.pattern.endsWith("\\}\\}"))
+        assertEquals(listOf("a", "b"), templatePlaceholder.findAll("{{a}} and {{ b }}").map { it.groupValues[1] }.toList())
+    }
+
+    @Test
     fun olderToolRecordsAreMigratedOnLoad() {
         val legacy = CustomAgentTool(name = "hook", description = "Hook", handler = " HTTP ", value = " https://example.com/hook ")
         val migrated = legacy.migrated()
