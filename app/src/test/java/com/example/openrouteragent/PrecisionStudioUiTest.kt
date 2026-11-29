@@ -308,6 +308,11 @@ class PrecisionStudioUiTest {
         composeRule.onNodeWithText("Reasoning").performScrollTo().performClick()
         composeRule.onNodeWithText("Checked distribution parameters.").performScrollTo().assertIsDisplayed()
 
+        // Sandbox runs are folded into one row until it is opened.
+        composeRule.onAllNodesWithText("Sandbox run 1").assertCountEquals(0)
+        composeRule.onNodeWithText("2 sandbox runs · 1 failed · 1 file").performScrollTo().performClick()
+        composeRule.waitForIdle()
+
         // Expand sandbox terminal cards and click file chip
         composeRule.onNodeWithText("Sandbox run 1").performScrollTo().performClick()
         composeRule.waitForIdle()
@@ -385,6 +390,38 @@ class PrecisionStudioUiTest {
             StudioLightColorScheme.primary,
             agentResponseReportContentColor(isWarningCard = false, colors = StudioLightColorScheme),
         )
+    }
+
+    @Test
+    fun runMeterRefreshesOncePerSecondNotOnEveryStreamedChunk() {
+        var progress by mutableStateOf(AgentProgress(started = 0L, rate = TokenRate(lastRate = 42.0)))
+        composeRule.mainClock.autoAdvance = false
+        composeRule.setContent {
+            OpenRouterAgentTheme {
+                AgentRunStatus(progress, waitingForApproval = false, following = true, onActivity = {}, onFollow = {})
+            }
+        }
+        composeRule.mainClock.advanceTimeByFrame()
+        composeRule.onNodeWithText("42").assertIsDisplayed()
+
+        progress = progress.copy(rate = TokenRate(lastRate = 99.0))
+        composeRule.mainClock.advanceTimeBy(METER_REFRESH_MS / 2)
+        composeRule.onNodeWithText("42").assertIsDisplayed()
+        composeRule.onAllNodesWithText("99").assertCountEquals(0)
+
+        composeRule.mainClock.advanceTimeBy(METER_REFRESH_MS)
+        composeRule.onNodeWithText("99").assertIsDisplayed()
+    }
+
+    @Test
+    fun sandboxRunsSummaryCountsRunsFailuresAndFiles() {
+        val ok = ShellExecutionStep(containerId = "c1", commands = listOf("ls"),
+            results = listOf(ShellCommandResult(command = "ls", stdout = "", stderr = "", outcome = "exit 0")),
+            files = emptyList())
+        assertEquals("1 sandbox run", sandboxRunsSummary(listOf(ok)))
+        val failed = ok.copy(results = listOf(ShellCommandResult(command = "x", stdout = "", stderr = "", outcome = "exit 2")),
+            files = listOf(ContainerFileRef(fileId = "f1", path = "a"), ContainerFileRef(fileId = "f2", path = "b")))
+        assertEquals("10 sandbox runs · 1 failed · 2 files", sandboxRunsSummary(List(9) { ok } + failed))
     }
 
     @Test

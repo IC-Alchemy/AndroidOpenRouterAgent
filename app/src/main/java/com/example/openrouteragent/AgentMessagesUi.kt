@@ -162,14 +162,8 @@ internal fun AgentResponseCard(
                 CollapsibleReasoningBox(entry.reasoningSummary)
             }
 
-            // Hosted Linux Sandbox Execution Cards
-            entry.shellSteps.forEachIndexed { idx, step ->
-                SandboxTerminalCard(
-                    stepIndex = idx + 1,
-                    step = step,
-                    onFileClick = onFileClick
-                )
-            }
+            // Hosted Linux sandbox runs stay folded into one row, like sources, so they never crowd out the reply.
+            SandboxRunsDisclosure(entry.shellSteps, onFileClick)
 
             // Searches and sources stay folded into one row so they never crowd out the reply.
             SourcesDisclosure(entry.citations, entry.searchQueries)
