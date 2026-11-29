@@ -393,6 +393,7 @@ internal fun AgentProgress.status(providerName: String = "OpenRouter"): String =
     }
     "answering" -> "Streaming reply"
     "finishing" -> "Saving reply"
+    "extending" -> "Reply reached the length limit · continuing it" + detail?.let { " ($it)" }.orEmpty()
     "continuing" -> "Request stopped · continuing from saved progress" + detail?.let { " ($it)" }.orEmpty()
     "repetition" -> "Agent detected repeating steps"
     else -> "Waiting for updates"

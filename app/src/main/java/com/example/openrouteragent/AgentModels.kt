@@ -175,6 +175,8 @@ data class AgentRunResult(
     val notice: String? = null,
     /** Images the model made, already saved with the chat. */
     val media: List<ChatMedia> = emptyList(),
+    /** The reply stopped because it reached the output token limit, not because the model finished it. */
+    val cutOff: Boolean = false,
 )
 
 const val DEFAULT_MODEL = "anthropic/claude-sonnet-4.5"
@@ -218,8 +220,9 @@ fun AgentConfig.settingsError(): String? = when {
         "A management key can't send chats. Use a regular API key for chats."
     workspaceKeys.values.any { key -> key.isBlank() || key.trim().any { it.code !in 33..126 } } ->
         "Enter workspace API keys without spaces."
-    customTools.size > 32 || customTools.map { it.name }.distinct().size != customTools.size ||
-        customTools.any { it.problem() != null } -> "Check your custom tools for invalid or duplicate names."
+    // A tool that can't run never blocks the others: runs skip it and say so (see usableCustomTools). Tools are checked
+    // when they are saved instead.
+    customTools.size > 32 -> "You can save up to 32 custom tools."
     savedSkills.size > 32 || savedSkills.map { it.name }.distinct().size != savedSkills.size ||
         savedSkills.any { it.name == GUIDE_NAME || it.problem() != null } -> "Check your saved skills for invalid or duplicate names."
     else -> hostedToolsError(extraToolsJson) ?: sdk.problem()
@@ -273,5 +276,5 @@ data class InterruptedTurn(
 fun AgentConfig.agentToolsEnabled(): Boolean =
     sdk.toolChoice != "none" && (enableShellSandbox || enableWebSearch || enableDateTime || webFetch || deviceTools ||
         imageGeneration || advisorTool || fusionTool || modelSearchTool || decisionsTool ||
-        enableWorkspaceFiles || customTools.any { it.enabled } || mcpUrl.isNotBlank() ||
+        enableWorkspaceFiles || usableCustomTools().isNotEmpty() || mcpUrl.isNotBlank() ||
         (extraToolsJson.isNotBlank() && extraToolsJson.replace(Regex("\\s"), "") != "[]"))

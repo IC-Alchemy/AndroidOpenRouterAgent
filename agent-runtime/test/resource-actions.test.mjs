@@ -82,13 +82,14 @@ test('invalid resource arguments are rejected before approval', async () => {
     { ...custom, handler: 'webhook', value: 'http://example.com' },
     { ...custom, handler: 'webhook', value: 'https://example.com?' },
     { ...custom, handler: 'webhook', value: 'https://example.com#' },
+    { ...custom, handler: 'template', value: 'Note {{missing}}' },
     { ...custom, name: 'create_skill' },
     { ...custom, name: 'mini_app_save' },
     { ...custom, name: 'mini_app_custom' },
     ...['list_project_files', 'read_project_file', 'write_project_file', 'edit_project_file']
       .map(name => ({ ...custom, name })),
   ]) {
-    await assert.rejects(actions.create_custom_tool.execute(args), /schema|webhook|tool name/i);
+    await assert.rejects(actions.create_custom_tool.execute(args), /schema|webhook|tool name|template/i);
   }
   assert.equal(actions.create_skill.inputSchema.safeParse({
     name: 'notes', description: 'Take notes', body: 'Keep a log', unexpected: true,

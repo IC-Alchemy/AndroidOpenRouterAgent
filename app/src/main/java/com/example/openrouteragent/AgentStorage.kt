@@ -37,7 +37,9 @@ class AgentStorage internal constructor(context: Context, private val key: () ->
         val raw = prefs.getString("config", null)
         val saved = raw?.let { json.decodeFromString<AgentConfig>(it) } ?: AgentConfig()
         removeLegacyProviderSettings(raw)
-        return saved.copy(apiKey = readSecret("encrypted_key", "key_iv"),
+        // Tools saved by older versions are brought up to the current record format.
+        return saved.copy(customTools = saved.customTools.map { it.migrated() },
+            apiKey = readSecret("encrypted_key", "key_iv"),
             mcpToken = readSecret("encrypted_mcp_token", "mcp_token_iv"),
             managementKey = readSecret("encrypted_management_key", "management_key_iv"),
             activityManagementKey = readSecret("encrypted_activity_management_key", "activity_management_key_iv"),

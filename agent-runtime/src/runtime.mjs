@@ -88,7 +88,13 @@ export function buildTools(options, events, signal, onWorkerUsage) {
   const hasBodyBuilder = options.appActions && events.fetcher && options.bodyBuilderModels?.length &&
     options.modelDetails?.[options.model]?.tools !== false;
   for (const spec of options.customTools ?? []) {
-    if (!githubToolNames.includes(spec.name)) tools.push(customTool(spec, events, signal));
+    if (githubToolNames.includes(spec.name)) continue;
+    // One bad saved tool is left out with a warning; it never stops the run.
+    try {
+      tools.push(customTool(spec, events, signal));
+    } catch (error) {
+      console.warn(`Skipped custom tool ${spec?.name}: ${error?.message ?? error}`);
+    }
   }
   if (hasBodyBuilder && !tools.some(item => item.function?.name === bodyBuilderName)) {
     tools.push(bodyBuilderTool(options, events.fetcher, signal, onWorkerUsage));
