@@ -88,32 +88,35 @@ internal fun AgentRunStatus(
     val idle = ((now - progress.lastEvent) / 1_000).coerceAtLeast(0)
     val runningTime = ((now - progress.started) / 1_000).coerceAtLeast(0)
     val status = if (waitingForApproval) "Waiting for your approval" else progress.status(providerName)
-    OutlinedSection(Modifier.widthIn(max = 840.dp).padding(horizontal = 14.dp, vertical = 6.dp)) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            CircularProgressIndicator(Modifier.size(15.dp), strokeWidth = 2.dp)
-            Column(Modifier.weight(1f)) {
-                RunMeter(shownRate, now)
-                Text(status, style = MaterialTheme.typography.labelMedium,
-                    maxLines = 2, overflow = TextOverflow.Ellipsis)
-                val duration = if (runningTime < 60) "${runningTime}s"
-                    else "${runningTime / 60}m ${runningTime % 60}s"
-                val model = progress.model?.let { " · $it" }.orEmpty()
-                Text(
-                    "Step ${progress.step} · $duration$model",
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    style = MaterialTheme.typography.labelSmall,
-                    fontFamily = FontFamily.Monospace,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+    val duration = if (runningTime < 60) "${runningTime}s" else "${runningTime / 60}m ${runningTime % 60}s"
+    val meta = listOfNotNull("step ${progress.step}", duration,
+        "idle ${idle}s".takeIf { !waitingForApproval && idle >= 12 }).joinToString(" · ")
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    // One thin line: the reply is what people came to read, so the run's telemetry stays out of its way.
+    Surface(color = MaterialTheme.colorScheme.surfaceContainerLow, modifier = Modifier.widthIn(max = 840.dp).fillMaxWidth()) {
+        Row(Modifier.fillMaxWidth().heightIn(min = 36.dp).padding(start = 14.dp, end = 2.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            CircularProgressIndicator(Modifier.size(11.dp), strokeWidth = 1.5.dp)
+            RunMeter(shownRate, now)
+            Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(status, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false))
+                Text(meta, style = MaterialTheme.typography.labelSmall, fontFamily = FontFamily.Monospace,
+                    color = muted, maxLines = 1, softWrap = false)
             }
-            if (!following) SymbolAction("Latest", Icons.Default.KeyboardArrowDown, onFollow)
-            SymbolAction("Activity", StudioSymbols.Activity, onActivity)
+            if (!following) CompactIconAction("Jump to latest", Icons.Default.KeyboardArrowDown, onFollow)
+            CompactIconAction("Run activity", StudioSymbols.Activity, onActivity)
         }
-        if (!waitingForApproval && idle >= 12) {
-            Text("No new events for ${idle}s", style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(bottom = 6.dp))
+    }
+}
+
+/** A small icon button for the run status line, with its name as a tooltip and for screen readers. */
+@Composable
+private fun CompactIconAction(label: String, icon: androidx.compose.ui.graphics.vector.ImageVector, onClick: () -> Unit) {
+    ControlTooltip(label) {
+        IconButton(onClick = onClick, modifier = Modifier.size(40.dp)) {
+            Icon(icon, contentDescription = label, modifier = Modifier.size(18.dp))
         }
     }
 }
@@ -132,23 +135,18 @@ internal fun RunMeter(rate: TokenRate, now: Long) {
     val approx = if (rate.estimated && total > 0) "~" else ""
     val description = (if (speed == null) "Measuring tokens per second" else "${formatRateNumber(speed)} tokens per second") +
         ", ${if (approx.isEmpty()) "" else "about "}${compactCount(total)} tokens so far"
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    // The numbers are only a step above the status text, so the line stays thin.
     Row(Modifier.semantics(mergeDescendants = true) { contentDescription = description },
-        verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text(formatRateNumber(speed), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold,
-            fontFamily = FontFamily.Monospace,
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+        Text(formatRateNumber(speed), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold,
+            fontFamily = FontFamily.Monospace, maxLines = 1, softWrap = false,
             color = if (rate.streaming(now)) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
-        Text("tok/s", style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(bottom = 3.dp, end = 10.dp))
-        Text(approx + compactCount(total), style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.SemiBold, fontFamily = FontFamily.Monospace)
-        Text("tokens", style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(bottom = 2.dp))
-        if (rate.calls > 1) {
-            val average = rate.averageTokensPerSecond?.let { " · avg ${formatRateNumber(it)}" }.orEmpty()
-            Text("call ${rate.calls}$average", style = MaterialTheme.typography.labelSmall, maxLines = 1,
-                overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(start = 6.dp, bottom = 3.dp))
-        }
+        Text("tok/s", style = MaterialTheme.typography.labelSmall, color = muted, maxLines = 1, softWrap = false,
+            modifier = Modifier.padding(end = 5.dp))
+        Text(approx + compactCount(total), style = MaterialTheme.typography.labelLarge,
+            fontFamily = FontFamily.Monospace, maxLines = 1, softWrap = false)
+        Text("tok", style = MaterialTheme.typography.labelSmall, color = muted, maxLines = 1, softWrap = false)
     }
 }
 
@@ -166,15 +164,20 @@ internal fun LiveAgentReply(progress: AgentProgress, interrupted: Boolean = fals
     if (!interrupted && blocks.isEmpty() && !silentThinking) return
     OutlinedSection(title = if (interrupted) "Run interrupted" else null) {
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            blocks.forEachIndexed { index, block ->
-                val live = !interrupted && !silentThinking && index == blocks.lastIndex
+            // Back-to-back tool calls fold into one row, so a run of many commands never pushes the reply off screen.
+            liveBlockRuns(blocks, absorbThinking = !showReasoning).forEach { run ->
+                val tools = run.mapNotNull { (blocks[it] as? LiveBlock.ToolCall)?.let { call -> progress.tool(call.id) } }
                 // Keys follow each block, so expanded state stays put when old blocks are trimmed.
-                key(progress.timelineOffset + index) {
-                    when (block) {
-                        is LiveBlock.Thinking -> ThinkingBlock(block.text, live, showReasoning, onShowReasoning)
-                        is LiveBlock.ToolCall -> progress.tool(block.id)?.let { LiveToolRow(it) }
-                        is LiveBlock.Answer -> ReplyText(block.text, renderMarkdown = renderMarkdown,
-                            keepSelectionOnReplacement = live)
+                key(progress.timelineOffset + run.first) {
+                    if (tools.size > 1) LiveToolGroup(tools)
+                    else run.forEach { index ->
+                        val live = !interrupted && !silentThinking && index == blocks.lastIndex
+                        when (val block = blocks[index]) {
+                            is LiveBlock.Thinking -> ThinkingBlock(block.text, live, showReasoning, onShowReasoning)
+                            is LiveBlock.ToolCall -> progress.tool(block.id)?.let { LiveToolRow(it) }
+                            is LiveBlock.Answer -> ReplyText(block.text, renderMarkdown = renderMarkdown,
+                                keepSelectionOnReplacement = live)
+                        }
                     }
                 }
             }
@@ -249,6 +252,82 @@ private fun ThinkingBlock(text: String, live: Boolean, show: Boolean, onShow: ((
 
 private val finishedToolStatuses = setOf("completed", "failed", "cancelled", "timed_out", "expired", "incomplete", "declined",
     "stopped")
+private val failedToolStatuses = setOf("failed", "cancelled", "timed_out", "expired", "declined", "stopped")
+
+/**
+ * The live timeline split into what is drawn together: each run of back-to-back tool calls is one range, every other
+ * block its own. With [absorbThinking], hidden reasoning between two tool calls doesn't split the run, since it draws
+ * nothing; the last block is never absorbed, as it may be the live "Thinking…" line.
+ */
+internal fun liveBlockRuns(blocks: List<LiveBlock>, absorbThinking: Boolean): List<IntRange> {
+    val runs = mutableListOf<IntRange>()
+    var i = 0
+    while (i < blocks.size) {
+        if (blocks[i] !is LiveBlock.ToolCall) {
+            runs += i..i
+            i++
+            continue
+        }
+        var end = i
+        var j = i + 1
+        while (j < blocks.size) {
+            val block = blocks[j]
+            when {
+                block is LiveBlock.ToolCall -> { end = j; j++ }
+                absorbThinking && block is LiveBlock.Thinking && j < blocks.lastIndex -> j++
+                else -> break
+            }
+        }
+        runs += i..end
+        i = end + 1
+    }
+    return runs
+}
+
+/** "7 tool calls · shell ×6, web search · 1 running": the folded row over back-to-back tool calls. */
+internal fun toolGroupSummary(tools: List<LiveTool>): String {
+    val names = tools.groupingBy { toolLabel(it.name) }.eachCount().entries
+        .joinToString(", ") { (name, count) -> if (count > 1) "$name ×$count" else name }
+    val running = tools.count { it.status !in finishedToolStatuses }
+    val failed = tools.count { it.status in failedToolStatuses }
+    return listOfNotNull("${tools.size} tool calls", names.ifBlank { null },
+        running.takeIf { it > 0 }?.let { "$it running" }, failed.takeIf { it > 0 }?.let { "$it failed" })
+        .joinToString(" · ")
+}
+
+/** Several tool calls in one row. Opening it lists each call, newest at the bottom. */
+@Composable
+private fun LiveToolGroup(tools: List<LiveTool>) {
+    var expanded by rememberSaveable { mutableStateOf(false) }
+    val active = tools.any { it.status !in finishedToolStatuses }
+    val failed = tools.any { it.status in failedToolStatuses }
+    Column(Modifier.fillMaxWidth()) {
+        Row(Modifier.fillMaxWidth().heightIn(min = 40.dp)
+            .semantics { stateDescription = if (expanded) "Expanded" else "Collapsed" }
+            .clickable(role = Role.Button, onClickLabel = if (expanded) "Hide tool calls" else "Show tool calls") {
+                expanded = !expanded
+            },
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Box(Modifier.size(16.dp), contentAlignment = Alignment.Center) {
+                when {
+                    active -> CircularProgressIndicator(Modifier.size(12.dp), strokeWidth = 1.5.dp)
+                    failed -> Text("✕", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.error)
+                    else -> Text("✓", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                }
+            }
+            Text(toolGroupSummary(tools), style = MaterialTheme.typography.labelMedium, maxLines = 1,
+                overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+            Icon(if (expanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
+                contentDescription = null, modifier = Modifier.size(18.dp))
+        }
+        if (expanded) {
+            Column(Modifier.fillMaxWidth().heightIn(max = 320.dp).verticalScroll(rememberScrollState())
+                .padding(start = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                tools.forEach { tool -> key(tool.id) { LiveToolRow(tool) } }
+            }
+        }
+    }
+}
 
 /** One tool call in the live timeline: a spinner while it runs, its streaming input or result underneath. */
 @Composable
