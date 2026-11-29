@@ -71,7 +71,7 @@ class WorkspaceSettingsTest {
         assertTrue(body.isNull("allowed_models"))
         assertEquals("""["openai/o1"]""", body.getJSONArray("ignored_models").toString())
         assertEquals(setOf("allowed_providers", "ignored_providers", "allowed_models", "ignored_models"),
-            body.keySet())
+            body.keys().asSequence().toSet())
     }
 
     @Test
