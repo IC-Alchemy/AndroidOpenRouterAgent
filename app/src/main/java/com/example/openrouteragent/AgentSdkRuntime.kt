@@ -17,6 +17,7 @@ import android.view.ViewGroup
 import android.widget.FrameLayout
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -52,8 +53,9 @@ internal open class AgentSdkRuntime(private val context: Context) {
     private data class ActiveRun(
         val id: String,
         val completion: CompletableDeferred<SdkRunResult>,
-        /** The key sent with agent requests: the OpenRouter key, or the OpenAI key on OpenAI (direct) runs. */
+        /** The credential for the selected model's native HTTP requests. */
         val apiKey: String,
+        val target: AgentTarget,
         val model: String,
         val idleSeconds: Long,
         val onUpdate: (List<RunUpdate>) -> Unit,
@@ -75,6 +77,7 @@ internal open class AgentSdkRuntime(private val context: Context) {
         var lastActivity: Long = SystemClock.elapsedRealtime()
         /** Approvals, questions and app actions still open. The idle limit doesn't count while any are. */
         var waitingForUser: Int = 0
+        val preparingHttp = mutableMapOf<String, Job>()
 
         fun alive() { lastActivity = SystemClock.elapsedRealtime() }
     }
@@ -110,19 +113,25 @@ internal open class AgentSdkRuntime(private val context: Context) {
         onCheckpoint: (RunCheckpoint) -> Unit = {},
     ): SdkRunResult = withContext(Dispatchers.Main.immediate) {
         check(activeRun == null)
+        val provider = settings.customProviderForRun(model.id)
         val direct = isOpenAiModel(model.id)
+        val target = when {
+            provider != null -> AgentTarget.Custom(provider)
+            direct -> AgentTarget.OpenAi
+            else -> AgentTarget.OpenRouter
+        }
         if (direct && settings.openAiKey.isBlank()) {
             throw IOException("Add your OpenAI API key in Settings to use ${model.name}.")
         }
-        if (!direct && settings.apiKey.isBlank()) {
+        if (target == AgentTarget.OpenRouter && settings.apiKey.isBlank()) {
             throw IOException("Add your OpenRouter API key in Settings to use ${model.name}, or choose an OpenAI (direct) model.")
         }
         approvedToolOrigins = if (settings.sdk.toolChoice == "none") emptySet() else
             (listOf(settings.mcpUrl) + settings.usableCustomTools().filter { it.handler == "webhook" }
                 .map { it.value }).mapNotNull { it.toHttpUrlOrNull() }
                 .map { Triple(it.scheme, it.host, it.port) }.toSet()
-        val run = ActiveRun(UUID.randomUUID().toString(), CompletableDeferred(),
-            if (direct) settings.openAiKey.trim() else settings.apiKey, model.id,
+        val apiKey = provider?.apiKey?.trim() ?: if (direct) settings.openAiKey.trim() else settings.apiKey
+        val run = ActiveRun(UUID.randomUUID().toString(), CompletableDeferred(), apiKey, target, model.id,
             settings.sdk.streamIdleSeconds?.toLong() ?: DEFAULT_STREAM_IDLE_SECONDS, onUpdate, onApproval,
             CoroutineScope(coroutineContext + SupervisorJob(coroutineContext[Job])), onAppAction,
             miniApps = if (settings.miniApps && settings.sdk.toolChoice != "none") MiniAppTools(
@@ -130,7 +139,7 @@ internal open class AgentSdkRuntime(private val context: Context) {
                 libraries = MiniAppLibraries(File(context.applicationContext.cacheDir, "miniapp-libraries")),
                 renderIcon = { svg, color, name -> MiniAppIconRenderer.renderSvgToPng(svg, color, name) },
             ) else null,
-            decisions = if (decisionToolEnabled(settings) && settings.apiKey.isNotBlank()) DecisionToolRun(
+            decisions = if (provider == null && decisionToolEnabled(settings) && settings.apiKey.isNotBlank()) DecisionToolRun(
                 settings.decisionModel.ifBlank { DEFAULT_DECISION_MODEL }, workspace.id, files.media.map { it.media },
             ) else null,
             openRouterKey = settings.apiKey,
@@ -146,10 +155,12 @@ internal open class AgentSdkRuntime(private val context: Context) {
             activeRun = run
             mediaRun = run.id to workspace.id
             val request = withContext(Dispatchers.Default) {
-                // OpenAI runs get settings without OpenRouter-only tools, and a placeholder key: the WebView never
-                // holds the OpenAI key, Android adds it to each request.
-                val runSettings = if (direct) settings.forOpenAiRun().copy(
-                    decisionsTool = run.decisions != null && settings.decisionsTool) else settings
+                // Direct-provider credentials stay in Android. The SDK uses a placeholder with native transport.
+                val runSettings = when {
+                    provider != null -> settings.forCustomRun()
+                    direct -> settings.forOpenAiRun().copy(decisionsTool = run.decisions != null && settings.decisionsTool)
+                    else -> settings
+                }
                 runtimeOptions(runSettings, workspace, prompt, model, catalog, guide, files, onAppAction != null).put("id", run.id)
             }
             runtime.evaluateJavascript(
@@ -169,7 +180,9 @@ internal open class AgentSdkRuntime(private val context: Context) {
                     val now = SystemClock.elapsedRealtime()
                     val problem = runStallProblem(now - started, now - run.lastActivity, run.waitingForUser > 0)
                     if (problem != null) {
-                        runCatching { android.util.Log.w("AgentHttp", "run-stalled id=${run.id} model=${run.model}") }
+                        runCatching {
+                            android.util.Log.w("AgentHttp", "run-stalled id=${run.id} model=${run.model.redact(run.apiKey)}")
+                        }
                         run.completion.completeExceptionally(problem)
                     }
                 }
@@ -340,34 +353,52 @@ internal open class AgentSdkRuntime(private val context: Context) {
             main.post {
                 val run = activeRun ?: return@post
                 if (runtime !== view || run.id != runId || run.completion.isCompleted) return@post
+                val providerName = run.target.label.redact(run.apiKey)
                 if (body == null || route == null) {
-                    dispatch(runtime, "http", runId, requestId, "error", "The OpenRouter request is too large or invalid.")
+                    dispatch(runtime, "http", runId, requestId, "error", "The $providerName request is too large or invalid.")
                     return@post
                 }
-                val hosted = run.openAi
-                if (hosted != null && route != AgentEndpoint.Responses) {
+                if (run.target != AgentTarget.OpenRouter && route != AgentEndpoint.Responses) {
+                    val modelSource = if (run.target == AgentTarget.OpenAi) "OpenAI (direct)" else providerName
                     dispatch(runtime, "http", runId, requestId, "error",
-                        "This tool uses OpenRouter, so it isn't available with OpenAI (direct) models.")
+                        "This tool uses OpenRouter, so it isn't available with $modelSource models.")
                     return@post
                 }
-                val sent = if (hosted == null) body else try {
-                    openAiRequestBody(body, hosted)
-                } catch (e: Exception) {
-                    dispatch(runtime, "http", runId, requestId, "error",
-                        "Android could not prepare the OpenAI request. ${e.message ?: ""}".trim())
-                    return@post
-                }
-                val model = if (route == AgentEndpoint.Responses) run.model else
-                    runCatching { JSONObject(body).optString("model").takeIf(String::isNotBlank) }.getOrNull()
-                transport.start(runId, requestId, run.apiKey, sent, model, run.idleSeconds, route,
-                    if (hosted == null) AgentTarget.OpenRouter else AgentTarget.OpenAi) { kind, value ->
-                    main.post {
-                        if (runtime === view && activeRun?.id == runId) {
-                            activeRun?.alive()
-                            dispatch(runtime, "http", runId, requestId, kind, value)
+                if (requestId in run.preparingHttp) return@post
+                val preparation = run.actions.launch(start = CoroutineStart.LAZY) {
+                    val target = run.target
+                    val sent = try {
+                        when (target) {
+                            is AgentTarget.Custom -> withContext(Dispatchers.Default) {
+                                customProviderRequestBody(body, target.provider.id)
+                            }
+                            AgentTarget.OpenAi -> openAiRequestBody(body, checkNotNull(run.openAi))
+                            AgentTarget.OpenRouter -> body
+                        }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        val detail = e.message.orEmpty().redact(run.apiKey).redact(run.openRouterKey)
+                        dispatch(runtime, "http", runId, requestId, "error",
+                            "Android could not prepare the $providerName request. $detail".trim())
+                        return@launch
+                    } finally {
+                        run.preparingHttp.remove(requestId)
+                    }
+                    if (runtime !== view || activeRun !== run || run.completion.isCompleted) return@launch
+                    val model = if (route == AgentEndpoint.Responses) run.model else
+                        runCatching { JSONObject(body).optString("model").takeIf(String::isNotBlank) }.getOrNull()
+                    transport.start(runId, requestId, run.apiKey, sent, model, run.idleSeconds, route, target) { kind, value ->
+                        main.post {
+                            if (runtime === view && activeRun?.id == runId) {
+                                activeRun?.alive()
+                                dispatch(runtime, "http", runId, requestId, kind, value)
+                            }
                         }
                     }
                 }
+                run.preparingHttp[requestId] = preparation
+                preparation.start()
             }
         }
 
@@ -420,7 +451,14 @@ internal open class AgentSdkRuntime(private val context: Context) {
         fun readHttp(runId: String, requestId: String) = transport.read(runId, requestId)
 
         @JavascriptInterface
-        fun cancelHttp(runId: String, requestId: String) = transport.cancel(runId, requestId)
+        fun cancelHttp(runId: String, requestId: String) {
+            main.post {
+                val run = activeRun ?: return@post
+                if (runtime !== view || run.id != runId) return@post
+                run.preparingHttp.remove(requestId)?.cancel()
+                transport.cancel(runId, requestId)
+            }
+        }
 
         @JavascriptInterface
         fun post(json: String) {
@@ -490,8 +528,11 @@ internal open class AgentSdkRuntime(private val context: Context) {
                         ({ run: ActiveRun -> run.completion.complete(result); Unit })
                     }
                     "error" -> {
-                        val error = IOException(sdkErrorText(event.getString("value")))
-                        ({ run: ActiveRun -> run.completion.completeExceptionally(error); Unit })
+                        val message = sdkErrorText(event.getString("value"))
+                        ({ run: ActiveRun ->
+                            run.completion.completeExceptionally(IOException(message.redact(run.apiKey).redact(run.openRouterKey)))
+                            Unit
+                        })
                     }
                     else -> return
                 }
@@ -522,6 +563,8 @@ internal fun runtimeOptions(
     catalog: List<CatalogModel> = listOf(model), guide: SavedAgentSkill? = null,
     files: OpenRouterRunFiles = OpenRouterRunFiles(), appActions: Boolean = false,
 ): JSONObject {
+    val custom = isCustomModel(model.id)
+    val attachments = if (custom) emptyList() else files.attachments
     val transcript = JSONArray()
     workspace.messages.filter { !it.isError && !it.isModerated && it.text.isNotBlank() }.forEach {
         transcript.put(JSONObject().put("type", "message").put("role", if (it.isUser) "user" else "assistant")
@@ -544,16 +587,17 @@ internal fun runtimeOptions(
         .put("shell", config.enableShellSandbox)
         .put("imageGeneration", if (config.imageGeneration && config.sdk.toolChoice != "none") JSONObject()
             .put("model", config.imageModel.trim()).put("aspectRatio", config.imageAspect)
-            .put("quality", config.imageQuality) else null).put("containerId", files.projectSandbox ?: workspace.containerId)
+            .put("quality", config.imageQuality) else null)
+        .put("containerId", (files.projectSandbox ?: workspace.containerId).takeUnless { custom })
         .put("domains", JSONArray(config.sandboxDomains())).put("webSearch", config.enableWebSearch)
         .put("dateTime", config.enableDateTime).put("webFetch", config.webFetch).put("deviceTools", config.deviceTools)
         .put("workspaceFiles", config.enableWorkspaceFiles).put("projectFolder", files.projectFolder)
         .put("appActions", appActions).put("github", appActions && files.github)
-        // Body Builder runs OpenRouter models through OpenRouter, so it is left out of OpenAI (direct) runs.
-        .put("bodyBuilderModels", JSONArray(if (appActions && model.supportsTools && !isOpenAiModel(model.id))
-            catalog.map { it.id }.filterNot(::isOpenAiModel) else emptyList()))
-        .put("fileIds", JSONArray(files.attachments.map { it.id }))
-        .put("attachmentNames", JSONArray(files.attachments.map { it.id.takeLast(8) + "-" + it.filename.substringAfterLast('/') }))
+        // Body Builder sends its requests to OpenRouter.
+        .put("bodyBuilderModels", JSONArray(if (appActions && model.supportsTools && !custom && !isOpenAiModel(model.id))
+            catalog.map { it.id }.filterNot { isCustomModel(it) || isOpenAiModel(it) } else emptyList()))
+        .put("fileIds", JSONArray(attachments.map { it.id }))
+        .put("attachmentNames", JSONArray(attachments.map { it.id.takeLast(8) + "-" + it.filename.substringAfterLast('/') }))
         .put("attachments", JSONArray(files.media.map { (item, text) ->
             JSONObject().put("kind", item.kind).put("file", item.file).put("name", item.name)
                 .put("mimeType", item.mimeType).put("text", text)
@@ -567,7 +611,7 @@ internal fun runtimeOptions(
         .put("baseTemperature", config.temperature)
         .put("sdk", JSONObject(Json.encodeToString(SdkSettings.serializer(), config.sdk.copy(advancedJson =
             advancedJsonWithPlugins(config.sdk.advancedJson, config.toggledPlugins(), needsPdfParser =
-                files.media.any { it.media.kind == MEDIA_FILE } && "file" !in model.inputModalities))))
+                !custom && files.media.any { it.media.kind == MEDIA_FILE } && "file" !in model.inputModalities))))
             // The runtime uses this flag to request automatic reasoning summaries.
             .put("showReasoning", config.sdk.showReasoning || config.sdk.saveReasoning))
         .put("modelDetails", modelDetails)

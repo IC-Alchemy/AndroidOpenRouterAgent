@@ -4,6 +4,7 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.Transient
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import org.json.JSONObject
+import java.io.IOException
 
 /** Where a provider's model prices come from. */
 @Serializable
@@ -24,6 +25,7 @@ data class ModelProvider(
 )
 
 const val CUSTOM_MODEL_PREFIX = "custom/"
+internal const val CUSTOM_PROVIDER_RUNTIME_KEY = "custom-provider-key-held-by-android"
 
 private val PROVIDER_ID = Regex("[a-z0-9-]{1,24}")
 
@@ -75,6 +77,36 @@ fun ModelProvider.settingsError(): String? = when {
     } != true -> "Enter an HTTPS pricing page URL without URL credentials."
     apiKey.trim().any { it.code !in 33..126 } -> "Enter a provider API key without spaces."
     else -> null
+}
+
+/** Resolves the provider from the selected model ID before the runtime starts. */
+internal fun AgentConfig.customProviderForRun(modelId: String): ModelProvider? {
+    if (!isCustomModel(modelId)) return null
+    val (providerId, _) = customModelParts(modelId) ?: throw IOException("Choose a custom provider model in Models.")
+    val provider = modelProviders.firstOrNull { it.id == providerId }
+    if (provider == null || provider.apiKey.isBlank()) {
+        val name = provider?.name ?: PROVIDER_PRESETS.firstOrNull { it.id == providerId }?.name
+        throw IOException(name?.let { "Add your $it API key in Settings to use this model." }
+            ?: "Add the provider and its API key in Settings to use this model.")
+    }
+    provider.settingsError()?.let { throw IOException(it) }
+    return provider
+}
+
+/** Keeps app function tools while Android holds the key and handles the provider request. */
+internal fun AgentConfig.forCustomRun(): AgentConfig {
+    val direct = forOpenAiRun()
+    return direct.copy(
+        apiKey = CUSTOM_PROVIDER_RUNTIME_KEY,
+        openAiKey = "",
+        modelProviders = emptyList(),
+        openAiWebSearch = false,
+        openAiImageGeneration = false,
+        openAiCodeInterpreter = false,
+        openAiFileSearchStores = "",
+        decisionsTool = false,
+        sdk = direct.sdk.copy(followUpModel = "", advancedJson = ""),
+    )
 }
 
 /** The provider keys as a JSON object of provider ID to key. Providers without a key are left out. */

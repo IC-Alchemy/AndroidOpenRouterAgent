@@ -2,6 +2,7 @@ package com.example.openrouteragent
 
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.IOException
 
 /**
  * Adapter between the SDK's OpenResponses traffic and OpenAI-compatible Chat Completions endpoints (custom providers).
@@ -24,8 +25,18 @@ private val chatRoles = setOf("user", "assistant", "system", "developer")
  * max_output_tokens (as max_tokens). Dropped: reasoning, include, store, metadata, hosted tools and everything else.
  * The result always streams and always asks for usage.
  */
-internal fun chatCompletionsRequestBody(raw: String, upstreamModel: String): String {
-    val source = runCatching { JSONObject(raw) }.getOrNull() ?: JSONObject()
+internal fun chatCompletionsRequestBody(raw: String, upstreamModel: String): String =
+    chatCompletionsRequestBody(runCatching { JSONObject(raw) }.getOrNull() ?: JSONObject(), upstreamModel)
+
+internal fun customProviderRequestBody(raw: String, providerId: String): String {
+    val source = runCatching { JSONObject(raw) }.getOrNull() ?: throw IOException("The model request is invalid.")
+    val (requestedProvider, model) = customModelParts(source.str("model"))
+        ?: throw IOException("Choose a model from the selected provider.")
+    if (requestedProvider != providerId) throw IOException("Choose a model from the selected provider.")
+    return chatCompletionsRequestBody(source, model)
+}
+
+private fun chatCompletionsRequestBody(source: JSONObject, upstreamModel: String): String {
     val body = JSONObject()
     body.put("model", upstreamModel)
     body.put("messages", chatMessages(source))
@@ -242,9 +253,12 @@ internal class ChatStreamTranslator(
     private val model: String = "",
     private val responseId: String = "resp_" + java.util.UUID.randomUUID().toString().replace("-", ""),
     private val clock: () -> Long = { System.currentTimeMillis() / 1000 },
+    private val redactError: (String) -> String = { it },
 ) {
     /** The provider's own cost for this reply (`usage.cost`), when it sends one. */
     var charge: Double? = null
+        private set
+    var isFinished: Boolean = false
         private set
 
     private enum class Kind { Reasoning, Message, Call }
@@ -268,7 +282,6 @@ internal class ChatStreamTranslator(
     private var sawData = false
     private var eventName = ""
     private var started = false
-    private var finished = false
     private var sequence = 0
     private var nextId = 0
     private var createdAt = 0L
@@ -283,13 +296,13 @@ internal class ChatStreamTranslator(
 
     fun feed(bytes: ByteArray, count: Int): List<ByteArray> {
         out = ArrayList()
-        if (finished) return out
+        if (isFinished) return out
         val end = count.coerceIn(0, bytes.size)
         rawBody?.let { raw ->
             if (raw.size() + end <= MAX_RAW_BODY) raw.write(bytes, 0, end) else rawBody = null
         }
         for (index in 0 until end) {
-            if (finished) break
+            if (isFinished) break
             val byte = bytes[index]
             if (skipLf) {
                 skipLf = false
@@ -316,14 +329,14 @@ internal class ChatStreamTranslator(
 
     fun finish(): List<ByteArray> {
         out = ArrayList()
-        if (finished) return out
+        if (isFinished) return out
         if (line.size() > 0 || lineTooLong) endLine()
-        if (!finished && !sawData) {
+        if (!isFinished && !sawData) {
             val body = rawBody?.toByteArray()?.let { String(it, Charsets.UTF_8).trim() }.orEmpty()
             rawBody = null
             if (body.startsWith("{")) runCatching { JSONObject(body) }.getOrNull()?.let { safely { chunk(it, false) } }
         }
-        if (!finished) {
+        if (!isFinished) {
             if (started) safely { complete() } else fail("The provider ended the stream without a reply.")
         }
         return out
@@ -583,7 +596,7 @@ internal class ChatStreamTranslator(
     }
 
     private fun complete() {
-        if (finished) return
+        if (isFinished) return
         start()
         val incompleteReason = when (finishReason) {
             "length" -> "max_output_tokens"
@@ -607,17 +620,17 @@ internal class ChatStreamTranslator(
     }
 
     private fun fail(message: String) {
-        if (finished) return
+        if (isFinished) return
         start()
         val response = response("failed", "incomplete")
-            .put("error", JSONObject().put("code", "server_error").put("message", message))
+            .put("error", JSONObject().put("code", "server_error").put("message", redactError(message)))
         responsesUsage()?.let { response.put("usage", it) }
         emit("response.failed", JSONObject().put("response", response))
         end()
     }
 
     private fun end() {
-        finished = true
+        isFinished = true
         out.add("data: [DONE]\n\n".toByteArray(Charsets.UTF_8))
         rawBody = null
         line.reset()

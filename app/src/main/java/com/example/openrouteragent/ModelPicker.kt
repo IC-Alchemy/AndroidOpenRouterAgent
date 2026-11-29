@@ -46,6 +46,7 @@ internal fun ModelPicker(
     onRefresh: () -> Unit,
     onDismiss: () -> Unit,
     allowManual: Boolean = false,
+    title: String = "OpenRouter models",
     /** Loads the routed price line for a model ID; null hides it. */
     routedPrice: (suspend (String) -> String?)? = null,
     /** The workspace whose provider and model rules filter the list, if any. */
@@ -66,7 +67,7 @@ internal fun ModelPicker(
         onDismissRequest = onDismiss,
         title = {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("OpenRouter models", Modifier.weight(1f))
+                Text(title, Modifier.weight(1f))
                 onOpenKeys?.let { SymbolAction("API key", StudioSymbols.Key, it) }
             }
         },
@@ -82,10 +83,10 @@ internal fun ModelPicker(
                     Text("Showing models that support your enabled tools.", style = MaterialTheme.typography.bodySmall)
                 }
                 if (workspaceName != null) {
-                    Text("Showing models allowed in $workspaceName.", style = MaterialTheme.typography.bodySmall)
+                    Text("OpenRouter models are filtered by $workspaceName.", style = MaterialTheme.typography.bodySmall)
                 }
                 if (selected != null && routedPrice != null) {
-                    RoutedPriceLine(selected.id) { routedPrice(selected.id) }
+                    RoutedPriceLine(selected) { routedPrice(selected.id) }
                 }
                 val typed = query.trim()
                 if (allowManual && typed.length in 1..256 && typed.none(Char::isWhitespace) &&
@@ -97,7 +98,7 @@ internal fun ModelPicker(
                 if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
                 if (error != null) CopyableText(error, color = MaterialTheme.colorScheme.error)
                 if (!loading && error == null && visible.isEmpty()) {
-                    Text(if (query.isNotBlank()) "No matches." else "OpenRouter returned no eligible models.")
+                    Text(if (query.isNotBlank()) "No matches." else "No eligible models.")
                 }
                 LazyColumn(Modifier.heightIn(max = 330.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(visible, key = { it.id }) { model ->

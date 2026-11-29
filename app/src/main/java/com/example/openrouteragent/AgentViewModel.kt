@@ -14,8 +14,8 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -26,6 +26,7 @@ import java.io.File
 import java.io.IOException
 import java.security.MessageDigest
 import java.util.UUID
+import kotlin.coroutines.coroutineContext
 
 internal const val POLICY_PROMPT_BLOCKED = "This prompt violates our content policy."
 internal const val APP_CLOSED_MID_RUN = "The app closed before this reply finished."
@@ -38,6 +39,7 @@ class AgentViewModel internal constructor(
     val client: OpenRouterAgentClient,
     private val sdk: AgentSdkRuntime = AgentSdkRuntime(application),
     private val storage: AgentStorage = AgentStorage(application),
+    private val modelProviderClient: ModelProviderClient = ModelProviderClient(),
 ) : AndroidViewModel(application) {
     @JvmOverloads
     constructor(
@@ -95,7 +97,7 @@ class AgentViewModel internal constructor(
     private var attachmentSelection by mutableStateOf<AttachmentSelection?>(null)
     internal val attachedFiles: List<WorkspaceFileRef> get() = attachmentSelection
         ?.takeIf { it.area == fileArea() && it.account == workspaceTag(config) }?.files.orEmpty()
-    internal val canAttachWorkspaceFiles: Boolean get() = openRouterReady && !usingOpenAiDirect && activePrompt == null &&
+    internal val canAttachWorkspaceFiles: Boolean get() = openRouterReady && !isCustomModel(selectedModel?.id) && activePrompt == null &&
         config.enableShellSandbox && config.sdk.toolChoice != "none" && !chatMode
     val chatMode: Boolean get() = workspace.chatMode
     var promptText by mutableStateOf("")
@@ -106,6 +108,8 @@ class AgentViewModel internal constructor(
     var isLoading by mutableStateOf(true)
         private set
     var activePrompt by mutableStateOf<String?>(null)
+        private set
+    internal var runProviderName by mutableStateOf("OpenRouter")
         private set
     var turnError by mutableStateOf<String?>(null)
         private set
@@ -127,9 +131,11 @@ class AgentViewModel internal constructor(
     private var hostedModelIds by mutableStateOf<Set<String>?>(null)
     /** OpenAI models for the OpenAI key, listed as "openai-direct/…". Workspace rules don't apply to them. */
     private var openAiModels by mutableStateOf<List<CatalogModel>>(emptyList())
-    /** The models the selected workspace shows, then the OpenAI (direct) models. */
+    private var customModels by mutableStateOf<Map<String, List<CatalogModel>>>(emptyMap())
+    /** The selected workspace's OpenRouter models, followed by models that use their own provider keys. */
     val availableModels: List<CatalogModel>
-        get() = filterModelsForWorkspace(catalogModels, workspaceRules, hostedModelIds) + openAiModels
+        get() = filterModelsForWorkspace(catalogModels, workspaceRules, hostedModelIds) + openAiModels +
+            config.modelProviders.flatMap { customModels[it.id].orEmpty() }
 
     var workspaces by mutableStateOf<List<OpenRouterWorkspace>>(emptyList())
         private set
@@ -158,13 +164,23 @@ class AgentViewModel internal constructor(
         private set
     var catalogError by mutableStateOf<String?>(null)
         private set
-    /** True when chats can run: with an OpenRouter key, an OpenAI key, or both. */
-    val providerReady: Boolean get() = config.apiKey.isNotBlank() || config.openAiKey.isNotBlank()
+    /** True when at least one provider has a key for chat. */
+    val providerReady: Boolean get() = config.apiKey.isNotBlank() || config.openAiKey.isNotBlank() ||
+        config.modelProviders.any { it.apiKey.isNotBlank() }
     /** True when OpenRouter-only features (workspace files, creating with AI, Decisions…) can run. */
     val openRouterReady: Boolean get() = config.apiKey.isNotBlank()
-    /** True when the chosen model runs on OpenAI directly, so OpenRouter-only settings don't apply to it. */
-    val usingOpenAiDirect: Boolean get() = isOpenAiModel(selectedModel?.id)
+    internal val usingNonOpenRouterModel: Boolean get() = selectedModel?.id.let { isOpenAiModel(it) || isCustomModel(it) }
     val selectedModel: CatalogModel? get() = selectModel(config, availableModels)
+    internal val selectedCustomModelError: String? get() {
+        if (selectedModel != null || catalogLoading || !isCustomModel(config.model)) return null
+        return try {
+            val provider = config.customProviderForRun(config.model)
+            "The selected ${provider?.name ?: "custom provider"} model is unavailable. Refresh Models or check the provider in Settings."
+                .redactModelKeys(config)
+        } catch (e: IOException) {
+            e.userMessage("", "Custom provider").redactModelKeys(config)
+        }
+    }
 
     internal var progress by mutableStateOf<AgentProgress?>(null)
         private set
@@ -201,7 +217,9 @@ class AgentViewModel internal constructor(
             message?.let(side::fail)
         }
         if (isLoading) return fail(null)
-        val model = selectedModel ?: return fail(if (catalogLoading) "Loading models…" else "Open Models to choose a model.")
+        val model = selectedModel ?: return fail(selectedCustomModelError ?:
+            if (catalogLoading) "Loading models…" else "Open Models to choose a model.")
+        if (isCustomModel(model.id)) return fail("Choose an OpenRouter or OpenAI model to use the side conversation.")
         val target = if (isOpenAiModel(model.id)) SideTarget.openAi(config.openAiKey, openAiModelId(model.id))
             else SideTarget.openRouter(config.apiKey, model.id)
         if (target.apiKey.isBlank()) {
@@ -443,11 +461,19 @@ class AgentViewModel internal constructor(
      */
     suspend fun routedPriceFor(modelId: String, sdk: SdkSettings): String {
         if (isOpenAiModel(modelId)) return "Billed by OpenAI at OpenAI's prices. OpenRouter routing doesn't apply."
+        if (isCustomModel(modelId)) {
+            val name = customProviderName(modelId) ?: return "Check the custom model's provider in Settings."
+            return "Billed by $name. OpenRouter routing doesn't apply."
+        }
         val endpoints = modelEndpoints(modelId)
         val rules = workspaceRules?.takeIf { keyWorkspaceId == null || keyWorkspaceId == activeWorkspaceId }
         val price = routedPrice(endpoints, sdk, rules)
             ?: return "No allowed provider serves this model with these routing settings."
         return "${price.mode}: ${routedPriceLabel(price)}"
+    }
+
+    private fun customProviderName(modelId: String): String? = customModelParts(modelId)?.first?.let { id ->
+        config.modelProviders.firstOrNull { it.id == id }?.name?.redactModelKeys(config)
     }
 
     /** The endpoints that serve a model, cached for the session. */
@@ -460,8 +486,10 @@ class AgentViewModel internal constructor(
 
     fun refreshModels(clear: Boolean = false) {
         catalogJob?.cancel()
-        val key = config.apiKey
-        val openAiKey = config.openAiKey
+        val settings = config
+        val key = settings.apiKey
+        val openAiKey = settings.openAiKey
+        val providers = settings.modelProviders.filter { it.apiKey.isNotBlank() }
         if (clear || key.isBlank()) catalogModels = emptyList()
         if (clear || openAiKey.isBlank()) openAiModels = emptyList()
         catalogError = null
@@ -469,28 +497,40 @@ class AgentViewModel internal constructor(
         if (!providerReady) return
         catalogJob = viewModelScope.launch {
             try {
-                // OpenRouter and OpenAI lists load side by side. One failing still shows the other.
-                val (openRouter, direct) = coroutineScope {
-                    val first = async { if (key.isBlank()) null else runCatching { client.availableModels(key) } }
-                    val second = async { if (openAiKey.isBlank()) null else runCatching { openAi.models(openAiKey) } }
-                    first.await() to second.await()
-                }
                 val errors = mutableListOf<String>()
-                openRouter?.onSuccess { catalogModels = it }?.onFailure {
-                    if (it is CancellationException) throw it
-                    errors += it.userMessage(key)
+                coroutineScope {
+                    fun load(
+                        name: String,
+                        prefix: String,
+                        models: suspend () -> List<CatalogModel>,
+                        publish: (List<CatalogModel>) -> Unit,
+                    ) = launch {
+                        try {
+                            val list = models()
+                            coroutineContext.ensureActive()
+                            publish(list)
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            coroutineContext.ensureActive()
+                            errors += (prefix + e.userMessage("", name)).redactModelKeys(settings)
+                            catalogError = errors.joinToString(" ")
+                        }
+                    }
+                    if (key.isNotBlank()) load("OpenRouter", "", { client.availableModels(key) }) { list ->
+                        catalogModels = list.filterNot { isCustomModel(it.id) }
+                    }
+                    if (openAiKey.isNotBlank()) load("OpenAI", "OpenAI models couldn't load. ", { openAi.models(openAiKey) }) {
+                        openAiModels = it
+                    }
+                    providers.forEach { provider ->
+                        load(provider.name, "${provider.name} models couldn't load. ", { modelProviderClient.models(provider) }) {
+                            customModels = customModels + (provider.id to it)
+                        }
+                    }
                 }
-                direct?.onSuccess { openAiModels = it }?.onFailure {
-                    if (it is CancellationException) throw it
-                    errors += "OpenAI models couldn't load. " + it.userMessage(openAiKey).redact(openAiKey)
-                }
-                catalogError = errors.joinToString(" ").ifBlank { null }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                catalogError = e.userMessage(key).redact(openAiKey)
             } finally {
-                if (kotlin.coroutines.coroutineContext[Job]?.isCancelled != true) catalogLoading = false
+                if (coroutineContext[Job]?.isCancelled != true) catalogLoading = false
             }
         }
     }
@@ -503,6 +543,26 @@ class AgentViewModel internal constructor(
             throw e
         } catch (e: Exception) {
             throw IOException(e.userMessage(key).redact(key))
+        }
+    }
+
+    /** Checks a custom provider key and reports the model and price counts. */
+    suspend fun validateProviderKey(provider: ModelProvider): String {
+        val key = provider.apiKey.trim()
+        val settings = config
+        val name = provider.name.trim().ifBlank { "Custom provider" }
+        try {
+            provider.settingsError()?.let { throw IllegalArgumentException(it) }
+            require(key.isNotBlank()) { "Enter the $name API key." }
+            require(key != settings.apiKey.trim() && key != settings.openAiKey.trim()) {
+                "The $name API key must differ from the OpenRouter and OpenAI keys."
+            }
+            val models = modelProviderClient.models(provider.copy(name = name, apiKey = key))
+            return "Loaded ${models.size} models, ${models.count { it.pricing != null }} with prices."
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            throw IOException(("$name: " + e.userMessage("", name)).redactModelKeys(settings).redact(key))
         }
     }
 
@@ -564,7 +624,7 @@ class AgentViewModel internal constructor(
                 else (pending.url.ifBlank { pending.arguments }).take(400),
             approval = pending,
         ) else RunNotice("Working on: ${replyPreview(prompt, 60)}",
-            progress?.status() ?: "Working")
+            progress?.status(runProviderName) ?: "Working")
         RunNotifications.update(notice)
     }
 
@@ -709,8 +769,12 @@ class AgentViewModel internal constructor(
         val sentMedia = pendingMedia
         if (isLoading || isSavingSettings || isWorkingChat || isModerating || isImporting || activePrompt != null ||
             (prompt.isBlank() && sentMedia.isEmpty())) return
+        selectedCustomModelError?.let {
+            turnError = it
+            return
+        }
         if (!providerReady) {
-            turnError = "Add your OpenRouter API key or OpenAI API key in Settings before sending."
+            turnError = "Add an API key in Settings before sending."
             return
         }
         // Reject impossible requests before any network call, keeping the prompt in the composer.
@@ -722,8 +786,18 @@ class AgentViewModel internal constructor(
             turnError = if (catalogLoading) "Loading models…" else "Open Models to choose a model."
             return
         }
+        val customProvider = try {
+            config.customProviderForRun(model.id)
+        } catch (e: IOException) {
+            turnError = e.userMessage("", "Custom provider").redactModelKeys(config)
+            return
+        }
+        if (customProvider != null && sentMedia.any { it.kind == MEDIA_FILE }) {
+            turnError = "This model can't read PDFs. Remove the PDF or choose a model that supports it."
+            return
+        }
         attachmentProblem(sentMedia, model)?.let {
-            turnError = it
+            turnError = if (customProvider == null) it else it.redactModelKeys(config)
             return
         }
         val spoken = promptFromVoice && config.sdk.readVoiceReplies
@@ -732,7 +806,7 @@ class AgentViewModel internal constructor(
         val priorWorkspace = scopedWorkspace(workspace.withStoppedTurnKept())
         val area = fileArea()
         val noTools = toolsOff || chatMode
-        val attachments = if (!noTools) attachedFiles else emptyList()
+        val attachments = if (!noTools && customProvider == null) attachedFiles else emptyList()
         if (attachments.isNotEmpty() && !canAttachWorkspaceFiles) {
             turnError = "Turn on the hosted shell or remove the file attachments before sending."
             return
@@ -743,6 +817,7 @@ class AgentViewModel internal constructor(
             attachments = attachments,
         )
         val currentConfig = if (noTools) config.withoutTools() else config
+        val providerName = customProvider?.name?.redactModelKeys(currentConfig) ?: "OpenRouter"
         val activeModerator = textModerator?.takeIf { currentConfig.enableModeration }
         turnError = null
         if (activeModerator != null) isModerating = true else activePrompt = prompt
@@ -766,6 +841,7 @@ class AgentViewModel internal constructor(
                 if (activePrompt != null || isLoading || isSavingSettings || isWorkingChat) return@launch
             }
             val chatWasSaved = library.chats.any { it.id == priorWorkspace.id }
+            runProviderName = providerName
             beginTurn(prompt, sentMedia, priorWorkspace)
 
             var finishedTitle = "Reply ready"
@@ -834,7 +910,7 @@ class AgentViewModel internal constructor(
                             runSpace = runSpace.copy(sdkHistory = saved.history, sdkState = null,
                                 containerId = if (area.projectId != null) runSpace.containerId
                                     else saved.partial?.discoveredContainerId ?: runSpace.containerId)
-                            val reason = e.userMessage(currentConfig.apiKey).redact(currentConfig.openAiKey)
+                            val reason = e.userMessage("", providerName).redactModelKeys(currentConfig)
                             runPrompt = continuePrompt(reason)
                             sendMedia = false
                             resumes++
@@ -930,7 +1006,7 @@ class AgentViewModel internal constructor(
                     earlier + cutOffParts, runSpace, continues, resumes, keepContainer = area.projectId == null, chatWasSaved)
                 throw e
             } catch (e: Exception) {
-                turnError = e.userMessage(currentConfig.apiKey).redact(currentConfig.openAiKey)
+                turnError = e.userMessage("", providerName).redactModelKeys(currentConfig)
                 finishedTitle = "The agent could not finish"
                 finishedText = turnError ?: "The run failed."
                 keepInterrupted(prompt, turnError, checkpoint, earlier + cutOffParts, runSpace, continues, resumes,
@@ -1193,7 +1269,7 @@ class AgentViewModel internal constructor(
 
     fun cancelTurn() {
         if (activePrompt == null) return
-        turnError = "Stopped waiting. OpenRouter may still finish the submitted request."
+        turnError = "Stopped waiting. $runProviderName may still finish the submitted request."
         running?.cancel()
     }
 
@@ -1284,7 +1360,7 @@ class AgentViewModel internal constructor(
     private fun openRouterAssistantModel(): CatalogModel {
         require(openRouterReady) { "Connect OpenRouter in Settings first. Creating with AI uses OpenRouter." }
         val model = selectedModel ?: throw IllegalStateException("Choose a model first.")
-        require(!isOpenAiModel(model.id)) {
+        require(!isOpenAiModel(model.id) && !isCustomModel(model.id)) {
             "Creating with AI uses OpenRouter. Choose an OpenRouter model in Models first."
         }
         return model
@@ -1367,6 +1443,10 @@ class AgentViewModel internal constructor(
         check(activePrompt == null && !isLoading && !isWorkingChat && !isExporting && !isModerating)
         updated.settingsError()?.let { throw IllegalArgumentException(it) }
         val clean = updated.copy(apiKey = updated.apiKey.trim(), openAiKey = updated.openAiKey.trim(),
+            modelProviders = updated.modelProviders.map { provider ->
+                provider.copy(name = provider.name.trim(), baseUrl = requireNotNull(normalizeBaseUrl(provider.baseUrl)),
+                    apiKey = provider.apiKey.trim(), pricingPageUrl = provider.pricingPageUrl.trim())
+            },
             model = updated.model.trim(),
             mcpUrl = updated.mcpUrl.trim(),
             mcpToken = updated.mcpToken.trim(),
@@ -1391,6 +1471,14 @@ class AgentViewModel internal constructor(
                     storage.saveConfig(clean)
                     loaded
                 }
+                val providersChanged = previous.modelProviders != clean.modelProviders
+                if (providersChanged) {
+                    // Never show models from a removed provider or a provider whose settings changed.
+                    val unchanged = clean.modelProviders.toSet().intersect(previous.modelProviders.toSet())
+                    val unchangedIds = unchanged.map { it.id }.toSet()
+                    customModels = customModels.filterKeys { it in unchangedIds }
+                }
+                if (previous.openAiKey != clean.openAiKey) openAiModels = emptyList()
                 config = clean
                 if (previous.apiKey != clean.apiKey && clean.apiKey.isNotBlank() && clean.managementKey.isNotBlank()) {
                     // A new API key may belong to another workspace, which decides whose rules filter chats.
@@ -1407,7 +1495,7 @@ class AgentViewModel internal constructor(
                     library = index
                     refreshModels(clear = true)
                 }
-                if (next == null && previous.openAiKey != clean.openAiKey) refreshModels()
+                if (next == null && (previous.openAiKey != clean.openAiKey || providersChanged)) refreshModels()
                 if (resetSandbox) {
                     workspace = scopedWorkspace(workspace.copy(sessionId = UUID.randomUUID().toString(),
                         containerId = null, sdkHistory = null, sdkState = null))
@@ -1580,13 +1668,18 @@ private fun accountTag(apiKey: String): String =
     if (apiKey.isBlank()) "" else MessageDigest.getInstance("SHA-256")
         .digest(apiKey.toByteArray()).joinToString("") { "%02x".format(it) }
 
-internal fun Throwable.userMessage(apiKey: String): String {
-    if (this is java.net.SocketTimeoutException) return "The OpenRouter request timed out."
-    if (this is java.net.UnknownHostException) return "Could not reach OpenRouter. Check your connection."
+internal fun Throwable.userMessage(apiKey: String, providerName: String = "OpenRouter"): String {
     val detail = when (this) {
-        is javax.net.ssl.SSLException -> "A secure connection to OpenRouter could not be established."
-        is org.json.JSONException -> "OpenRouter returned an unreadable response."
+        is java.net.SocketTimeoutException -> "The $providerName request timed out."
+        is java.net.UnknownHostException -> "Could not reach $providerName. Check your connection."
+        is javax.net.ssl.SSLException -> "A secure connection to $providerName could not be established."
+        is org.json.JSONException -> "$providerName returned an unreadable response."
         else -> message ?: "The request could not be completed."
     }
-    return if (apiKey.isBlank()) detail else detail.replace(apiKey, "[API key]")
+    return detail.redact(apiKey)
 }
+
+private fun String.redactModelKeys(settings: AgentConfig): String =
+    (listOf(settings.apiKey, settings.openAiKey) + settings.modelProviders.map { it.apiKey })
+        .filter { it.isNotBlank() }.distinct().sortedByDescending { it.length }
+        .fold(this) { text, key -> text.redact(key) }

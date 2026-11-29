@@ -241,7 +241,8 @@ fun OpenRouterAgentScreen(agent: AgentViewModel = viewModel()) {
         // Slash commands such as /btw are handled here and never reach the main chat.
         if (agent.runSlashCommand(text)) return
         when {
-            !agent.providerReady -> showSettings = true
+            agent.selectedCustomModelError != null -> agent.send(text)
+            !agent.providerReady -> openKeys()
             model == null -> showModels = true
             else -> {
                 following = true
@@ -299,7 +300,7 @@ fun OpenRouterAgentScreen(agent: AgentViewModel = viewModel()) {
                                     else -> "Connect a provider"
                                 }
                                 TextButton(
-                                    onClick = { if (agent.providerReady) showModels = true else showSettings = true },
+                                    onClick = { if (agent.providerReady) showModels = true else openKeys() },
                                     enabled = canManageChat,
                                     modifier = Modifier.weight(1f).semantics { contentDescription = "Model: $modelLabel" },
                                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
@@ -377,6 +378,7 @@ fun OpenRouterAgentScreen(agent: AgentViewModel = viewModel()) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         runProgress?.let {
                             AgentRunStatus(it, agent.approval != null, following,
+                                providerName = agent.runProviderName,
                                 onActivity = { showRunActivity = true }, onFollow = { following = true })
                         }
                         AgentInputBar(
@@ -416,8 +418,8 @@ fun OpenRouterAgentScreen(agent: AgentViewModel = viewModel()) {
                     } else if (messages.isEmpty() && activePrompt == null && interrupted == null) {
                         EmptyAgentState(
                             hasApiKey = agent.providerReady,
-                            onOpenSettings = { showSettings = true },
-                            tools = config.takeUnless { agent.chatMode || agent.usingOpenAiDirect },
+                            onOpenSettings = ::openKeys,
+                            tools = config.takeUnless { agent.chatMode || agent.usingNonOpenRouterModel },
                         ) { agent.promptText = it }
                     } else {
                         CompositionLocalProvider(LocalTranscriptSelection provides { if (isRunning) following = false }) {
@@ -504,7 +506,7 @@ fun OpenRouterAgentScreen(agent: AgentViewModel = viewModel()) {
 
     if (showRunActivity) {
         val selected = runProgress ?: interrupted
-        if (selected != null) RunActivityDialog(selected, "OpenRouter", { showRunActivity = false }) { file ->
+        if (selected != null) RunActivityDialog(selected, agent.runProviderName, { showRunActivity = false }) { file ->
             showRunActivity = false
             openFile(file.containerId, file.file)
         }
@@ -517,7 +519,7 @@ fun OpenRouterAgentScreen(agent: AgentViewModel = viewModel()) {
         MiniAppsSheet(
             onDismiss = { showMiniApps = false },
             // Creating with AI calls OpenRouter, so it needs an OpenRouter key and an OpenRouter model.
-            providerReady = agent.openRouterReady && !agent.usingOpenAiDirect,
+            providerReady = agent.openRouterReady && !agent.usingNonOpenRouterModel,
             selectedModelName = model?.name,
             onCreateWithAi = agent::createMiniAppWithModel,
             onEditWithAi = agent::editMiniAppWithModel,
@@ -552,7 +554,11 @@ fun OpenRouterAgentScreen(agent: AgentViewModel = viewModel()) {
             },
             status = {
                 StatusCapabilitiesBar(
-                    config = if (agent.chatMode) config.withoutTools() else config,
+                    config = when {
+                        agent.chatMode -> config.withoutTools()
+                        isCustomModel(model?.id) -> config.forCustomRun()
+                        else -> config
+                    },
                     activeContainerId = activeContainerId,
                     canDetach = !isRunning && !agent.isWorkingChat && !agent.isSavingSettings,
                     inProject = agent.chatProject != null, attachmentCount = agent.attachedFiles.size,
@@ -586,10 +592,10 @@ fun OpenRouterAgentScreen(agent: AgentViewModel = viewModel()) {
         CustomizationSheet(
             config = config,
             initialTab = tab,
-            availableModels = agent.availableModels,
+            availableModels = agent.availableModels.filterNot { isCustomModel(it.id) },
             selectedModel = model,
             // Creating with AI calls OpenRouter, so it needs an OpenRouter key and an OpenRouter model.
-            providerReady = agent.openRouterReady && !agent.usingOpenAiDirect,
+            providerReady = agent.openRouterReady && !agent.usingNonOpenRouterModel,
             catalogLoading = agent.catalogLoading,
             catalogError = agent.catalogError,
             onRefreshModels = { agent.refreshModels() },
@@ -603,9 +609,10 @@ fun OpenRouterAgentScreen(agent: AgentViewModel = viewModel()) {
     }
     if (showModels) {
         ModelPicker(agent.availableModels, model, config.agentToolsEnabled(), agent.catalogLoading,
-            agent.catalogError, { agent.refreshModels() }, { showModels = false },
+            agent.catalogError ?: agent.selectedCustomModelError, { agent.refreshModels() }, { showModels = false },
+            title = "Models",
             routedPrice = { id -> agent.routedPriceFor(id, config.sdk) },
-            workspaceName = agent.selectedWorkspace?.name?.takeIf { agent.workspaceRules != null },
+            workspaceName = agent.selectedWorkspace?.name?.takeIf { agent.workspaceRules != null && agent.openRouterReady },
             onOpenKeys = {
                 showModels = false
                 openKeys()
