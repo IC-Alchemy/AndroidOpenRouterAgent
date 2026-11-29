@@ -345,34 +345,24 @@ class PrecisionStudioUiTest {
 
         composeRule.setContent {
             OpenRouterAgentTheme(darkTheme = true) {
-                CompositionLocalProvider(LocalControlLabels provides ControlLabels(visible = true, setVisible = {})) {
-                    Column(Modifier.verticalScroll(rememberScrollState())) {
-                        AgentRunStatus(
-                            progress = progress,
-                            waitingForApproval = false,
-                            following = false,
-                            providerName = "OpenRouter",
-                            onActivity = {},
-                            onFollow = {},
-                        )
-                        LiveAgentReply(
-                            progress = progress,
-                            interrupted = false,
-                            showReasoning = true,
-                        )
-                        LiveAgentReply(
-                            progress = progress,
-                            interrupted = false,
-                            showReasoning = false,
-                        )
-                    }
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    AgentRunStatus(
+                        progress = progress,
+                        waitingForApproval = false,
+                        following = false,
+                        providerName = "OpenRouter",
+                        onActivity = {},
+                        onFollow = {},
+                    )
+                    LiveAgentReply(progress = progress, interrupted = false, showReasoning = true)
+                    LiveAgentReply(progress = progress, interrupted = false, showReasoning = false)
                 }
             }
         }
 
         composeRule.onNodeWithText("Model is reasoning").assertIsDisplayed()
-        composeRule.onNodeWithText("Latest").assertIsDisplayed()
-        composeRule.onNodeWithText("Activity").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Jump to latest").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Run activity").assertIsDisplayed()
         composeRule.onAllNodesWithText("Thought").assertCountEquals(1)
         composeRule.onNodeWithText("Thought").performScrollTo().assertIsDisplayed().assertHeightIsAtLeast(48.dp)
         composeRule

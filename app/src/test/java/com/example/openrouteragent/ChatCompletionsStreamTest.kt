@@ -1,6 +1,7 @@
 package com.example.openrouteragent
 
 import java.io.File
+import kotlinx.serialization.json.Json
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -370,7 +371,8 @@ class ChatCompletionsStreamTest {
             val actual = parse(out.toString())
             assertEquals(name, expected.map { it.type }, actual.map { it.type })
             expected.zip(actual).forEach { (want, got) ->
-                assertTrue("$name ${want.type}: $got", want.data.similar(got.data))
+                assertEquals("$name ${want.type}", Json.parseToJsonElement(want.data.toString()),
+                    Json.parseToJsonElement(got.data.toString()))
             }
             assertTrue(name, out.endsWith("data: [DONE]\n\n"))
         }
