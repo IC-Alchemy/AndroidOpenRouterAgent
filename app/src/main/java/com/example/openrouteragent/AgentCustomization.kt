@@ -92,8 +92,11 @@ internal const val CUSTOM_TOOL_VERSION = 1
 /** The only handlers the runtime can run. Anything else is rejected when saving and skipped when running. */
 internal val CUSTOM_TOOL_HANDLERS = setOf("template", "ask", "webhook")
 
-/** Matches the runtime's template placeholders, such as {{title}} or {{ title }}. */
-private val templatePlaceholder = Regex("""\{\{\s*([A-Za-z][A-Za-z0-9_]*)\s*}}""")
+/**
+ * Matches the runtime's template placeholders, such as {{title}} or {{ title }}. Both braces are escaped: Android's
+ * regex engine (ICU) rejects a bare "}", unlike the desktop JVM, and the error would close the app.
+ */
+internal val templatePlaceholder = Regex("""\{\{\s*([A-Za-z][A-Za-z0-9_]*)\s*\}\}""")
 
 /** A custom tool that is on but can't run, and why. */
 internal data class SkippedTool(val name: String, val reason: String)

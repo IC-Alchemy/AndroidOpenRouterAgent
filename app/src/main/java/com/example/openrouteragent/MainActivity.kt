@@ -39,7 +39,16 @@ class MainActivity : ComponentActivity() {
                     isAppearanceLightNavigationBars = !dark
                 }
             }
-            OpenRouterAgentTheme(darkTheme = dark) { OpenRouterAgentScreen(agent) }
+            var crashReport by remember { mutableStateOf(CrashLog.read(this)) }
+            OpenRouterAgentTheme(darkTheme = dark) {
+                OpenRouterAgentScreen(agent)
+                crashReport?.let { report ->
+                    CrashReportDialog(report) {
+                        CrashLog.clear(this)
+                        crashReport = null
+                    }
+                }
+            }
         }
         takeVoiceRequest(intent)
         if (savedInstanceState == null) takeShare(intent)
