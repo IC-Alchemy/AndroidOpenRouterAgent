@@ -50,14 +50,18 @@ internal fun parseProviderModels(provider: ModelProvider, raw: String): List<Cat
     }.distinctBy { it.id }
 }
 
+/** Reads at most this much of a pricing page. */
+private const val PRICING_PAGE_LIMIT = 2_000_000L
+
 private val PRICING_ROW = Regex("<tr[^>]*>(.*?)</tr>", RegexOption.DOT_MATCHES_ALL)
 private val PRICING_MODEL_ID = Regex("""class="ed-meta"[^>]*>([^<]+)<""")
-private val PRICING_INPUT = Regex("""data-label="Input \$/M"[^>]*>\s*\$([0-9][0-9,]*(?:\.[0-9]+)?)\s*<""")
-private val PRICING_OUTPUT = Regex("""data-label="Output \$/M"[^>]*>\s*\$([0-9][0-9,]*(?:\.[0-9]+)?)\s*<""")
+private val PRICING_INPUT = Regex("""data-label="Input \$/M"[^>]*>\s*\$([0-9][0-9,]*(?:\.[0-9]+)?)\s*</td>""")
+private val PRICING_OUTPUT = Regex("""data-label="Output \$/M"[^>]*>\s*\$([0-9][0-9,]*(?:\.[0-9]+)?)\s*</td>""")
 
 /**
  * Reads a provider's pricing page. Best effort: it understands the UncensoredLLM price table, whose rows hold the
- * model ID and the input and output prices in US dollars per 1M tokens. Rows without both numeric prices are skipped.
+ * model ID and the input and output prices in US dollars per 1M tokens. A cell must hold just the price: cells such
+ * as "$0.13 a request" or "flat" are not per-million prices, and such rows are skipped.
  * Returns an empty map for any other page.
  */
 internal fun parsePricingPage(html: String): Map<String, ModelPricing> {
@@ -126,13 +130,17 @@ internal class ModelProviderClient(
         val url: HttpUrl = page.toHttpUrlOrNull()?.takeIf { allowHttp || it.isHttps } ?: return emptyMap()
         val request = Request.Builder().url(url).header("Accept", "text/html").get().build()
         return try {
-            parsePricingPage(fetch(request, provider.name, withStatusMessage = false))
+            parsePricingPage(fetch(request, provider.name, withStatusMessage = false, maxBytes = PRICING_PAGE_LIMIT))
         } catch (e: IOException) {
+            emptyMap()
+        } catch (e: RuntimeException) {
+            emptyMap()
+        } catch (e: StackOverflowError) {
             emptyMap()
         }
     }
 
-    private suspend fun fetch(request: Request, name: String, withStatusMessage: Boolean): String =
+    private suspend fun fetch(request: Request, name: String, withStatusMessage: Boolean, maxBytes: Long? = null): String =
         suspendCancellableCoroutine { continuation ->
             val call = http.newCall(request)
             continuation.invokeOnCancellation { call.cancel() }
@@ -149,7 +157,7 @@ internal class ModelProviderClient(
                     response.use {
                         if (it.isSuccessful) {
                             try {
-                                continuation.resume(it.body?.string().orEmpty())
+                                continuation.resume((if (maxBytes != null) it.peekBody(maxBytes).string() else it.body.string()))
                             } catch (e: IOException) {
                                 continuation.resumeWithException(IOException("The $name request failed."))
                             }

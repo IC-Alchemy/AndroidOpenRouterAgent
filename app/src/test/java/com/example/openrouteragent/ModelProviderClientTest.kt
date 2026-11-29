@@ -77,6 +77,28 @@ class ModelProviderClientTest {
         assertFalse("qwen3.8-2.4t-a95b-uncensored" in prices)
     }
 
+    @Test
+    fun perRequestPriceCellsAreNotPerMillionPrices() {
+        val row = """<tr role="row"><td role="cell" data-label="Model" data-primary="true"><span><a href="/models/aion">Aion</a><span class="ed-meta" style="display:block;margin-top:3px">aion-3.5-mini-uncensored</span></span></td><td role="cell" data-label="Input $/M" data-numeric="true">${'$'}0.13<!-- --> <!-- -->a request</td><td role="cell" data-label="Output $/M" data-sorted="true" data-numeric="true">${'$'}1.00</td></tr>"""
+        assertTrue(parsePricingPage("<table><tbody>$row</tbody></table>").isEmpty())
+        val html = checkNotNull(javaClass.getResource("/uncensoredllm-pricing.html")).readText()
+        assertFalse("aion-3.5-mini-uncensored" in parsePricingPage(html))
+    }
+
+    @Test
+    fun numericZeroPriceIsFree() {
+        val models = parseProviderModels(provider, """{"data":[{"id":"f","pricing":{"prompt":0,"completion":0}}]}""")
+        assertEquals("Free", priceLabel(models[0].pricing))
+    }
+
+    @Test
+    fun modelsListProviderNeverFetchesThePricingPage() = withServer { server, client ->
+        server.enqueue(MockResponse().setBody("""{"data":[{"id":"m"}]}"""))
+        val models = client.models(local(server))
+        assertNull(models[0].pricing)
+        assertEquals(1, server.requestCount)
+    }
+
     private fun withServer(block: suspend (MockWebServer, ModelProviderClient) -> Unit) {
         MockWebServer().use { server ->
             runBlocking { block(server, ModelProviderClient(allowHttp = true)) }
