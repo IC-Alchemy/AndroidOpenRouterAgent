@@ -777,6 +777,8 @@ class AgentViewModel internal constructor(
             var continues = 0
             // How many of those continued from a checkpoint, rather than resending a request that saved nothing.
             var resumes = 0
+            // Replies that reached the output token limit and were continued in a follow-up request, in order.
+            val cutOffParts = mutableListOf<AgentRunResult>()
             try {
                 val gitHubAccess = if (noTools || currentConfig.sdk.toolChoice == "none") null
                     else area.projectId?.let { github.session(it) }
@@ -803,6 +805,22 @@ class AgentViewModel internal constructor(
                                 executeAppAction(area, gitHubAccess, name, args)
                             },
                             onCheckpoint = { checkpoint = it })
+                        // A reply cut off by the output token limit isn't what the model meant to say: ask it to go on
+                        // from where it stopped, in the same conversation, and join the parts into one reply.
+                        val cut = sdkResult.result
+                        if (cut.cutOff && cutOffParts.size < MAX_CUT_OFF_CONTINUES && sdkResult.history != null) {
+                            cutOffParts.add(cut.copy(notice = null))
+                            runSpace = runSpace.copy(sdkHistory = sdkResult.history, sdkState = sdkResult.state,
+                                containerId = if (area.projectId != null) runSpace.containerId
+                                    else cut.discoveredContainerId ?: runSpace.containerId)
+                            runPrompt = CUT_OFF_CONTINUE_PROMPT
+                            sendMedia = false
+                            resumes++
+                            approvals = emptyList()
+                            progress = progress?.extending(cutOffParts.size, MAX_CUT_OFF_CONTINUES)
+                            notifyBackground()
+                            continue
+                        }
                         break
                     } catch (e: CancellationException) {
                         throw e
@@ -829,7 +847,7 @@ class AgentViewModel internal constructor(
                         waitForNetwork(RunEnvironment::networkReady)
                     }
                 }
-                val result = mergeContinuedRun(earlier, sdkResult.result, continues)
+                val result = mergeContinuedRun(earlier, sdkResult.result, continues, cutOffParts)
                 val responseSafe = if (activeModerator != null) {
                     try {
                         activeModerator.isSafe(result.assistantText)
@@ -906,14 +924,14 @@ class AgentViewModel internal constructor(
                 finishedTitle = "Run stopped"
                 finishedText = turnError ?: "The run was stopped."
                 // Stopped by the user, or because the app closed: either way the work so far stays in the chat.
-                keepInterrupted(prompt, turnError ?: "The run stopped because the app closed.", checkpoint, earlier,
-                    runSpace, continues, resumes, keepContainer = area.projectId == null, chatWasSaved)
+                keepInterrupted(prompt, turnError ?: "The run stopped because the app closed.", checkpoint,
+                    earlier + cutOffParts, runSpace, continues, resumes, keepContainer = area.projectId == null, chatWasSaved)
                 throw e
             } catch (e: Exception) {
                 turnError = e.userMessage(currentConfig.apiKey).redact(currentConfig.openAiKey)
                 finishedTitle = "The agent could not finish"
                 finishedText = turnError ?: "The run failed."
-                keepInterrupted(prompt, turnError, checkpoint, earlier, runSpace, continues, resumes,
+                keepInterrupted(prompt, turnError, checkpoint, earlier + cutOffParts, runSpace, continues, resumes,
                     keepContainer = area.projectId == null, chatWasSaved)
             } finally {
                 activePrompt = null

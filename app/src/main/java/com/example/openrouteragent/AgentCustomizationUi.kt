@@ -57,6 +57,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -529,9 +530,19 @@ internal fun CustomizationSheet(
                                 CustomizationItemCard(
                                     title = item.name,
                                     description = item.description,
-                                    statusLabel = if (item.enabled) "Enabled" else "Disabled",
+                                    statusLabel = if (item.enabled) "On" else "Off",
                                     statusTone = if (item.enabled) BadgeTone.SECONDARY else BadgeTone.MUTED,
-                                    metadata = "Handler: ${toolHandlerLabel(item.handler)}",
+                                    metadata = if (item.enabled) "Handler: ${toolHandlerLabel(item.handler)}"
+                                        else "Off · not sent to the model",
+                                    isOn = item.enabled,
+                                    onToggle = { on ->
+                                        commit(
+                                            config.copy(customTools = config.customTools.map {
+                                                if (it.id == item.id) it.copy(enabled = on) else it
+                                            }),
+                                            if (on) "Turned on “${item.name}”." else "Turned off “${item.name}”.",
+                                        )
+                                    },
                                     improveLabel = "Improve Tool",
                                     improveEnabled = canUseModel,
                                     enabled = !busy,
@@ -602,6 +613,15 @@ internal fun CustomizationSheet(
                                     statusLabel = statusLabel,
                                     statusTone = tone,
                                     metadata = detail,
+                                    isOn = item.enabled,
+                                    onToggle = { on ->
+                                        commit(
+                                            config.copy(savedSkills = config.savedSkills.map {
+                                                if (it.name == item.name) it.copy(enabled = on, pinned = it.pinned && on) else it
+                                            }),
+                                            if (on) "Turned on “${item.name}”." else "Turned off “${item.name}”.",
+                                        )
+                                    },
                                     improveLabel = "Improve Skill",
                                     improveEnabled = canUseModel,
                                     enabled = !busy,
@@ -905,6 +925,9 @@ private fun CustomizationItemCard(
     enabled: Boolean,
     onEdit: () -> Unit,
     onImprove: () -> Unit,
+    /** Whether the item is switched on. With [onToggle], the card shows a switch that turns it on or off in place. */
+    isOn: Boolean = true,
+    onToggle: ((Boolean) -> Unit)? = null,
 ) {
     OutlinedSection(
         modifier = Modifier.clickable(enabled = enabled, role = Role.Button, onClick = onEdit),
@@ -923,6 +946,14 @@ private fun CustomizationItemCard(
                 modifier = Modifier.weight(1f),
             )
             StatusBadge(statusLabel, statusTone)
+            if (onToggle != null) {
+                Switch(
+                    checked = isOn,
+                    onCheckedChange = onToggle,
+                    enabled = enabled,
+                    modifier = Modifier.semantics { contentDescription = if (isOn) "Turn off $title" else "Turn on $title" },
+                )
+            }
         }
         if (!metadata.isNullOrBlank()) {
             Text(

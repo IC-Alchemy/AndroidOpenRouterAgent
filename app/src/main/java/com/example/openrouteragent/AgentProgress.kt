@@ -118,6 +118,10 @@ private val runningToolStates = setOf("preparing", "in_progress", "searching", "
 internal fun AgentProgress.continuing(attempt: Int, limit: Int): AgentProgress = stopped().copy(
     phase = "continuing", detail = "$attempt of $limit", revision = revision + 1)
 
+/** A reply reached the output token limit and the app is asking the model to write the rest of it. */
+internal fun AgentProgress.extending(attempt: Int, limit: Int): AgentProgress =
+    copy(phase = "extending", detail = "$attempt of $limit", revision = revision + 1)
+
 /** The progress of a run that ended early: tools still marked as running are shown as stopped. */
 internal fun AgentProgress.stopped(): AgentProgress =
     copy(tools = tools.map { if (it.status in runningToolStates) it.copy(status = "stopped") else it })

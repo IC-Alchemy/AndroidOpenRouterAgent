@@ -503,8 +503,12 @@ internal fun parseAgentResult(raw: String): AgentRunResult {
     }
     return AgentRunResult(text, summary.joinToString("\n").ifBlank { null }, shellSteps,
         searchQueries.distinct(), citations.distinctBy { it.url }, containerId, usage, root.string("model"),
-        notice, images.distinctBy { it.file })
+        notice, images.distinctBy { it.file }, cutOff = status == "incomplete" && reason.isOutputLimit())
 }
+
+/** Incomplete reasons that mean the model ran out of output tokens mid-reply, so asking it to go on can finish it. */
+private fun String?.isOutputLimit(): Boolean =
+    this != null && (contains("token", ignoreCase = true) || contains("length", ignoreCase = true))
 
 private val IMAGE_ITEMS = setOf("openrouter:image_generation", "image_generation_call")
 

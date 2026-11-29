@@ -175,6 +175,8 @@ data class AgentRunResult(
     val notice: String? = null,
     /** Images the model made, already saved with the chat. */
     val media: List<ChatMedia> = emptyList(),
+    /** The reply stopped because it reached the output token limit, not because the model finished it. */
+    val cutOff: Boolean = false,
 )
 
 const val DEFAULT_MODEL = "anthropic/claude-sonnet-4.5"
@@ -218,8 +220,9 @@ fun AgentConfig.settingsError(): String? = when {
         "A management key can't send chats. Use a regular API key for chats."
     workspaceKeys.values.any { key -> key.isBlank() || key.trim().any { it.code !in 33..126 } } ->
         "Enter workspace API keys without spaces."
-    customTools.size > 32 || customTools.map { it.name }.distinct().size != customTools.size ||
-        customTools.any { it.problem() != null } -> "Check your custom tools for invalid or duplicate names."
+    // A tool that is turned off is ignored: only enabled tools are checked, so a broken draft never blocks a run.
+    customTools.size > 32 || customTools.filter { it.enabled }.let { on -> on.map { it.name }.distinct().size != on.size ||
+        on.any { it.problem() != null } } -> "Check your enabled custom tools for invalid or duplicate names."
     savedSkills.size > 32 || savedSkills.map { it.name }.distinct().size != savedSkills.size ||
         savedSkills.any { it.name == GUIDE_NAME || it.problem() != null } -> "Check your saved skills for invalid or duplicate names."
     else -> hostedToolsError(extraToolsJson) ?: sdk.problem()

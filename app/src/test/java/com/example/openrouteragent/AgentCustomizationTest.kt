@@ -43,6 +43,25 @@ class AgentCustomizationTest {
     }
 
     @Test
+    fun toolsThatAreTurnedOffHaveNoEffect() {
+        val good = CustomAgentTool(name = "safe_tool", description = "Format a response", value = "{{title}}")
+        val broken = CustomAgentTool(name = "half_done", description = "", value = "", enabled = false)
+        val duplicate = good.copy(id = "other", enabled = false)
+        val config = AgentConfig(customTools = listOf(good, broken, duplicate))
+        // A broken or duplicate tool that is off doesn't block runs, and isn't counted as a tool.
+        assertNull(config.settingsError())
+        assertEquals("Check your enabled custom tools for invalid or duplicate names.",
+            config.copy(customTools = listOf(good, broken.copy(enabled = true))).settingsError())
+        assertNotNull(config.copy(customTools = listOf(good, duplicate.copy(enabled = true))).settingsError())
+        val off = AgentConfig(enableShellSandbox = false, enableWebSearch = false, enableDateTime = false,
+            webFetch = false, deviceTools = false, imageGeneration = false, advisorTool = false, fusionTool = false,
+            modelSearchTool = false, decisionsTool = false, enableWorkspaceFiles = false, extraToolsJson = "",
+            customTools = listOf(good.copy(enabled = false)))
+        assertFalse(off.agentToolsEnabled())
+        assertTrue(off.copy(customTools = listOf(good)).agentToolsEnabled())
+    }
+
+    @Test
     fun apiSettingsAndCustomizationSerializeWithoutLosingDefaults() {
         val original = AgentConfig(sdk = SdkSettings(followUpTurn = 3, followUpModel = "example/fast",
             maxRunTokens = 12000, topP = 0.8, advancedJson = """{"metadata":{"task":"draft"}}"""))
