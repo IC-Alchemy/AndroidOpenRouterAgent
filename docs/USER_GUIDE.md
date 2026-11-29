@@ -23,6 +23,12 @@ like the OpenRouter key). Its models appear in Models as `openai-direct/…` and
 
 See [OPENAI_VS_OPENROUTER_TOOLS.md](OPENAI_VS_OPENROUTER_TOOLS.md) for how the two tool sets differ.
 
+## Use custom providers
+
+Open **Settings → Keys → Custom providers** and choose **Add OpenUncensored**, **Add UncensoredLLM**, or **Add custom provider**. For a custom entry, enter a name and the HTTPS API base URL, including any version path such as `/v1`. Enter the provider's API key and tap **Test provider key** to see how many models and prices loaded. OpenUncensored's public catalog can load without validating the key. Tap **Add provider**, then **Save settings**, and select one of the provider's models in **Models**. The provider bills the requests directly. To rotate a key or remove a provider, use **Edit** or **Remove** on its entry and save Settings. Android encrypts keys and sends them only to the configured host. [OpenUncensored API docs](https://openuncensored.com/docs) · [UncensoredLLM API docs](https://uncensoredllm.ai/docs)
+
+Prices come from the provider's `/models` response. When UncensoredLLM's model list omits a price, the app checks its pricing page. Models with unknown prices remain selectable. Custom models stream replies and can use app function tools and images when the model supports them. Hosted tools, OpenRouter routing and fallback models, and the OpenRouter PDF parser are unavailable on custom runs. [UncensoredLLM pricing](https://uncensoredllm.ai/pricing)
+
 ## Background runs
 
 A run keeps going when you switch apps, lock the phone, or close the app from recents. While a run is active, a foreground service keeps the app from being frozen. The ongoing notification shows the current step and has a **Stop** button. When a tool needs approval, the notification offers **Allow once** and **Deny**. Questions from the agent open the app. When a run finishes while the app is not on screen, a notification shows the start of the reply, with a **Reply** box for a follow-up in the same chat. A reply is sent only when it would go exactly as if you typed it: the chat is still open, nothing is running and the app's message box is empty. Otherwise the notification says why, and you finish in the app. The app asks for notification permission when your first run starts.
@@ -49,7 +55,7 @@ Open **More options → Mini apps** to open, update, delete or share an app, or 
 
 Tap the paperclip in the composer to attach photos from your gallery, take a photo, or pick a PDF, MP3, WAV or text file. You can also share text, photos and PDFs to **Ask the agent** from any app; they open in a new chat, ready to send. Photos are shrunk to 1600 pixels on the long edge before sending. Up to 8 files, 8 MB in total, go with one message. Text files are sent as text.
 
-**Models** shows what each model reads and makes (Vision, PDF, Audio, Makes images), its price per million tokens, and a warning when OpenRouter plans to retire it. Photos are off in the composer when the chosen model can't read images. PDFs work with any model: when the model can't read them, OpenRouter's free PDF parser turns them into text. Attachments are kept on the phone with the chat and deleted with it; the saved conversation refers to them instead of copying them.
+**Models** shows what each model reads and makes (Vision, PDF, Audio, Makes images), its price per million tokens, and a warning when OpenRouter plans to retire it. Photos are off in the composer when the chosen model can't read images. On OpenRouter, the PDF parser turns PDFs into text for models without native PDF support. Attachments stay with the chat on the phone and are deleted with it.
 
 ## Image generation
 
@@ -68,7 +74,7 @@ In Settings, **Decisions (openrouter_decide)** gives the agent a tool for the sa
 Tap the small **side conversation** button beside the message box, or type **/side** or **/btw** there, to open a panel that slides in over the main chat. **/btw your question** (or **/side your question**) opens the panel and sends the question there at once; nothing is sent to the main chat. It is a separate conversation: the main chat keeps running underneath, and a side message never waits for, stops, or writes to the main chat. While the main chat is running, the message box still takes **/btw** and **/side**; other text waits there until the run ends.
 
 - **Include main chat context** is on by default. Each side message then carries a read-only copy of the open main chat, including a main chat message still waiting for its reply (newest messages first, up to about 60,000 characters). Turn it off to ask without it.
-- Side messages use the model chosen for the main chat, as plain chat without tools. OpenRouter models go to OpenRouter with the OpenRouter key; `openai-direct/` models go to api.openai.com with the OpenAI key. On-device moderation applies when it is on.
+- Side messages use the OpenRouter or OpenAI (direct) model chosen for the main chat and send plain chat without tools. Use the main chat with custom providers. On-device moderation applies when it is on.
 - Close the panel by tapping outside it, with ✕, or with Back. Its messages stay until **New side conversation**, which also turns the context toggle back on. Side conversations are not saved to the chat library.
 - A dot on the button means a side reply is in progress or arrived while the panel was closed.
 
