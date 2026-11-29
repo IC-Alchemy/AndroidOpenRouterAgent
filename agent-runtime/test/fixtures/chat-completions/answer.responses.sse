@@ -1,0 +1,35 @@
+event: response.created
+data: {"sequence_number":0,"response":{"instructions":null,"metadata":null,"presence_penalty":null,"created_at":1700000000,"error":null,"tools":[],"output":[],"top_p":null,"completed_at":null,"frequency_penalty":null,"parallel_tool_calls":true,"temperature":null,"tool_choice":"auto","model":"mock/tool-capable","id":"resp_answer","incomplete_details":null,"object":"response","status":"in_progress"},"type":"response.created"}
+
+event: response.in_progress
+data: {"sequence_number":1,"response":{"instructions":null,"metadata":null,"presence_penalty":null,"created_at":1700000000,"error":null,"tools":[],"output":[],"top_p":null,"completed_at":null,"frequency_penalty":null,"parallel_tool_calls":true,"temperature":null,"tool_choice":"auto","model":"mock/tool-capable","id":"resp_answer","incomplete_details":null,"object":"response","status":"in_progress"},"type":"response.in_progress"}
+
+event: response.output_item.added
+data: {"sequence_number":2,"item":{"role":"assistant","id":"msg_answer_0","type":"message","content":[],"status":"in_progress"},"output_index":0,"type":"response.output_item.added"}
+
+event: response.content_part.added
+data: {"sequence_number":3,"item_id":"msg_answer_0","content_index":0,"part":{"annotations":[],"text":"","type":"output_text"},"output_index":0,"type":"response.content_part.added"}
+
+event: response.output_text.delta
+data: {"sequence_number":4,"item_id":"msg_answer_0","content_index":0,"delta":"The plan ","output_index":0,"type":"response.output_text.delta","logprobs":[]}
+
+event: response.output_text.delta
+data: {"sequence_number":5,"item_id":"msg_answer_0","content_index":0,"delta":"is ready \u2014 ","output_index":0,"type":"response.output_text.delta","logprobs":[]}
+
+event: response.output_text.delta
+data: {"sequence_number":6,"item_id":"msg_answer_0","content_index":0,"delta":"ship it ✅.","output_index":0,"type":"response.output_text.delta","logprobs":[]}
+
+event: response.output_text.done
+data: {"sequence_number":7,"item_id":"msg_answer_0","content_index":0,"text":"The plan is ready \u2014 ship it ✅.","output_index":0,"type":"response.output_text.done","logprobs":[]}
+
+event: response.content_part.done
+data: {"sequence_number":8,"item_id":"msg_answer_0","content_index":0,"part":{"annotations":[],"text":"The plan is ready \u2014 ship it ✅.","type":"output_text"},"output_index":0,"type":"response.content_part.done"}
+
+event: response.output_item.done
+data: {"sequence_number":9,"item":{"role":"assistant","id":"msg_answer_0","type":"message","content":[{"annotations":[],"text":"The plan is ready \u2014 ship it ✅.","type":"output_text"}],"status":"completed"},"output_index":0,"type":"response.output_item.done"}
+
+event: response.completed
+data: {"sequence_number":10,"response":{"instructions":null,"metadata":null,"presence_penalty":null,"usage":{"input_tokens_details":{"cached_tokens":0},"cost":3.0E-4,"total_tokens":209,"output_tokens":9,"input_tokens":200,"output_tokens_details":{"reasoning_tokens":0}},"created_at":1700000000,"error":null,"tools":[],"output":[{"role":"assistant","id":"msg_answer_0","type":"message","content":[{"annotations":[],"text":"The plan is ready \u2014 ship it ✅.","type":"output_text"}],"status":"completed"}],"top_p":null,"completed_at":1700000000,"frequency_penalty":null,"parallel_tool_calls":true,"output_text":"The plan is ready \u2014 ship it ✅.","temperature":null,"tool_choice":"auto","model":"mock/tool-capable","id":"resp_answer","incomplete_details":null,"object":"response","status":"completed"},"type":"response.completed"}
+
+data: [DONE]
+

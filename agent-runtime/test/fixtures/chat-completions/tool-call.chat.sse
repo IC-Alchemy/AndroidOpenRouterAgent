@@ -1,0 +1,20 @@
+: OPENROUTER PROCESSING
+
+data: {"id": "chatcmpl-fixture", "object": "chat.completion.chunk", "created": 1700000000, "model": "upstream-model", "choices": [{"index": 0, "delta": {"role": "assistant", "content": "", "reasoning_content": "The user wants the plan. "}, "finish_reason": null}]}
+
+data: {"id": "chatcmpl-fixture", "object": "chat.completion.chunk", "created": 1700000000, "model": "upstream-model", "choices": [{"index": 0, "delta": {"reasoning_content": "I'll read it."}, "finish_reason": null}]}
+
+data: {"id": "chatcmpl-fixture", "object": "chat.completion.chunk", "created": 1700000000, "model": "upstream-model", "choices": [{"index": 0, "delta": {"tool_calls": [{"index": 0, "function": {"name": "read_project_file", "arguments": ""}, "id": "call_read", "type": "function"}]}, "finish_reason": null}]}
+
+data: {"id": "chatcmpl-fixture", "object": "chat.completion.chunk", "created": 1700000000, "model": "upstream-model", "choices": [{"index": 0, "delta": {"tool_calls": [{"index": 0, "function": {"arguments": "{\"pa"}}]}, "finish_reason": null}]}
+
+data: {"id": "chatcmpl-fixture", "object": "chat.completion.chunk", "created": 1700000000, "model": "upstream-model", "choices": [{"index": 0, "delta": {"tool_calls": [{"index": 0, "function": {"arguments": "th\":\"notes/"}}]}, "finish_reason": null}]}
+
+data: {"id": "chatcmpl-fixture", "object": "chat.completion.chunk", "created": 1700000000, "model": "upstream-model", "choices": [{"index": 0, "delta": {"tool_calls": [{"index": 0, "function": {"arguments": "plan.md\"}"}}]}, "finish_reason": null}]}
+
+data: {"id": "chatcmpl-fixture", "object": "chat.completion.chunk", "created": 1700000000, "model": "upstream-model", "choices": [{"index": 0, "delta": {}, "finish_reason": "tool_calls"}]}
+
+data: {"id": "chatcmpl-fixture", "object": "chat.completion.chunk", "created": 1700000000, "model": "upstream-model", "choices": [], "usage": {"prompt_tokens": 120, "completion_tokens": 30, "total_tokens": 150, "prompt_tokens_details": {"cached_tokens": 100}, "completion_tokens_details": {"reasoning_tokens": 12}, "cost": 0.00042}}
+
+data: [DONE]
+
