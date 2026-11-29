@@ -1,0 +1,44 @@
+event: response.created
+data: {"sequence_number":0,"response":{"instructions":null,"metadata":null,"presence_penalty":null,"created_at":1700000000,"error":null,"tools":[],"output":[],"top_p":null,"completed_at":null,"frequency_penalty":null,"parallel_tool_calls":true,"temperature":null,"tool_choice":"auto","model":"mock/tool-capable","id":"resp_tool","incomplete_details":null,"object":"response","status":"in_progress"},"type":"response.created"}
+
+event: response.in_progress
+data: {"sequence_number":1,"response":{"instructions":null,"metadata":null,"presence_penalty":null,"created_at":1700000000,"error":null,"tools":[],"output":[],"top_p":null,"completed_at":null,"frequency_penalty":null,"parallel_tool_calls":true,"temperature":null,"tool_choice":"auto","model":"mock/tool-capable","id":"resp_tool","incomplete_details":null,"object":"response","status":"in_progress"},"type":"response.in_progress"}
+
+event: response.output_item.added
+data: {"sequence_number":2,"item":{"summary":[],"id":"rs_tool_0","type":"reasoning","content":[],"status":"in_progress"},"output_index":0,"type":"response.output_item.added"}
+
+event: response.reasoning_text.delta
+data: {"sequence_number":3,"item_id":"rs_tool_0","content_index":0,"delta":"The user wants the plan. ","output_index":0,"type":"response.reasoning_text.delta"}
+
+event: response.reasoning_text.delta
+data: {"sequence_number":4,"item_id":"rs_tool_0","content_index":0,"delta":"I'll read it.","output_index":0,"type":"response.reasoning_text.delta"}
+
+event: response.reasoning_text.done
+data: {"sequence_number":5,"item_id":"rs_tool_0","content_index":0,"text":"The user wants the plan. I'll read it.","output_index":0,"type":"response.reasoning_text.done"}
+
+event: response.output_item.done
+data: {"sequence_number":6,"item":{"summary":[],"id":"rs_tool_0","type":"reasoning","content":[{"text":"The user wants the plan. I'll read it.","type":"reasoning_text"}],"status":"completed"},"output_index":0,"type":"response.output_item.done"}
+
+event: response.output_item.added
+data: {"sequence_number":7,"item":{"name":"read_project_file","arguments":"","id":"fc_tool_1","type":"function_call","call_id":"call_read","status":"in_progress"},"output_index":1,"type":"response.output_item.added"}
+
+event: response.function_call_arguments.delta
+data: {"sequence_number":8,"item_id":"fc_tool_1","delta":"{\"pa","output_index":1,"type":"response.function_call_arguments.delta"}
+
+event: response.function_call_arguments.delta
+data: {"sequence_number":9,"item_id":"fc_tool_1","delta":"th\":\"notes/","output_index":1,"type":"response.function_call_arguments.delta"}
+
+event: response.function_call_arguments.delta
+data: {"sequence_number":10,"item_id":"fc_tool_1","delta":"plan.md\"}","output_index":1,"type":"response.function_call_arguments.delta"}
+
+event: response.function_call_arguments.done
+data: {"sequence_number":11,"item_id":"fc_tool_1","name":"read_project_file","arguments":"{\"path\":\"notes/plan.md\"}","output_index":1,"type":"response.function_call_arguments.done"}
+
+event: response.output_item.done
+data: {"sequence_number":12,"item":{"name":"read_project_file","arguments":"{\"path\":\"notes/plan.md\"}","id":"fc_tool_1","type":"function_call","call_id":"call_read","status":"completed"},"output_index":1,"type":"response.output_item.done"}
+
+event: response.completed
+data: {"sequence_number":13,"response":{"instructions":null,"metadata":null,"presence_penalty":null,"usage":{"input_tokens_details":{"cached_tokens":100},"cost":4.2E-4,"total_tokens":150,"output_tokens":30,"input_tokens":120,"output_tokens_details":{"reasoning_tokens":12}},"created_at":1700000000,"error":null,"tools":[],"output":[{"summary":[],"id":"rs_tool_0","type":"reasoning","content":[{"text":"The user wants the plan. I'll read it.","type":"reasoning_text"}],"status":"completed"},{"name":"read_project_file","arguments":"{\"path\":\"notes/plan.md\"}","id":"fc_tool_1","type":"function_call","call_id":"call_read","status":"completed"}],"top_p":null,"completed_at":1700000000,"frequency_penalty":null,"parallel_tool_calls":true,"output_text":"","temperature":null,"tool_choice":"auto","model":"mock/tool-capable","id":"resp_tool","incomplete_details":null,"object":"response","status":"completed"},"type":"response.completed"}
+
+data: [DONE]
+
