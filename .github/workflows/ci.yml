@@ -30,7 +30,7 @@ jobs:
       - uses: gradle/actions/setup-gradle@v5
 
       - name: Install Android SDK packages
-        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0" > /dev/null
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.1" "build-tools;36.0.0" > /dev/null
 
       # The APK is built and uploaded before tests and lint, so a failing test still leaves an APK to install.
       - name: Build debug APK
