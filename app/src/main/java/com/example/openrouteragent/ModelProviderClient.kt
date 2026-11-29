@@ -1,5 +1,6 @@
 package com.example.openrouteragent
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.suspendCancellableCoroutine
 import okhttp3.Call
 import okhttp3.Callback
@@ -133,9 +134,12 @@ internal class ModelProviderClient(
             parsePricingPage(fetch(request, provider.name, withStatusMessage = false, maxBytes = PRICING_PAGE_LIMIT))
         } catch (e: IOException) {
             emptyMap()
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: RuntimeException) {
             emptyMap()
         } catch (e: StackOverflowError) {
+            // The regexes recurse on very large rows; a hostile page must not fail the model list.
             emptyMap()
         }
     }

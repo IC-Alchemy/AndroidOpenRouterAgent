@@ -79,6 +79,7 @@ class ModelProviderClientTest {
 
     @Test
     fun perRequestPriceCellsAreNotPerMillionPrices() {
+        // The inline row is synthetic (real Aion row with a numeric output); the fixture holds the real Aion row.
         val row = """<tr role="row"><td role="cell" data-label="Model" data-primary="true"><span><a href="/models/aion">Aion</a><span class="ed-meta" style="display:block;margin-top:3px">aion-3.5-mini-uncensored</span></span></td><td role="cell" data-label="Input $/M" data-numeric="true">${'$'}0.13<!-- --> <!-- -->a request</td><td role="cell" data-label="Output $/M" data-sorted="true" data-numeric="true">${'$'}1.00</td></tr>"""
         assertTrue(parsePricingPage("<table><tbody>$row</tbody></table>").isEmpty())
         val html = checkNotNull(javaClass.getResource("/uncensoredllm-pricing.html")).readText()
@@ -94,7 +95,10 @@ class ModelProviderClientTest {
     @Test
     fun modelsListProviderNeverFetchesThePricingPage() = withServer { server, client ->
         server.enqueue(MockResponse().setBody("""{"data":[{"id":"m"}]}"""))
-        val models = client.models(local(server))
+        server.enqueue(MockResponse().setBody("<html>unused</html>"))
+        val modelsList = local(server).copy(
+            priceSource = PriceSource.ModelsList, pricingPageUrl = server.url("/pricing").toString())
+        val models = client.models(modelsList)
         assertNull(models[0].pricing)
         assertEquals(1, server.requestCount)
     }
