@@ -149,6 +149,8 @@ internal object StudioSymbols {
     val SideConversation = symbol("Side conversation", "M3 4 H21 V20 H3 Z M13 4 V20 M15.5 8.5 H19 M15.5 11.5 H19 " +
         "M15.5 14.5 H17.5")
     val NewChat = symbol("New chat", "M3 5 H21 V16 H10 L5 20 V16 H3 Z M9 10.5 H15 M12 7.5 V13.5")
+    /** Two speech bubbles: two models talking to each other. */
+    val Conversation = symbol("Conversation mode", "M3 5 H12 V12 H7 L4 15 V12 H3 Z M12 9 H21 V16 H17 L14 19 V16 H12 Z")
     val Labels = symbol("Labels", "M3 17 L7 7 L11 17 M4.5 14 H9.5 M14 11 H18 Q21 11 21 14 V17 H16 " +
         "Q14 17 14 15 Q14 14 16 14 H21")
     val Folder = symbol("Folder", "M3 6 H9 L11 8 H21 V19 H3 Z")

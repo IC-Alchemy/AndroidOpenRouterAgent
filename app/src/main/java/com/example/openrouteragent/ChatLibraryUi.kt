@@ -47,7 +47,8 @@ private const val UNFILED_CHATS = "unfiled"
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun ChatLibrarySheet(
-    agent: AgentViewModel, onProjectFiles: (String) -> Unit, onGitHub: (String) -> Unit, onClose: () -> Unit,
+    agent: AgentViewModel, onProjectFiles: (String) -> Unit, onGitHub: (String) -> Unit,
+    onConversation: () -> Unit, onClose: () -> Unit,
 ) {
     val library = agent.library
     val busy = agent.isWorkingChat
@@ -82,6 +83,7 @@ internal fun ChatLibrarySheet(
                 }
                 SymbolAction("New project", StudioSymbols.NewFolder,
                     onClick = { nameDialog = NameDialog("New project", "", agent::addProject) }, enabled = !busy)
+                SymbolAction("Conversation mode", StudioSymbols.Conversation, onClick = onConversation, enabled = !busy)
             }
             ChoiceStrip(listOf(ALL_CHATS to "All chats", UNFILED_CHATS to "Unfiled") +
                 library.projects.map { it.id to it.name }, filter) { filter = it }

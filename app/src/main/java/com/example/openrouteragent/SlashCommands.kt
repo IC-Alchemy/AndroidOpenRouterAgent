@@ -19,7 +19,11 @@ internal object SlashCommands {
     val Side = SlashCommand("side", aliases = listOf("btw"),
         description = "Open the side conversation, or ask it something: /btw <message>")
 
-    val all: List<SlashCommand> = listOf(Side)
+    /** "/conversation" opens Conversation mode, where two models talk to each other about a topic. */
+    val Conversation = SlashCommand("conversation", aliases = listOf("convo"),
+        description = "Open Conversation mode, where two models talk about a topic you set")
+
+    val all: List<SlashCommand> = listOf(Side, Conversation)
 
     /**
      * The command at the start of [input], or null when the input isn't a known command. The name must be followed

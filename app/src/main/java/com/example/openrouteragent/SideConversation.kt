@@ -1,14 +1,5 @@
 package com.example.openrouteragent
 
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.CoroutineStart
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.awaitCancellation
-import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-import okhttp3.Call
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -16,7 +7,6 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
-import java.util.concurrent.TimeUnit
 
 /*
  * Side conversation: a separate chat in a panel over the main chat. It has its own requests and history, so a main
@@ -169,14 +159,7 @@ internal fun parseSideUsage(usage: JSONObject): TokenUsage? {
 
 /** Sends side requests. It shares nothing with the agent runtime, so it runs alongside a main chat run. */
 internal class SideConversationClient(
-    private val http: OkHttpClient = OkHttpClient.Builder()
-        .connectTimeout(25, TimeUnit.SECONDS)
-        .writeTimeout(1, TimeUnit.MINUTES)
-        .readTimeout(3, TimeUnit.MINUTES)
-        .callTimeout(15, TimeUnit.MINUTES)
-        .retryOnConnectionFailure(false)
-        .followRedirects(false)
-        .build(),
+    private val http: OkHttpClient = chatHttpClient(),
 ) {
     /** Streams one reply. Cancelling the calling coroutine cancels the HTTP call. */
     suspend fun stream(
@@ -195,56 +178,9 @@ internal class SideConversationClient(
         val request = builder
             .post(sideRequestBody(target, history, context).toString().toRequestBody("application/json".toMediaType()))
             .build()
-        val call = http.newCall(request)
-        return coroutineScope {
-            // The read below blocks a thread, so cancelling the coroutine cancels the call to unblock it.
-            // UNDISPATCHED so the watcher is waiting before anything can cancel it.
-            val watcher = launch(start = CoroutineStart.UNDISPATCHED) {
-                try { awaitCancellation() } finally { call.cancel() }
-            }
-            try { withContext(Dispatchers.IO) { read(call, provider, key, onText) } } finally { watcher.cancel() }
-        }
-    }
-
-    private fun CoroutineScope.read(call: Call, provider: String, key: String, onText: (String) -> Unit): SideReply {
-        return try {
-            call.execute().use { response ->
-                if (!response.isSuccessful) {
-                    val detail = runCatching { sideStreamError(JSONObject(response.peekBody(8192).string())) }
-                        .getOrNull() ?: response.message.ifBlank { "Request failed." }
-                    throw SideRequestException("$provider HTTP ${response.code}. ${detail.withoutKey(key)}")
-                }
-                val source = response.body?.source() ?: throw SideRequestException("$provider returned an empty response.")
-                val reader = SideStreamReader(onText)
-                while (!reader.done) {
-                    coroutineContext.ensureActive()
-                    val line = source.readUtf8Line() ?: break
-                    try {
-                        reader.line(line)
-                    } catch (e: IOException) {
-                        throw SideRequestException((e.message ?: "$provider returned an error.").withoutKey(key))
-                    }
-                }
-                try {
-                    reader.result()
-                } catch (e: IOException) {
-                    throw SideRequestException(e.message ?: "$provider returned an empty reply.")
-                }
-            }
-        } catch (e: SideRequestException) {
-            throw e
-        } catch (e: IOException) {
-            coroutineContext.ensureActive() // a cancelled call surfaces as CancellationException, not an error
-            throw SideRequestException(if (e is java.net.SocketTimeoutException) "$provider timed out."
-                else "Could not reach $provider. Check your connection.", e)
-        }
+        return streamChatCompletion(http, request, provider, key, onText)
     }
 }
-
-/** A side request failed; the message is ready to show and holds no API key. */
-internal class SideRequestException(message: String, cause: Throwable? = null) : IOException(message, cause)
-
-private fun String.withoutKey(key: String): String = if (key.isBlank()) this else replace(key, "[API key]")
 
 private fun clipMiddle(text: String, max: Int): String {
     if (text.length <= max) return text

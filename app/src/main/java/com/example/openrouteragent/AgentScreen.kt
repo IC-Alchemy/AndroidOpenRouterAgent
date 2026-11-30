@@ -115,7 +115,10 @@ fun OpenRouterAgentScreen(agent: AgentViewModel = viewModel()) {
     val speech = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         val heard = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()?.trim()
         if (!heard.isNullOrEmpty()) {
-            if (agent.side.isOpen) {
+            if (agent.conversation.isOpen) {
+                agent.conversation.topic = listOf(agent.conversation.topic.trim(), heard)
+                    .filter { it.isNotEmpty() }.joinToString(" ")
+            } else if (agent.side.isOpen) {
                 agent.side.prompt = listOf(agent.side.prompt.trim(), heard).filter { it.isNotEmpty() }.joinToString(" ")
             } else {
                 agent.promptText = listOf(agent.promptText.trim(), heard).filter { it.isNotEmpty() }.joinToString(" ")
@@ -265,7 +268,9 @@ fun OpenRouterAgentScreen(agent: AgentViewModel = viewModel()) {
 
     Box(Modifier.fillMaxSize()) {
         AgentRuntimeHost(agent, Modifier.align(Alignment.TopStart).size(1.dp))
-        if (showUsage) {
+        if (agent.conversation.isOpen) {
+            ConversationModeScreen(agent, listen)
+        } else if (showUsage) {
             UsageScreen(
                 client = agent.client,
                 apiKey = config.apiKey,
@@ -347,6 +352,12 @@ fun OpenRouterAgentScreen(agent: AgentViewModel = viewModel()) {
                                             )
                                             HorizontalDivider()
                                         }
+                                        DropdownMenuItem(text = { Text("Conversation mode") },
+                                            enabled = !agent.side.isOpen,
+                                            leadingIcon = { Icon(StudioSymbols.Conversation, null) }, onClick = {
+                                                showConfigure = false
+                                                agent.openConversation()
+                                            })
                                         DropdownMenuItem(text = { Text("Tools & apps") },
                                             leadingIcon = { Icon(StudioSymbols.Toolbox, null) }, onClick = {
                                                 showConfigure = false
@@ -660,6 +671,9 @@ fun OpenRouterAgentScreen(agent: AgentViewModel = viewModel()) {
     }, onGitHub = { id ->
         githubTarget = id
         showChatLibrary = false
+    }, onConversation = {
+        showChatLibrary = false
+        agent.openConversation()
     }) {
         following = true
         showChatLibrary = false

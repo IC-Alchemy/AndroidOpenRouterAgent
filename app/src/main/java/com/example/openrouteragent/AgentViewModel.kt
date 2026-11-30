@@ -202,6 +202,22 @@ class AgentViewModel internal constructor(
     /** The side conversation in the panel over the main chat. Its requests run beside main chat runs. */
     internal val side = SideConversationModel(viewModelScope)
 
+    /** Conversation mode: two models talking to each other, on its own canvas and with its own requests. */
+    internal val conversation = ConversationModeModel(viewModelScope)
+
+    /** Opens Conversation mode, suggesting the main chat's model to any side that has none yet. */
+    fun openConversation() {
+        conversation.open(selectedModel?.id.orEmpty())
+    }
+
+    /**
+     * Starts the conversation set up in Conversation mode. Its turns are sent separately from the main chat's, so a run
+     * here never waits for, stops or writes to the open chat.
+     */
+    fun startConversation() {
+        conversation.start(config, textModerator?.takeIf { config.enableModeration })
+    }
+
     /** The open main chat as read-only context for the side conversation, including a message still waiting for its reply. */
     internal fun mainChatContextForSide(): MainChatContext? =
         mainChatContext(workspace.messages.mapNotNull { it.asSideContext() }, activePrompt)
@@ -241,6 +257,10 @@ class AgentViewModel internal constructor(
                 promptText = ""
                 side.open()
                 if (typed.argument.isNotEmpty()) sendSide(typed.argument)
+            }
+            SlashCommands.Conversation -> {
+                promptText = ""
+                openConversation()
             }
             else -> return false
         }

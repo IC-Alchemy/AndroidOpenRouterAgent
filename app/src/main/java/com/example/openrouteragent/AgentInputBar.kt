@@ -84,6 +84,8 @@ internal fun AgentInputBar(
     sendWhileRunning: Boolean = false,
     /** Opens the toolbox: tools, skills, subagents, mini apps and the other places. Null hides the button. */
     onOpenTools: (() -> Unit)? = null,
+    /** The tooltip and label on the button that ends a run, for the screens that run something other than a chat turn. */
+    stopLabel: String = "Stop waiting",
 ) {
     val showLabels = LocalControlLabels.current.visible
     Surface(color = MaterialTheme.colorScheme.surfaceContainer, modifier = Modifier.fillMaxWidth()) {
@@ -121,7 +123,7 @@ internal fun AgentInputBar(
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
                     keyboardActions = KeyboardActions(onSend = { if (sends) onSend() }),
                 )
-                val action = if (sends) "Send prompt" else "Stop waiting"
+                val action = if (sends) "Send prompt" else stopLabel
                 ControlTooltip(action) {
                     FilledIconButton(
                         onClick = if (sends) onSend else onStop,

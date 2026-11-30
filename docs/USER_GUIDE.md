@@ -78,6 +78,16 @@ Tap the small **side conversation** button beside the message box, or type **/si
 - Close the panel by tapping outside it, with ✕, or with Back. Its messages stay until **New side conversation**, which also turns the context toggle back on. Side conversations are not saved to the chat library.
 - A dot on the button means a side reply is in progress or arrived while the panel was closed.
 
+## Conversation mode
+
+Open **Conversation mode** from the **More options** menu (⋮) at the top, from **Chats**, or by typing **/conversation** in the message box, to let two models talk to each other about a topic you set. It is the phone version of the desktop app's Conversation Mode.
+
+- **LLM 1** and **LLM 2** each pick a model from the same list the chat uses — OpenRouter, OpenAI (direct), or one of your saved providers — and each can be given its own **beliefs and biases**: a perspective it argues from.
+- Set **Maximum turns**, **Maximum seconds**, or both. Each completed reply counts as one turn, and the run stops at whichever limit is reached first.
+- Write the topic in the message box and send. The topic opens the conversation; after that each side is asked the other side's last reply, and each side remembers only its own replies. Replies stream into the log with the model that wrote them, the turn number, and the tokens used. **Stop** ends the run and keeps the replies so far.
+- The arrow at the top returns to the setup while a run is going, so models and limits can be changed for the next run. Backing out of the setup leaves the mode and stops a running conversation, so nothing keeps spending tokens off screen. Sending again starts over with the same setup and clears the log.
+- Conversation mode writes nothing to your chats and is not saved to the chat library. Its requests are separate from the chat's, so a chat run is never waited for, stopped or changed by it. **Read voice replies aloud** does not read these replies; the topic itself can be dictated with the microphone as usual.
+
 ## Voice
 
 Tap the microphone in the composer to dictate a message. Android's speech recognizer is used, preferring on-device recognition. Add the **Ask agent** tile from Quick Settings to open the app straight into voice input.
