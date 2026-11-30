@@ -249,7 +249,12 @@ class AgentViewModel internal constructor(
      * screen to open it. A skill command comes back as [SlashAction.Skill] with the composer untouched: the screen
      * sends it like any message, and [send] adds the skill.
      */
-    fun runSlashCommand(text: String): SlashAction? {
+    /** Says that a command which changes the chat has to wait for the running reply. */
+    internal fun showBusyForCommand() {
+        turnError = BUSY_FOR_COMMAND
+    }
+
+    internal fun runSlashCommand(text: String): SlashAction? {
         val typed = SlashCommands.parse(text, slashCommands) ?: return null
         val action = typed.command.action
         if (action == SlashAction.Skill) return action

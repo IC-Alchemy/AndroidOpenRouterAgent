@@ -244,7 +244,7 @@ fun OpenRouterAgentScreen(agent: AgentViewModel = viewModel()) {
             null, SlashAction.Skill -> Unit
             SlashAction.Model, SlashAction.Skills -> {
                 when {
-                    !canManageChat -> agent.turnError = BUSY_FOR_COMMAND
+                    !canManageChat -> agent.showBusyForCommand()
                     action == SlashAction.Skills -> customizeTab = "skills"
                     agent.providerReady -> showModels = true
                     else -> openKeys()
