@@ -46,7 +46,8 @@ private fun prepareCustomTool(config: AgentConfig, args: JSONObject): ResourceCh
     val tool = CustomAgentTool(name = name, description = args.requiredText("description", 1024),
         schema = args.optionalText("schema", 8192) ?: throw IllegalArgumentException("Enter an input schema."),
         handler = args.requiredText("handler", 12), value = args.optionalText("value", 12_000).orEmpty(),
-        version = CUSTOM_TOOL_VERSION)
+        version = CUSTOM_TOOL_VERSION, method = args.optString("method", "POST").uppercase(),
+        timeoutSeconds = args.optInt("timeoutSeconds", 15), budget = args.optInt("budget", 20_000))
     require(tool.handler in CUSTOM_TOOL_HANDLERS) { "Choose a tool handler: template, ask, or webhook." }
     require(tool.handler != "ask" || tool.value.isBlank()) { "The ask handler takes no value." }
     tool.saveProblem(strictSchema = true)?.let { throw IllegalArgumentException(it) }
@@ -54,7 +55,8 @@ private fun prepareCustomTool(config: AgentConfig, args: JSONObject): ResourceCh
     // The saved record goes back to the model, so it confirms what was stored rather than just a name.
     return ResourceChange(updated, resourceResult("custom_tool", name).put("saved", JSONObject()
         .put("name", tool.name).put("description", tool.description).put("schema", tool.schema)
-        .put("handler", tool.handler).put("value", tool.value).put("enabled", tool.enabled).put("version", tool.version)))
+        .put("handler", tool.handler).put("value", tool.value).put("enabled", tool.enabled).put("version", tool.version)
+        .apply { if (tool.handler == "webhook") put("method", tool.method).put("params", org.json.JSONArray(webhookParams(tool.value))) }))
 }
 
 private fun prepareSkill(config: AgentConfig, args: JSONObject): ResourceChange {

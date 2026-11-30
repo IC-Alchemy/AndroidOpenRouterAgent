@@ -81,6 +81,39 @@ class AgentCustomizationTest {
     }
 
     @Test
+    fun webhookUrlTemplatesAreCheckedWhenSaved() {
+        val schema = """{"type":"object","properties":{"doi":{"type":"string"}},"required":["doi"]}"""
+        val hook = CustomAgentTool(name = "by_doi", description = "Look up a DOI", handler = "webhook", method = "GET",
+            schema = schema, value = "https://api.crossref.org/works/{doi+}")
+        assertNull(hook.saveProblem(strictSchema = true))
+        assertEquals(listOf("doi"), webhookParams(hook.value))
+        listOf("http://example.com/{doi}", "https://{doi}.example.com/", "https://localhost/{doi}", "https://127.0.0.1/{doi}",
+            "https://10.0.0.1/{doi}", "https://169.254.169.254/{doi}", "https://u:p@example.com/{doi}",
+            "https://example.com/{doi}#x", "https://example.com/?api_key=abc&d={doi}", "https://example.com/{bad name}",
+            "https://example.com/?").forEach { assertNotNull(it, hook.copy(value = it).problem()) }
+        assertNotNull(hook.copy(value = "https://example.com/{missing}").saveProblem())
+        assertNotNull(hook.copy(method = "DELETE").problem())
+        assertNotNull(hook.copy(timeoutSeconds = 61).problem())
+    }
+
+    @Test
+    fun version1WebhookRecordsMigrateToTheCurrentFormatAndRoundTrip() {
+        val v1 = CustomAgentTool(name = "hook", description = "Hook", handler = "webhook", value = "https://example.com/hook",
+            version = 1)
+        val migrated = v1.migrated()
+        assertEquals(CUSTOM_TOOL_VERSION, migrated.version)
+        assertEquals("POST", migrated.method)
+        assertEquals("https://example.com/hook", migrated.value)
+        assertNull(migrated.problem())
+        val json = kotlinx.serialization.json.Json.encodeToString(CustomAgentTool.serializer(), migrated)
+        assertEquals(migrated, kotlinx.serialization.json.Json.decodeFromString(CustomAgentTool.serializer(), json))
+        // A record saved before method existed decodes with the defaults.
+        val old = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }.decodeFromString(CustomAgentTool.serializer(),
+            """{"name":"hook","description":"Hook","handler":"webhook","value":"https://example.com/hook","version":1}""")
+        assertEquals("POST", old.method)
+    }
+
+    @Test
     fun olderToolRecordsAreMigratedOnLoad() {
         val legacy = CustomAgentTool(name = "hook", description = "Hook", handler = " HTTP ", value = " https://example.com/hook ")
         val migrated = legacy.migrated()
