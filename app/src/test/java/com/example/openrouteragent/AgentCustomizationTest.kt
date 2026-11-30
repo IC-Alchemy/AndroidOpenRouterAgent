@@ -114,6 +114,26 @@ class AgentCustomizationTest {
     }
 
     @Test
+    fun outputFilesRefuseExecutablesAndStayUnderOutputs() {
+        assertNotNull(outputRefusal("exe", byteArrayOf(1)))
+        assertNotNull(outputRefusal("pdf", byteArrayOf(0x4d, 0x5a, 0)))
+        assertNotNull(outputRefusal("txt", "#!/bin/sh".toByteArray()))
+        assertNull(outputRefusal("pdf", "%PDF-1.7".toByteArray()))
+        val root = java.nio.file.Files.createTempDirectory("outputs").toFile()
+        val store = ProjectFileStore(root)
+        val area = ProjectFileArea(null, "chat1")
+        val first = store.writeOutputBytes(area, "outputs/tool/r-abcd1234.pdf", "%PDF".toByteArray())
+        val second = store.writeOutputBytes(area, "outputs/tool/r-abcd1234.pdf", "%PDF2".toByteArray())
+        assertEquals("outputs/tool/r-abcd1234.pdf", first)
+        assertEquals("outputs/tool/r-abcd1234 (2).pdf", second)
+        listOf("../x.pdf", "notes/x.pdf", "outputs/x.pdf", "outputs/a/b/x.pdf").forEach {
+            assertTrue(it, runCatching { store.writeOutputBytes(area, it, byteArrayOf(1)) }.isFailure)
+        }
+        assertTrue(runCatching { store.writeOutputBytes(area, "outputs/t/big.bin2", ByteArray(OUTPUT_FILE_MAX_BYTES + 1)) }.isFailure)
+        root.deleteRecursively()
+    }
+
+    @Test
     fun olderToolRecordsAreMigratedOnLoad() {
         val legacy = CustomAgentTool(name = "hook", description = "Hook", handler = " HTTP ", value = " https://example.com/hook ")
         val migrated = legacy.migrated()

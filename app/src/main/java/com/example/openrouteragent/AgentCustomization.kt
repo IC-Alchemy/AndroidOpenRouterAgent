@@ -27,6 +27,8 @@ data class CustomAgentTool(
     val timeoutSeconds: Int = 15,
     /** Webhook only: response characters kept before the reply is shortened, 1,000–100,000. */
     val budget: Int = 20_000,
+    /** Webhook only: binary and oversize responses are saved as workspace files (after approval) instead of inline. */
+    val saveFiles: Boolean = false,
 ) {
     fun problem(): String? = problem(false)
 

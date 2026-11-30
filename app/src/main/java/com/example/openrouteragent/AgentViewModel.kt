@@ -1078,7 +1078,7 @@ class AgentViewModel internal constructor(
             return github.performAction(gitHubAccess, name, args, ::reviewGitHub)
         }
         if (name in projectFileActions) {
-            if (name == "write_project_file" || name == "edit_project_file") prepareFileArea(area)
+            if (name == "write_project_file" || name == "edit_project_file" || name == "write_project_bytes") prepareFileArea(area)
             return withContext(Dispatchers.IO) { files.store.performAction(area, name, args) }
         }
         return settingsMutex.withLock {

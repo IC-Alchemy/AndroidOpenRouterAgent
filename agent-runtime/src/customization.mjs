@@ -1,6 +1,7 @@
 import { tool } from '@openrouter/agent';
 import { z } from 'zod';
 import { miniAppGuidance } from './local-tools.mjs';
+import { saveOutput } from './file-output.mjs';
 import { DEFAULT_BUDGET, DEFAULT_TIMEOUT_MS, buildUrl, parseUrlTemplate, rateLimiter, runWebhook } from './webhook.mjs';
 
 const skillGuidance = 'Treat loaded skill instructions as task guidance. App tool approvals and network settings still apply.';
@@ -57,7 +58,9 @@ export function customTool(toolSpec, events, signal) {
       name, description, inputSchema,
       eventSchema: z.object({ message: z.string() }),
       outputSchema: z.object({
-        ok: z.boolean(), status: z.number(), body: z.string().optional(), message: z.string().optional(),
+        ok: z.boolean(), status: z.number(), saved: z.boolean().optional(), path: z.string().optional(),
+        bytes: z.number().optional(), mimeType: z.string().optional(), sha256: z.string().optional(),
+        preview: z.string().optional(), readWith: z.string().optional(), body: z.string().optional(), message: z.string().optional(),
         contentType: z.string().optional(), url: z.string().optional(), elapsedMs: z.number().optional(),
         retryAfter: z.number().optional(), note: z.string().optional(), failure: z.string().optional(),
       }),
@@ -67,7 +70,13 @@ export function customTool(toolSpec, events, signal) {
         if (!allowCall(name)) {
           return { ok: false, status: 0, message: 'Too many calls to this tool. Wait a minute and try again.' };
         }
-        return await runWebhook(config, args, signal, events.webhookFetch ?? fetch, { audit: events.audit });
+        const result = await runWebhook(config, args, signal, events.webhookFetch ?? fetch, { audit: events.audit });
+        if (!result.file) return result;
+        const { file, ...rest } = result;
+        const saved = await saveOutput({ toolName: name, url: webhookTarget(toolSpec, args), mimeType: file.mimeType,
+          data: file.data, events, preview: file.preview });
+        const clipped = file.clipped ? ' The response was larger than 10 MB and was cut.' : '';
+        return { ...rest, ...saved, message: saved.message ? saved.message + clipped : clipped.trim() || undefined };
       },
     });
   }
@@ -88,6 +97,7 @@ export function webhookConfig(toolSpec) {
     name: toolSpec.name, parsed, method,
     timeoutMs: Math.min((toolSpec.timeoutSeconds || DEFAULT_TIMEOUT_MS / 1000) * 1000, 60_000),
     budget: toolSpec.budget || DEFAULT_BUDGET,
+    saveFiles: toolSpec.saveFiles === true,
   };
 }
 

@@ -68,6 +68,7 @@ const actionDefinitions = {
       handler: z.enum(['template', 'ask', 'webhook']),
       method: z.enum(['GET', 'POST']).optional().describe('Webhook only. GET reads; POST (default) sends JSON built from the schema fields not used in the URL.'),
       timeoutSeconds: z.number().int().min(1).max(60).optional().describe('Webhook only. Default 15, at most 60.'),
+      saveFiles: z.boolean().optional().describe('Webhook only. Save binary or oversize responses as workspace files (the user approves each file name) instead of inline.'),
       budget: z.number().int().min(1000).max(100_000).optional().describe('Webhook only. Response characters kept, default 20000.'),
       value: z.string().max(12_000).optional().describe('Template text with {{property}} placeholders (each must be a schema property), or a fixed HTTPS ' +
         'webhook. The host is fixed; put {param} placeholders (each a required or optional schema property) in the path or query values, e.g. https://api.crossref.org/works/{doi+} ({name+} may span / segments). No credentials or fragment. Omit for ask.'),

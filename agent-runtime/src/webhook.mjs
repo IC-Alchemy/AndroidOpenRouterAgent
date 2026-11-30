@@ -3,6 +3,8 @@
 // The host is fixed when the tool is authored. The model only supplies validated values for {placeholders} in the path
 // and query. Nothing here lets the model choose a host, scheme, header or credential.
 
+import { MAX_FILE_BYTES, textual } from './file-output.mjs';
+
 export const WEBHOOK_METHODS = ['GET', 'POST'];
 export const DEFAULT_BUDGET = 20_000;
 export const MAX_BODY_BYTES = 2_000_000;
@@ -278,7 +280,7 @@ export async function runWebhook(spec, args, signal, fetcher, hooks = {}) {
     try {
       const response = await fetcher(new URL(built.url), { method, headers, body, credentials: 'omit', redirect: 'error',
         signal: controller.signal });
-      const raw = await readCapped(response, MAX_BODY_BYTES);
+      const raw = await readCapped(response, spec.saveFiles ? MAX_FILE_BYTES : MAX_BODY_BYTES);
       const contentType = (response.headers?.get?.('content-type') ?? '').split(';')[0].trim().toLowerCase();
       const retryAfter = parseRetryAfter(response.headers?.get?.('retry-after'));
       const retryable = method === 'GET' && (response.status === 429 || response.status >= 500) && attempt < MAX_RETRIES;
@@ -293,6 +295,11 @@ export async function runWebhook(spec, args, signal, fetcher, hooks = {}) {
       if (response.status >= 400) {
         return { ok: false, ...base, message: describeError(response.status, raw.text, parsed, retryAfter),
           ...(retryAfter != null && { retryAfter }) };
+      }
+      // With file output on, binary and oversize responses go to a workspace file instead of the reply.
+      if (spec.saveFiles && ((contentType && !textual(contentType)) || raw.text.length > budget)) {
+        return { ok: true, ...base, file: { data: raw.data, mimeType: contentType, clipped: raw.clipped,
+          preview: textual(contentType) || !contentType ? raw.text.slice(0, 400) : undefined } };
       }
       const shaped = shapeBody(raw, contentType, budget, parsed);
       return { ok: true, ...base, body: shaped.text, ...(shaped.note && { note: shaped.note }) };
@@ -311,22 +318,27 @@ export async function runWebhook(spec, args, signal, fetcher, hooks = {}) {
 
 async function readCapped(response, limit) {
   const reader = response.body?.getReader?.();
+  const finish = (chunks, bytes, clipped) => {
+    const data = new Uint8Array(bytes);
+    let at = 0;
+    for (const chunk of chunks) { data.set(chunk, at); at += chunk.length; }
+    return { data, bytes, clipped, text: new TextDecoder().decode(data) };
+  };
   if (!reader) {
-    const text = typeof response.text === 'function' ? await response.text() : '';
-    return { text: text.slice(0, limit), bytes: text.length, clipped: text.length > limit };
+    const buffer = typeof response.arrayBuffer === 'function' ? new Uint8Array(await response.arrayBuffer()) : new Uint8Array();
+    return finish([buffer.subarray(0, limit)], Math.min(buffer.length, limit), buffer.length > limit);
   }
-  const decoder = new TextDecoder();
+  const chunks = [];
   let bytes = 0;
-  let text = '';
   try {
     for (;;) {
       const part = await reader.read();
-      if (part.done) return { text: text + decoder.decode(), bytes, clipped: false };
+      if (part.done) return finish(chunks, bytes, false);
       const room = limit - bytes;
       const chunk = part.value.subarray(0, Math.max(room, 0));
+      chunks.push(chunk);
       bytes += chunk.length;
-      text += decoder.decode(chunk, { stream: true });
-      if (part.value.length > room) return { text: text + decoder.decode(), bytes, clipped: true };
+      if (part.value.length > room) return finish(chunks, bytes, true);
     }
   } finally {
     await reader.cancel().catch(() => {});
