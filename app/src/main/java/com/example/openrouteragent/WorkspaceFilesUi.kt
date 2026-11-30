@@ -264,7 +264,7 @@ internal fun WorkspaceFilesDialog(
                 }
                 if (selected.downloadable || checkingLocal || preview != null || previewError != null) {
                     BrowserFilePreview(preview, previewError, { previewRequest++ },
-                        "Export this file to open it in another app.")
+                        "Export this file to open it in another app.", selected.filename)
                 } else {
                     FileDetailText("OpenRouter does not offer a download for this file.")
                 }
