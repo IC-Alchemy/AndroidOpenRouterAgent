@@ -1,5 +1,10 @@
 package com.example.openrouteragent
 
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -84,6 +89,8 @@ internal fun AgentInputBar(
     sendWhileRunning: Boolean = false,
     /** Opens the toolbox: tools, skills, subagents, mini apps and the other places. Null hides the button. */
     onOpenTools: (() -> Unit)? = null,
+    /** Slash commands listed while a command name is typed. A tap fills it in, or runs one that takes no text. */
+    commands: List<SlashCommand> = emptyList(),
 ) {
     val showLabels = LocalControlLabels.current.visible
     Surface(color = MaterialTheme.colorScheme.surfaceContainer, modifier = Modifier.fillMaxWidth()) {
@@ -102,6 +109,18 @@ internal fun AgentInputBar(
                 MediaStrip(attachments, mediaFile, onOpenAttachment,
                     Modifier.widthIn(max = 840.dp).fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 10.dp),
                     size = 56.dp, onRemove = if (isRunning) null else onRemoveAttachment)
+            }
+            // During a run only the built-in commands work, so skills aren't offered then.
+            val suggestions = if (isLoading) emptyList() else SlashCommands.suggest(value,
+                if (isRunning) commands.filter { it.action != SlashAction.Skill } else commands)
+            if (suggestions.isNotEmpty()) {
+                SlashCommandSuggestions(suggestions,
+                    Modifier.widthIn(max = 840.dp).fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 8.dp)) {
+                    if (it.takesText) onValueChange("/${it.name} ") else {
+                        onValueChange("/${it.name}")
+                        onSend()
+                    }
+                }
             }
             Row(
                 modifier = Modifier.widthIn(max = 840.dp).fillMaxWidth()
@@ -224,6 +243,37 @@ internal fun AgentInputBar(
                             Icon(painterResource(R.drawable.ic_mic), contentDescription = "Speak a message")
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+/** The commands that match what's typed after "/", one row each with its usage and what it does. */
+@Composable
+private fun SlashCommandSuggestions(
+    commands: List<SlashCommand>,
+    modifier: Modifier = Modifier,
+    onPick: (SlashCommand) -> Unit,
+) {
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        border = BorderStroke(StudioHairlineWidth, MaterialTheme.colorScheme.outlineVariant),
+        modifier = modifier.semantics { contentDescription = "Slash command suggestions" },
+    ) {
+        Column(Modifier.heightIn(max = 240.dp).verticalScroll(rememberScrollState()).padding(vertical = 4.dp)) {
+            commands.forEach { command ->
+                Column(
+                    Modifier.fillMaxWidth().clickable(onClickLabel = if (command.takesText) "Fill in" else "Run") {
+                        onPick(command)
+                    }.padding(horizontal = 12.dp, vertical = 8.dp),
+                ) {
+                    Text(command.usage, style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.primary)
+                    Text(command.description, style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2,
+                        overflow = TextOverflow.Ellipsis)
                 }
             }
         }

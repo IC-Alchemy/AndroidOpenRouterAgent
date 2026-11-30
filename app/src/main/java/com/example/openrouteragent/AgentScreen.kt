@@ -238,8 +238,23 @@ fun OpenRouterAgentScreen(agent: AgentViewModel = viewModel()) {
     }
 
     fun send(text: String) {
-        // Slash commands such as /btw are handled here and never reach the main chat.
-        if (agent.runSlashCommand(text)) return
+        // Slash commands such as /btw or /new are handled here and never reach the main chat. A skill's command
+        // ("/name request") goes on as a message, and the view model adds the skill for that reply.
+        when (val action = agent.runSlashCommand(text)) {
+            null, SlashAction.Skill -> Unit
+            SlashAction.Model, SlashAction.Skills -> {
+                when {
+                    !canManageChat -> agent.turnError = BUSY_FOR_COMMAND
+                    action == SlashAction.Skills -> customizeTab = "skills"
+                    agent.providerReady -> showModels = true
+                    else -> openKeys()
+                }
+                return
+            }
+            SlashAction.Decide -> { showDecisions = true; return }
+            SlashAction.Help -> { showGuide = true; return }
+            else -> return
+        }
         when {
             agent.selectedCustomModelError != null -> agent.send(text)
             !agent.providerReady -> openKeys()
@@ -402,6 +417,7 @@ fun OpenRouterAgentScreen(agent: AgentViewModel = viewModel()) {
                             // During a main run the field takes only slash commands, so /btw works while the chat continues.
                             acceptsInputWhileRunning = true,
                             sendWhileRunning = isRunning && SlashCommands.parse(agent.promptText) != null,
+                            commands = agent.slashCommands,
                             onOpenTools = { showHub = true },
                         )
                     }
@@ -430,7 +446,7 @@ fun OpenRouterAgentScreen(agent: AgentViewModel = viewModel()) {
                                 verticalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
                                 itemsIndexed(messages, key = { _, entry -> entry.id }) { index, entry ->
-                                    if (entry.isUser) UserMessageBubble(entry.text, entry.media, agent::mediaFile) {
+                                    if (entry.isUser) UserMessageBubble(entry.text, entry.media, agent::mediaFile, skill = entry.skill) {
                                         viewingMedia = it
                                     }
                                     else {
@@ -451,7 +467,9 @@ fun OpenRouterAgentScreen(agent: AgentViewModel = viewModel()) {
                                 }
                                 if (activePrompt != null) {
                                     item("active_prompt") {
-                                        UserMessageBubble(activePrompt, agent.activeMedia, agent::mediaFile) { viewingMedia = it }
+                                        UserMessageBubble(activePrompt, agent.activeMedia, agent::mediaFile, skill = agent.activeSkill) {
+                                            viewingMedia = it
+                                        }
                                     }
                                     item("running") {
                                         if (runProgress != null) LiveAgentReply(runProgress,
@@ -462,7 +480,7 @@ fun OpenRouterAgentScreen(agent: AgentViewModel = viewModel()) {
                                 if (stoppedTurn != null) {
                                     // The message of a reply that stopped stays in the chat, above what the agent did.
                                     item("stopped_prompt") {
-                                        UserMessageBubble(stoppedTurn.prompt, stoppedTurn.media, agent::mediaFile) {
+                                        UserMessageBubble(stoppedTurn.prompt, stoppedTurn.media, agent::mediaFile, skill = stoppedTurn.skill) {
                                             viewingMedia = it
                                         }
                                     }
