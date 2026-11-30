@@ -14,6 +14,7 @@ An Android app that runs OpenRouter's official TypeScript Agent SDK on the phone
 - **Runs keep going in the background**, with a notification for progress, approvals and replies.
 - **Mini apps:** ask for a small tool and the agent builds a single offline HTML file you can open, share or pin to the home screen.
 - **Files and projects:** per-project folders, the OpenRouter Files API, a hosted sandbox per project, and an optional GitHub repo the agent can read and commit to.
+- **Saved prompts** for Text, Image and Video: tap the bookmark under the message box to save what you typed under one of the three tabs, search them, and tap one to put it back in the box. Each can be edited, deleted (with Undo) or added to the end of the message. They stay on the phone.
 - **Photos, PDFs, audio and voice input**, plus image generation and OpenRouter's decision models.
 - **OpenAI models** with your own OpenAI key, billed by OpenAI. Each key only goes to its own host.
 
