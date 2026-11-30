@@ -109,6 +109,26 @@ internal class ProjectFileStore(private val root: File) {
         return selected
     }
 
+    /**
+     * Saves a webhook response under outputs/. Never overwrites: a taken name gets " (2)", " (3)". Refuses executables
+     * by extension and by file signature, and anything over [OUTPUT_FILE_MAX_BYTES]. Returns the path written.
+     */
+    @Synchronized
+    fun writeOutputBytes(area: ProjectFileArea?, path: String, bytes: ByteArray): String {
+        validateFilePath(path)
+        require(path.startsWith("outputs/") && path.count { it == '/' } == 2) { "Output files go in outputs/<tool>/." }
+        require(bytes.size <= OUTPUT_FILE_MAX_BYTES) { "Output files must be 10 MB or smaller." }
+        outputRefusal(path.substringAfterLast('.', ""), bytes)?.let { throw IllegalArgumentException(it) }
+        val name = path.substringAfterLast('/')
+        val extension = name.substringAfterLast('.', "").takeIf { it.isNotEmpty() }?.let { ".$it" }.orEmpty()
+        val directory = path.substringBeforeLast('/')
+        var selected = path
+        var copy = 2
+        while (resolve(area, selected).exists()) selected = joinFilePath(directory, name.removeSuffix(extension) + " (${copy++})$extension")
+        atomicWrite(resolve(area, selected)) { it.write(bytes) }
+        return selected
+    }
+
     @Synchronized
     fun export(area: ProjectFileArea?, path: String, openDestination: () -> OutputStream) {
         regularFile(area, path).inputStream().use { source ->
@@ -172,4 +192,21 @@ internal fun editableTextBytes(text: String): ByteArray {
         "Use valid UTF-8 text no larger than 64 KiB."
     }
     return bytes
+}
+
+internal const val OUTPUT_FILE_MAX_BYTES = 10 * 1000 * 1000
+
+private val BLOCKED_OUTPUT_EXTENSIONS = setOf("exe", "dll", "so", "dylib", "apk", "aab", "dex", "jar", "class", "sh", "bash",
+    "zsh", "bat", "cmd", "com", "msi", "scr", "ps1", "vbs", "wsf", "bin", "elf", "app", "pkg", "deb", "rpm", "js", "mjs",
+    "py", "pl", "rb", "lnk", "jse", "hta")
+
+/** Why a response may not be saved as a file, or null. Checks the extension and the first bytes. */
+internal fun outputRefusal(extension: String, bytes: ByteArray): String? {
+    if (extension.lowercase() in BLOCKED_OUTPUT_EXTENSIONS) return "Files ending in .$extension are never saved."
+    fun starts(vararg head: Int) = bytes.size >= head.size && head.indices.all { (bytes[it].toInt() and 0xff) == head[it] }
+    if (starts(0x4d, 0x5a) || starts(0x7f, 0x45, 0x4c, 0x46) || starts(0x23, 0x21) || starts(0xca, 0xfe, 0xba, 0xbe) ||
+        starts(0xfe, 0xed, 0xfa) || starts(0xcf, 0xfa, 0xed, 0xfe) || starts(0x64, 0x65, 0x78, 0x0a)) {
+        return "The bytes look like an executable program, which is never saved."
+    }
+    return null
 }

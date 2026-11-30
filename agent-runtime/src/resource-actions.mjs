@@ -1,7 +1,7 @@
 import { tool } from '@openrouter/agent';
 import { z } from 'zod';
 import { githubToolNames } from './github-tools.mjs';
-import { customInputSchema, webhookEndpoint } from './customization.mjs';
+import { customInputSchema, webhookConfig } from './customization.mjs';
 import { hostedToolTypes, subagentConfig, subagentType } from './subagent.mjs';
 
 const customName = /^[a-z][a-z0-9_]{0,62}$/;
@@ -66,8 +66,12 @@ const actionDefinitions = {
       schema: z.string().max(8192).describe('JSON object schema string with properties and optionally required. ' +
         'Use object, array, string, number, integer, or boolean properties. Descriptions, lengths, numeric bounds, and string patterns are supported.'),
       handler: z.enum(['template', 'ask', 'webhook']),
+      method: z.enum(['GET', 'POST']).optional().describe('Webhook only. GET reads; POST (default) sends JSON built from the schema fields not used in the URL.'),
+      timeoutSeconds: z.number().int().min(1).max(60).optional().describe('Webhook only. Default 15, at most 60.'),
+      saveFiles: z.boolean().optional().describe('Webhook only. Save binary or oversize responses as workspace files (the user approves each file name) instead of inline.'),
+      budget: z.number().int().min(1000).max(100_000).optional().describe('Webhook only. Response characters kept, default 20000.'),
       value: z.string().max(12_000).optional().describe('Template text with {{property}} placeholders (each must be a schema property), or a fixed HTTPS ' +
-        'webhook without credentials, query parameters, or a fragment. Omit for ask.'),
+        'webhook. The host is fixed; put {param} placeholders (each a required or optional schema property) in the path or query values, e.g. https://api.crossref.org/works/{doi+} ({name+} may span / segments). No credentials or fragment. Omit for ask.'),
     }),
     validate(args) {
       const { name, schema, handler, value } = args;
@@ -86,7 +90,7 @@ const actionDefinitions = {
         }
       }
       if (handler === 'ask' && value?.trim()) throw new Error('The ask handler takes no value.');
-      if (handler === 'webhook') webhookEndpoint(value);
+      if (handler === 'webhook') webhookConfig({ ...args, handler });
       try {
         const input = JSON.parse(schema);
         if (input?.type !== 'object' || !validField(input, 0)) throw new Error();

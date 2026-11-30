@@ -29,7 +29,68 @@ internal data class MdListItem(val blocks: List<MdBlock>, val checked: Boolean? 
 internal enum class MdAlign { Start, Center, End }
 
 internal fun parseMarkdown(source: String): List<MdBlock> =
-    parseBlocks(source.replace("\r\n", "\n").replace('\r', '\n').split('\n').map(::expandLeadingTabs))
+    parseBlocks(withFootnotes(source.replace("\r\n", "\n").replace('\r', '\n').split('\n').map(::expandLeadingTabs)))
+
+private val FOOTNOTE_DEF = Regex("""^ {0,3}\[\^([^\]\s]+)]:[ \t]*(.*)$""")
+private val FOOTNOTE_REF = Regex("""\[\^([^\]\s]+)]""")
+private val SUPERSCRIPT = "⁰¹²³⁴⁵⁶⁷⁸⁹"
+
+private fun superscript(number: Int) = number.toString().map { SUPERSCRIPT[it - '0'] }.joinToString("")
+
+/**
+ * Footnotes: a [^id] reference becomes a superscript number in order of first use, and the definitions
+ * (`[^id]: text`, with indented continuation lines) move to a numbered list after a rule at the end.
+ * Only ids that have a definition change, and fenced code is left alone.
+ */
+private class FenceTracker {
+    private var marker: String? = null
+
+    /** True when [line] is a fence line or sits inside fenced code. */
+    fun inCode(line: String): Boolean {
+        val match = FENCE.matchEntire(line)
+        val open = marker
+        if (open == null) {
+            if (match == null) return false
+            marker = match.groupValues[2]
+            return true
+        }
+        if (match != null && match.groupValues[2][0] == open[0] && match.groupValues[2].length >= open.length &&
+            match.groupValues[3].isEmpty()) marker = null
+        return true
+    }
+}
+
+private fun withFootnotes(lines: List<String>): List<String> {
+    val definitions = linkedMapOf<String, String>()
+    val body = mutableListOf<String>()
+    val fences = FenceTracker()
+    var current: String? = null
+    for (line in lines) {
+        if (fences.inCode(line)) { current = null; body += line; continue }
+        val def = FOOTNOTE_DEF.matchEntire(line)
+        val id = current
+        when {
+            def != null -> { current = def.groupValues[1]; definitions[def.groupValues[1]] = def.groupValues[2] }
+            id != null && line.startsWith("    ") && line.isNotBlank() ->
+                definitions[id] = definitions.getValue(id) + " " + line.trim()
+            else -> { current = null; body += line }
+        }
+    }
+    if (definitions.isEmpty()) return lines
+    val order = mutableListOf<String>()
+    val refFences = FenceTracker()
+    val converted = body.map { line ->
+        if (refFences.inCode(line)) line else FOOTNOTE_REF.replace(line) { match ->
+            val id = match.groupValues[1]
+            if (id !in definitions) match.value else {
+                if (id !in order) order += id
+                superscript(order.indexOf(id) + 1)
+            }
+        }
+    }
+    if (order.isEmpty()) return converted
+    return converted + listOf("", "---", "") + order.mapIndexed { index, id -> "${index + 1}. ${definitions.getValue(id)}" }
+}
 
 private fun expandLeadingTabs(line: String): String {
     if (!line.startsWith('\t') && !line.startsWith(" \t")) return line

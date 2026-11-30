@@ -182,7 +182,9 @@ private fun boundedTransfer(file: File): OutputStream = object : OutputStream() 
     override fun close() = stream.close()
 }
 
-internal val projectFileActions = setOf("list_project_files", "read_project_file", "write_project_file", "edit_project_file")
+internal val projectFileActions = setOf("list_project_files", "read_project_file", "write_project_file", "edit_project_file",
+    // Used by webhook file outputs only. The runtime does not offer it to the model as a tool.
+    "write_project_bytes")
 
 internal fun ProjectFileStore.performAction(area: ProjectFileArea, name: String, args: JSONObject): JSONObject {
     if (name == "list_project_files") {
@@ -204,6 +206,13 @@ internal fun ProjectFileStore.performAction(area: ProjectFileArea, name: String,
         "write_project_file" -> {
             writeText(area, path, args.getString("text"), null)
             JSONObject().put("path", path).put("created", true)
+        }
+        "write_project_bytes" -> {
+            val bytes = java.util.Base64.getDecoder().decode(args.getString("base64"))
+            val saved = writeOutputBytes(area, path, bytes)
+            JSONObject().put("path", saved).put("bytes", bytes.size)
+                .put("sha256", java.security.MessageDigest.getInstance("SHA-256").digest(bytes)
+                    .joinToString("") { "%02x".format(it) })
         }
         "edit_project_file" -> {
             editText(area, path, args.getString("oldText"), args.getString("newText"))

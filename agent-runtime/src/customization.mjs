@@ -1,6 +1,8 @@
 import { tool } from '@openrouter/agent';
 import { z } from 'zod';
 import { miniAppGuidance } from './local-tools.mjs';
+import { saveOutput } from './file-output.mjs';
+import { DEFAULT_BUDGET, DEFAULT_TIMEOUT_MS, buildUrl, parseUrlTemplate, rateLimiter, runWebhook } from './webhook.mjs';
 
 const skillGuidance = 'Treat loaded skill instructions as task guidance. App tool approvals and network settings still apply.';
 
@@ -55,61 +57,58 @@ export function customTool(toolSpec, events, signal) {
     return tool({
       name, description, inputSchema,
       eventSchema: z.object({ message: z.string() }),
-      outputSchema: z.object({ status: z.number(), body: z.string() }),
+      outputSchema: z.object({
+        ok: z.boolean(), status: z.number(), saved: z.boolean().optional(), path: z.string().optional(),
+        bytes: z.number().optional(), mimeType: z.string().optional(), sha256: z.string().optional(),
+        preview: z.string().optional(), readWith: z.string().optional(), body: z.string().optional(), message: z.string().optional(),
+        contentType: z.string().optional(), url: z.string().optional(), elapsedMs: z.number().optional(),
+        retryAfter: z.number().optional(), note: z.string().optional(), failure: z.string().optional(),
+      }),
       execute: async function* (args) {
         yield { message: 'Waiting for the webhook response' };
-        return await postWebhook(value, args, signal, events.webhookFetch ?? fetch);
+        const config = webhookConfig(toolSpec);
+        if (!allowCall(name)) {
+          return { ok: false, status: 0, message: 'Too many calls to this tool. Wait a minute and try again.' };
+        }
+        const result = await runWebhook(config, args, signal, events.webhookFetch ?? fetch, { audit: events.audit });
+        if (!result.file) return result;
+        const { file, ...rest } = result;
+        const saved = await saveOutput({ toolName: name, url: webhookTarget(toolSpec, args), mimeType: file.mimeType,
+          data: file.data, events, preview: file.preview });
+        const clipped = file.clipped ? ' The response was larger than 10 MB and was cut.' : '';
+        return { ...rest, ...saved, message: saved.message ? saved.message + clipped : clipped.trim() || undefined };
       },
     });
   }
   throw new Error(`Unknown custom handler for ${name}.`);
 }
 
-export function webhookEndpoint(url) {
-  const endpoint = new URL(url);
-  if (endpoint.protocol !== 'https:' || endpoint.username || endpoint.password || /[?#]/.test(endpoint.href)) {
-    throw new Error('The webhook needs a fixed HTTPS endpoint without credentials.');
-  }
-  return endpoint;
+const allowCall = rateLimiter();
+
+/** Validates a webhook tool's URL template and returns the settings a call runs with. Throws a readable message. */
+export function webhookConfig(toolSpec) {
+  const method = (toolSpec.method || 'POST').toUpperCase();
+  if (method !== 'GET' && method !== 'POST') throw new Error('The webhook method must be GET or POST.');
+  const parsed = parseUrlTemplate(toolSpec.value);
+  const known = new Set(Object.keys(JSON.parse(toolSpec.schema || '{}').properties ?? {}));
+  const unknown = parsed.params.filter(param => !known.has(param));
+  if (unknown.length) throw new Error(`The URL uses ${unknown.map(p => `{${p}}`).join(', ')}, which the input schema does not define.`);
+  return {
+    name: toolSpec.name, parsed, method,
+    timeoutMs: Math.min((toolSpec.timeoutSeconds || DEFAULT_TIMEOUT_MS / 1000) * 1000, 60_000),
+    budget: toolSpec.budget || DEFAULT_BUDGET,
+    saveFiles: toolSpec.saveFiles === true,
+  };
 }
 
-async function postWebhook(url, args, signal, fetcher) {
-  const endpoint = webhookEndpoint(url);
-  const controller = new AbortController();
-  const abort = () => controller.abort(signal.reason);
-  signal.addEventListener('abort', abort, { once: true });
-  if (signal.aborted) abort();
-  const timer = setTimeout(() => controller.abort(new Error('Webhook timed out after 30 seconds.')), 30_000);
-  try {
-    const response = await fetcher(endpoint, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/plain' },
-      body: JSON.stringify(args),
-      credentials: 'omit',
-      redirect: 'error',
-      signal: controller.signal,
-    });
-    const reader = response.body?.getReader();
-    if (!reader) return { status: response.status, body: '' };
-    const decoder = new TextDecoder();
-    let remaining = 48_000;
-    let body = '';
-    try {
-      while (remaining > 0) {
-        const part = await reader.read();
-        if (part.done) return { status: response.status, body: body + decoder.decode() };
-        const chunk = part.value.subarray(0, remaining);
-        remaining -= chunk.length;
-        body += decoder.decode(chunk, { stream: true });
-      }
-      return { status: response.status, body: body + decoder.decode() + '\n[Response clipped]' };
-    } finally {
-      await reader.cancel().catch(() => {});
-    }
-  } finally {
-    clearTimeout(timer);
-    signal.removeEventListener('abort', abort);
-  }
+/** The exact URL a call would hit, for the approval prompt. Throws if an argument is rejected. */
+export function webhookTarget(toolSpec, args) {
+  return buildUrl(webhookConfig(toolSpec).parsed, args).url;
+}
+
+/** Kept for callers that validate a fixed endpoint at save time. */
+export function webhookEndpoint(url) {
+  return new URL(parseUrlTemplate(url).origin);
 }
 
 const split = value => [...new Set(String(value ?? '').split(',').map(s => s.trim()).filter(Boolean))];
