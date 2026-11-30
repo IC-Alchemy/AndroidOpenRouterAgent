@@ -57,6 +57,8 @@ internal fun UserMessageBubble(
     text: String,
     media: List<ChatMedia> = emptyList(),
     mediaFile: (ChatMedia) -> java.io.File? = { null },
+    /** The skill the message was sent with, shown as a small label above it. */
+    skill: String? = null,
     onOpenMedia: (ChatMedia) -> Unit = {},
 ) {
     Column(
@@ -64,6 +66,15 @@ internal fun UserMessageBubble(
         horizontalAlignment = Alignment.End,
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
+        if (skill != null) Surface(
+            shape = RoundedCornerShape(8.dp),
+            color = MaterialTheme.colorScheme.secondaryContainer,
+            modifier = Modifier.semantics { contentDescription = "Sent with the $skill skill" },
+        ) {
+            Text("/$skill", style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp))
+        }
         MediaStrip(media, mediaFile, onOpenMedia, size = 96.dp)
         if (text.isNotBlank()) Surface(
             shape = RoundedCornerShape(16.dp, 16.dp, 4.dp, 16.dp),

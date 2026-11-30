@@ -445,3 +445,20 @@ internal fun decisionToolError(message: String): String = JSONObject().put("erro
 
 /** Whether a run offers the agent the openrouter_decide tool. */
 internal fun decisionToolEnabled(config: AgentConfig): Boolean = config.decisionsTool && config.sdk.toolChoice != "none"
+
+internal const val DECISION_BUDGET_SPENT =
+    "This chat has reached its Max cost, so no more decisions can be made in this reply."
+
+/** Whether a run has spent its Max cost, counting its decisions. A null [maxCost] means no limit. */
+internal fun decisionBudgetSpent(maxCost: Double?, runCost: Double, decisionCost: Double): Boolean =
+    maxCost != null && runCost + decisionCost >= maxCost
+
+/**
+ * The reply's usage with what its decisions cost added, so the cost shown under the reply includes them.
+ * A reply without usage gets one with just that cost; one whose own cost is unknown stays unknown.
+ */
+internal fun withDecisionCost(usage: TokenUsage?, decisionCost: Double): TokenUsage? = when {
+    decisionCost <= 0 || !decisionCost.isFinite() -> usage
+    usage == null -> TokenUsage(0, 0, 0, decisionCost)
+    else -> usage.copy(cost = usage.cost?.plus(decisionCost))
+}

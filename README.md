@@ -16,6 +16,7 @@ An Android app that runs OpenRouter's official TypeScript Agent SDK on the phone
 - **Files and projects:** per-project folders, the OpenRouter Files API, a hosted sandbox per project, and an optional GitHub repo the agent can read and commit to.
 - **Saved prompts** for Text, Image and Video: tap the bookmark under the message box to save what you typed under one of the three tabs, search them, and tap one to put it back in the box. Each can be edited, deleted (with Undo) or added to the end of the message. They stay on the phone.
 - **Photos, PDFs, audio and voice input**, plus image generation and OpenRouter's decision models.
+- **Slash commands:** type / for /new, /agent, /chat, /model, /skills, /decide, /help and /btw, and run any skill as /skill-name for one reply.
 - **OpenAI models** with your own OpenAI key, billed by OpenAI. Each key only goes to its own host.
 
 Add an OpenAI-compatible provider under **Settings → Keys → Custom providers**. Choose the OpenUncensored or UncensoredLLM preset, or enter an HTTPS base URL and API key. After you save, its chat models appear in **Models** with prices where available. See the [custom provider guide](docs/USER_GUIDE.md#use-custom-providers).
