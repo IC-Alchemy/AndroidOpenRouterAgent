@@ -134,6 +134,23 @@ class AgentCustomizationTest {
     }
 
     @Test
+    fun pastedUrlPlaceholdersBecomeSchemaFields() {
+        val empty = """{"type":"object","properties":{}}"""
+        val schema = withWebhookParams(empty, "https://api.crossref.org/works/{doi+}?mailto={contact}")
+        val root = org.json.JSONObject(schema)
+        val doi = root.getJSONObject("properties").getJSONObject("doi")
+        assertEquals("string", doi.getString("type"))
+        assertTrue(doi.getString("pattern").startsWith("^10"))
+        assertEquals(listOf("doi"), (0 until root.getJSONArray("required").length()).map { root.getJSONArray("required").getString(it) })
+        assertTrue(root.getJSONObject("properties").has("contact"))
+        val tool = CustomAgentTool(name = "by_doi", description = "Look up a DOI", handler = "webhook", method = "GET",
+            schema = schema, value = "https://api.crossref.org/works/{doi+}?mailto={contact}")
+        assertNull(tool.saveProblem(strictSchema = true))
+        assertEquals(schema, withWebhookParams(schema, tool.value))
+        assertEquals("GET https://api.crossref.org/works/<doi>?mailto=<contact>", webhookPreview(tool))
+    }
+
+    @Test
     fun olderToolRecordsAreMigratedOnLoad() {
         val legacy = CustomAgentTool(name = "hook", description = "Hook", handler = " HTTP ", value = " https://example.com/hook ")
         val migrated = legacy.migrated()

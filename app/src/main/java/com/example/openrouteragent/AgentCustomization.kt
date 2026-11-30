@@ -158,6 +158,39 @@ private fun privateWebhookHost(raw: String): Boolean {
     return !host.contains('.')
 }
 
+/**
+ * Adds a schema property for every {param} in a webhook URL that the schema lacks, so a pasted URL becomes a live tool.
+ * Path parameters become required. Known kinds get a pattern: DOIs, and plain accessions or identifiers.
+ * Returns the schema unchanged when it can't be read or nothing is missing.
+ */
+internal fun withWebhookParams(schema: String, url: String): String {
+    val root = runCatching { JSONObject(schema) }.getOrNull() ?: return schema
+    val properties = root.optJSONObject("properties") ?: return schema
+    val missing = webhookParams(url).filter { !properties.has(it) }
+    if (missing.isEmpty()) return schema
+    val inPath = webhookParams(url.substringBefore('?')).toSet()
+    val required = root.optJSONArray("required") ?: org.json.JSONArray().also { root.put("required", it) }
+    for (name in missing) {
+        val field = JSONObject().put("type", "string").put("maxLength", 512)
+        when {
+            name.contains("doi", ignoreCase = true) -> field.put("pattern", """^10\.\d{4,9}/\S+$""")
+                .put("description", "A DOI such as 10.1000/xyz123.")
+            Regex("(acc|accession|id|symbol|species|name)$", RegexOption.IGNORE_CASE).containsMatchIn(name) ->
+                field.put("pattern", "^[A-Za-z0-9_.-]+$").put("description", "The $name value.")
+            else -> field.put("description", "The $name value.")
+        }
+        properties.put(name, field)
+        if (name in inPath) required.put(name)
+    }
+    return root.toString()
+}
+
+/** A one-line description of what a webhook tool will call, with each placeholder shown by name. */
+internal fun webhookPreview(tool: CustomAgentTool): String {
+    val shown = tool.value.trim().replace(urlPlaceholder) { "<${it.groupValues[1]}>" }
+    return "${tool.method} $shown"
+}
+
 /** A custom tool that is on but can't run, and why. */
 internal data class SkippedTool(val name: String, val reason: String)
 
