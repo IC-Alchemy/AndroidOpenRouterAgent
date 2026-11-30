@@ -2,7 +2,7 @@ import { tool } from '@openrouter/agent';
 import { z } from 'zod';
 import { miniAppGuidance } from './local-tools.mjs';
 import { saveOutput } from './file-output.mjs';
-import { DEFAULT_BUDGET, DEFAULT_TIMEOUT_MS, buildUrl, parseUrlTemplate, rateLimiter, runWebhook } from './webhook.mjs';
+import { DEFAULT_BUDGET, DEFAULT_TIMEOUT_MS, buildUrl, nativeFetcher, parseUrlTemplate, rateLimiter, runWebhook } from './webhook.mjs';
 
 const skillGuidance = 'Treat loaded skill instructions as task guidance. App tool approvals and network settings still apply.';
 
@@ -70,7 +70,7 @@ export function customTool(toolSpec, events, signal) {
         if (!allowCall(name)) {
           return { ok: false, status: 0, message: 'Too many calls to this tool. Wait a minute and try again.' };
         }
-        const result = await runWebhook(config, args, signal, events.webhookFetch ?? fetch, { audit: events.audit });
+        const result = await runWebhook(config, args, signal, events.webhookFetch ?? (events.local ? nativeFetcher(events.local) : fetch), { audit: events.audit });
         if (!result.file) return result;
         const { file, ...rest } = result;
         const saved = await saveOutput({ toolName: name, url: webhookTarget(toolSpec, args), mimeType: file.mimeType,

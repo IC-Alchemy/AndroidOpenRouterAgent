@@ -206,3 +206,53 @@ test('credential-looking query parameters are rejected at authoring time', () =>
     assert.throws(() => parseUrlTemplate(`https://example.com/a?${key}=abc123`), /credential/, key);
   }
 });
+
+import { nativeFetcher } from '../src/webhook.mjs';
+
+const b64 = text => btoa(text);
+
+test('native fetcher turns an Android reply into a Response and passes limits through', async () => {
+  const seen = [];
+  const fetcher = nativeFetcher(async request => {
+    seen.push(request);
+    return { ok: true, status: 200, contentType: 'application/json', retryAfter: '', bodyBase64: b64('{"a":1}') };
+  });
+  const result = await runWebhook(spec(crossref, { method: 'GET', timeoutMs: 20_000 }), { doi: '10.1/x' }, undefined, fetcher);
+  assert.equal(result.ok, true);
+  assert.equal(result.body, '{"a":1}');
+  assert.equal(seen[0].tool, 'webhook');
+  assert.equal(seen[0].url, 'https://api.crossref.org/works/10.1/x');
+  assert.equal(seen[0].timeoutMs, 20_000);
+  assert.equal(seen[0].maxBytes, 2_000_000);
+  assert.equal(seen[0].body, null);
+});
+
+test('native fetcher maps Android failures to the failure classes', async () => {
+  const run = reply => runWebhook(spec(crossref, { method: 'GET' }), { doi: '10.1/x' }, undefined, nativeFetcher(async () => reply), noSleep);
+  assert.equal((await run({ ok: false, kind: 'dns', error: 'x' })).failure, 'dns');
+  assert.equal((await run({ ok: false, kind: 'timeout', error: 'x' })).failure, 'timeout');
+  const blocked = await run({ ok: false, kind: 'blocked', error: 'Blocked: host resolves to a private or local address.' });
+  assert.equal(blocked.failure, 'blocked');
+  assert.match(blocked.message, /private/);
+  const redirect = await run({ ok: true, status: 302, contentType: '', bodyBase64: '' });
+  assert.match(redirect.message, /redirect/i);
+});
+
+test('native fetcher passes Retry-After so GET retries wait', async () => {
+  let calls = 0;
+  const waits = [];
+  const fetcher = nativeFetcher(async () => ++calls < 2
+    ? { ok: true, status: 429, contentType: 'text/plain', retryAfter: '3', bodyBase64: b64('slow') }
+    : { ok: true, status: 200, contentType: 'text/plain', bodyBase64: b64('fine') });
+  const result = await runWebhook(spec(crossref, { method: 'GET' }), { doi: '10.1/x' }, undefined, fetcher, { sleep: async ms => waits.push(ms) });
+  assert.equal(result.body, 'fine');
+  assert.deepEqual(waits, [3000]);
+});
+
+test('native fetcher rejects when the run is cancelled', async () => {
+  const controller = new AbortController();
+  const fetcher = nativeFetcher(() => new Promise(() => {}));
+  const pending = runWebhook(spec(crossref, { method: 'GET' }), { doi: '10.1/x' }, controller.signal, fetcher);
+  queueMicrotask(() => controller.abort(new Error('stopped')));
+  await assert.rejects(pending, /stopped/);
+});

@@ -235,10 +235,46 @@ const parseRetryAfter = header => {
   return Number.isNaN(at) ? undefined : Math.max(0, Math.ceil((at - Date.now()) / 1000));
 };
 
+/**
+ * A fetch-shaped function that sends the request through Android (OkHttp) using the runtime's local bridge. The WebView's
+ * own fetch is subject to CORS; this is not. Redirects are not followed, and a 3xx surfaces as a redirect error.
+ */
+export function nativeFetcher(local) {
+  return async (url, init = {}) => {
+    const { timeoutMs, maxBytes } = init.native ?? {};
+    const call = local({ tool: 'webhook', url: String(url), method: init.method, headers: init.headers,
+      body: init.body ?? null, timeoutMs, maxBytes });
+    const aborted = new Promise((_, reject) => {
+      const stop = () => reject(init.signal.reason ?? new Error('The request was cancelled.'));
+      if (init.signal?.aborted) stop(); else init.signal?.addEventListener('abort', stop, { once: true });
+    });
+    const reply = await Promise.race([call, aborted]);
+    if (!reply?.ok) {
+      const error = new Error(reply?.error ?? 'The request failed.');
+      error.kind = reply?.kind;
+      throw error;
+    }
+    if (reply.status >= 300 && reply.status < 400) {
+      const error = new TypeError('The server sent a redirect, which is not followed.');
+      error.kind = 'redirect';
+      throw error;
+    }
+    const bytes = Uint8Array.from(atob(reply.bodyBase64 ?? ''), character => character.charCodeAt(0));
+    const empty = [204, 205, 304].includes(reply.status);
+    const headers = { 'content-type': reply.contentType ?? '', ...(reply.retryAfter && { 'retry-after': reply.retryAfter }) };
+    return new Response(empty ? null : bytes, { status: reply.status, headers });
+  };
+}
+
 const redactedMessage = (error) => String(error?.message ?? error).replace(/https?:\/\/\S+/g, '[url]').slice(0, 200);
 
 /** Classifies a thrown fetch failure into one of the authoring-feedback categories with a next action. */
 export function classifyFailure(error, timedOut) {
+  if (error?.kind === 'blocked') return { kind: 'blocked', message: String(error.message).replace(/^Blocked:\s*/, '') };
+  if (error?.kind === 'redirect') return { kind: '4xx', message: 'The server redirected, and redirects are not followed. Use the final URL as the endpoint.' };
+  if (error?.kind === 'dns') return { kind: 'dns', message: 'The host name did not resolve. Check the host in the URL.' };
+  if (error?.kind === 'timeout') return { kind: 'timeout', message: 'The request timed out. Narrow the query or try again later.' };
+  if (error?.kind === 'network') return { kind: 'network', message: String(error.message) };
   if (timedOut) return { kind: 'timeout', message: 'The request timed out. Narrow the query or try again later.' };
   const text = String(error?.message ?? error);
   if (/redirect/i.test(text)) return { kind: '4xx', message: 'The server redirected, and redirects are off for custom tools. Use the final URL as the endpoint.' };
@@ -279,7 +315,7 @@ export async function runWebhook(spec, args, signal, fetcher, hooks = {}) {
     const timer = setTimeout(() => { timedOut = true; controller.abort(new Error('timeout')); }, cap);
     try {
       const response = await fetcher(new URL(built.url), { method, headers, body, credentials: 'omit', redirect: 'error',
-        signal: controller.signal });
+        signal: controller.signal, native: { timeoutMs: cap, maxBytes: spec.saveFiles ? MAX_FILE_BYTES : MAX_BODY_BYTES } });
       const raw = await readCapped(response, spec.saveFiles ? MAX_FILE_BYTES : MAX_BODY_BYTES);
       const contentType = (response.headers?.get?.('content-type') ?? '').split(';')[0].trim().toLowerCase();
       const retryAfter = parseRetryAfter(response.headers?.get?.('retry-after'));

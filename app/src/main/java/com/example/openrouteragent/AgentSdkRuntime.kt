@@ -97,6 +97,7 @@ internal open class AgentSdkRuntime(private val context: Context) {
 
     private val main = Handler(Looper.getMainLooper())
     private val transport = AgentHttpTransport()
+    private val nativeWebhook = NativeWebhook()
     private var host: FrameLayout? = null
     private var view: WebView? = null
     private var ready = CompletableDeferred<Unit>()
@@ -435,6 +436,7 @@ internal open class AgentSdkRuntime(private val context: Context) {
                             // Saving can download libraries, so the tools run off the main thread.
                             "mini_app" -> run.miniApps?.let { tools -> withContext(Dispatchers.IO) { tools.handle(request) } }
                                 ?: JSONObject().put("ok", false).put("error", "Mini apps are off in Settings.")
+                            "webhook" -> withContext(Dispatchers.IO) { nativeWebhook.call(request) }
                             else -> JSONObject().put("ok", false).put("error", "Unknown local tool.")
                         }
                     } catch (e: CancellationException) {
