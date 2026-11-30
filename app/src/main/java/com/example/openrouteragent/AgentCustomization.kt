@@ -367,6 +367,8 @@ data class SdkSettings(
     val renderMarkdown: Boolean = true,
     /** Reads a reply aloud when its prompt was dictated with the microphone or the Ask tile. */
     val readVoiceReplies: Boolean = true,
+    /** Ends each app tool result with a status line, [step 7/20 · $0.14/$0.50 · 3m12s], so the model can pace itself. */
+    val runFooter: Boolean = true,
     val saveReasoning: Boolean = true,
     val discoverSkills: Boolean = true,
     val theme: String = "oled",

@@ -58,6 +58,7 @@ internal class SdkSettingsState(current: AgentConfig) {
     var renderMarkdown by mutableStateOf(sdk.renderMarkdown)
     var saveReasoning by mutableStateOf(sdk.saveReasoning)
     var readVoiceReplies by mutableStateOf(sdk.readVoiceReplies)
+    var runFooter by mutableStateOf(sdk.runFooter)
     var discoverSkills by mutableStateOf(sdk.discoverSkills)
     var zdr by mutableStateOf(sdk.zdr)
     var distillable by mutableStateOf(sdk.distillableText)
@@ -142,7 +143,7 @@ internal class SdkSettingsState(current: AgentConfig) {
             followUpTemperature = decimal("followTemp", "Follow-up temperature"),
             followUpOutputTokens = number("followOutput", "Follow-up output limit"),
             followUpInstructions = value("followInstructions").trim(), showReasoning = showReasoning,
-            renderMarkdown = renderMarkdown, saveReasoning = saveReasoning, readVoiceReplies = readVoiceReplies,
+            renderMarkdown = renderMarkdown, saveReasoning = saveReasoning, readVoiceReplies = readVoiceReplies, runFooter = runFooter,
             discoverSkills = discoverSkills, theme = value("theme"), detectRepetition = detectRepetition,
             strictFinalResponse = strictFinal, stopOnTool = value("stopTool").trim(), finalResponse = value("finalResponse"),
             finalDirective = value("finalDirective").trim(), toolTimeoutSeconds = number("timeout", "Tool timeout"),
@@ -312,4 +313,5 @@ internal fun ColumnScope.ReplyDisplaySettings(state: SdkSettingsState) {
         }
     }
     ToggleLine("Read voice replies aloud", state.readVoiceReplies) { state.readVoiceReplies = it }
+    ToggleLine("Show step, cost and time to the model after each tool", state.runFooter) { state.runFooter = it }
 }
