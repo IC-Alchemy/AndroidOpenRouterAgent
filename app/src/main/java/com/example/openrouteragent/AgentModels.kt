@@ -183,7 +183,7 @@ data class AgentRunResult(
     val cutOff: Boolean = false,
 )
 
-const val DEFAULT_MODEL = "anthropic/claude-sonnet-4.5"
+const val DEFAULT_MODEL = "deepseek/deepseek-v4.1-flash-1017"
 
 /** Aspect ratios offered for generated images. The empty value lets the model choose. */
 val IMAGE_ASPECTS = listOf("", "1:1", "16:9", "9:16", "4:3", "3:4")
