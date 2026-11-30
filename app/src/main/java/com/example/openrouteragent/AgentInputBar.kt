@@ -89,6 +89,10 @@ internal fun AgentInputBar(
     sendWhileRunning: Boolean = false,
     /** Opens the toolbox: tools, skills, subagents, mini apps and the other places. Null hides the button. */
     onOpenTools: (() -> Unit)? = null,
+    /** Opens saved prompts (Text, Image and Video), where the message can be saved or a saved one put back. Null hides it. */
+    onSavedPrompts: (() -> Unit)? = null,
+    /** Shown as a small number on the saved prompts button. */
+    savedPromptCount: Int = 0,
     /** Slash commands listed while a command name is typed. A tap fills it in, or runs one that takes no text. */
     commands: List<SlashCommand> = emptyList(),
 ) {
@@ -219,6 +223,21 @@ internal fun AgentInputBar(
                                 leadingIcon = { Icon(StudioSymbols.File, null) },
                                 onClick = { menu = false; onAttach(AttachSource.Files) },
                             )
+                        }
+                    }
+                }
+                if (onSavedPrompts != null) {
+                    // Stays usable during a run: a saved prompt can be put in the box for the next message.
+                    ControlTooltip("Saved prompts") {
+                        IconButton(onClick = onSavedPrompts, enabled = !isLoading, modifier = Modifier.size(48.dp)) {
+                            Box {
+                                Icon(StudioSymbols.Bookmark, contentDescription = if (savedPromptCount > 0)
+                                    "Saved prompts, $savedPromptCount saved" else "Saved prompts", modifier = Modifier.size(20.dp))
+                                if (savedPromptCount > 0) {
+                                    StudioStatusDot(color = MaterialTheme.colorScheme.tertiary, size = 6.dp,
+                                        modifier = Modifier.align(Alignment.TopEnd).offset(x = 5.dp, y = (-5).dp))
+                                }
+                            }
                         }
                     }
                 }

@@ -112,6 +112,8 @@ fun OpenRouterAgentScreen(agent: AgentViewModel = viewModel()) {
     var showGuide by rememberSaveable { mutableStateOf(false) }
     var showMiniApps by rememberSaveable { mutableStateOf(false) }
     var showDecisions by rememberSaveable { mutableStateOf(false) }
+    var showSavedPrompts by rememberSaveable { mutableStateOf(false) }
+    val savedPrompts = rememberSavedPrompts()
     val speech = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         val heard = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()?.trim()
         if (!heard.isNullOrEmpty()) {
@@ -419,6 +421,8 @@ fun OpenRouterAgentScreen(agent: AgentViewModel = viewModel()) {
                             sendWhileRunning = isRunning && SlashCommands.parse(agent.promptText) != null,
                             commands = agent.slashCommands,
                             onOpenTools = { showHub = true },
+                            onSavedPrompts = { showSavedPrompts = true },
+                            savedPromptCount = savedPrompts.prompts.size,
                         )
                     }
                 }
@@ -599,6 +603,15 @@ fun OpenRouterAgentScreen(agent: AgentViewModel = viewModel()) {
     }
     if (showWorkspaces) {
         WorkspacesSheet(agent) { showWorkspaces = false }
+    }
+    if (showSavedPrompts) {
+        SavedPromptsSheet(
+            state = savedPrompts,
+            message = agent.promptText,
+            initialKind = if (model?.makesImages == true) PromptKind.Image else PromptKind.Text,
+            onUse = { text -> agent.promptText = text; showSavedPrompts = false },
+            onDismiss = { showSavedPrompts = false },
+        )
     }
     if (showDecisions) {
         DecisionsSheet(agent) { showDecisions = false }
