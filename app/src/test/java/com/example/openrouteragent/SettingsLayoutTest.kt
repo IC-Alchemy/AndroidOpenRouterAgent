@@ -146,7 +146,7 @@ class SettingsLayoutTest {
         composeRule.onNodeWithText("Enter an HTTPS base URL without credentials, such as https://api.example.com/v1.")
             .performScrollTo().assertIsDisplayed()
         assertEquals(null, tested)
-        composeRule.onNodeWithText("Add provider").performClick()
+        composeRule.onNodeWithText("Done").performClick()
         assertEquals(emptyList<ModelProvider>(), providers)
 
         composeRule.onNodeWithText("HTTPS base URL").performScrollTo().performTextReplacement(" https://example.com/v1/ ")
@@ -160,9 +160,12 @@ class SettingsLayoutTest {
         composeRule.onNodeWithText("Loaded 12 models, 12 with prices.").performScrollTo().assertIsDisplayed()
         assertEquals("https://example.com/v1", tested?.baseUrl)
         assertEquals("Work-Secret", tested?.apiKey)
-        assertEquals(emptyList<ModelProvider>(), providers)
+        // A complete provider saves on its own a moment after the last change, without a button press.
+        composeRule.waitForIdle()
+        assertEquals(tested, providers.single())
+        composeRule.onNodeWithText("Saved").performScrollTo().assertIsDisplayed()
 
-        composeRule.onNodeWithText("Add provider").performClick()
+        composeRule.onNodeWithText("Done").performClick()
         composeRule.onNodeWithText("Work").assertIsDisplayed()
         assertEquals(tested, providers.single())
     }

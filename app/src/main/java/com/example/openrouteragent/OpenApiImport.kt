@@ -54,7 +54,7 @@ private val refPrefixes = listOf("#/components/parameters/", "#/components/schem
  */
 internal fun parseOpenApi(spec: String, existingNames: Set<String>): OpenApiImportResult {
     require(spec.length <= OPENAPI_MAX_CHARS) { "This OpenAPI document is too large (the limit is 1,500,000 characters)." }
-    val text = spec.removePrefix("﻿").trim()
+    val text = spec.removePrefix("\uFEFF").trim()
     require(text.isNotEmpty()) { "Paste an OpenAPI 3 document in JSON." }
     if (!text.startsWith("{")) {
         throw IllegalArgumentException("Only OpenAPI 3.0 or 3.1 documents in JSON are supported. Convert YAML to JSON first.")

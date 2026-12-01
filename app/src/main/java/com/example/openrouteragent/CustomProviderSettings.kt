@@ -16,11 +16,13 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalFocusManager
@@ -33,6 +35,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.UUID
 
@@ -49,7 +52,8 @@ internal fun CustomProviderSettings(
     var editing by remember { mutableStateOf<ModelProvider?>(null) }
     OutlinedSection(title = "Custom providers") {
         Text(
-            "Add OpenAI-compatible providers. Save settings to load their models and available prices.",
+            "Add OpenAI-compatible providers. A provider saves on its own once its name, address and key are in, " +
+                "then its models and prices load.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -89,6 +93,9 @@ internal fun CustomProviderSettings(
                 onChange(if (existing) providers.map { if (it.id == updated.id) updated else it } else providers + updated)
                 editing = null
             },
+            onAutoSave = { updated ->
+                onChange(if (existing) providers.map { if (it.id == updated.id) updated else it } else providers + updated)
+            },
         )
     }
 }
@@ -102,8 +109,13 @@ private fun ProviderEditor(
     onTest: suspend (ModelProvider) -> String,
     onDismiss: () -> Unit,
     onSave: (ModelProvider) -> Unit,
+    /** Keeps the editor open; called a moment after a change once the provider is complete. */
+    onAutoSave: (ModelProvider) -> Unit,
 ) {
     var draft by remember { mutableStateOf(initial) }
+    var pasted by remember { mutableStateOf(false) }
+    var autoSaved by remember { mutableStateOf<ModelProvider?>(null) }
+    val autoSave by rememberUpdatedState(onAutoSave)
     var showKey by remember { mutableStateOf(false) }
     var testing by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -112,9 +124,29 @@ private fun ProviderEditor(
     val fixedUrl = initial.baseUrl.isNotBlank()
 
     fun update(provider: ModelProvider) {
-        draft = provider
+        if (looksLikePaste(draft.apiKey, provider.apiKey) || looksLikePaste(draft.baseUrl, provider.baseUrl)) pasted = true
+        draft = if (pasted) provider.copy(apiKey = cleanKey(provider.apiKey)) else provider
         error = null
         testResult = null
+    }
+
+    /** The provider to save on its own, or null while anything is missing or looks half-typed. Shows no error. */
+    fun completeProvider(): ModelProvider? {
+        val baseUrl = normalizeBaseUrl(draft.baseUrl) ?: return null
+        val provider = draft.copy(name = draft.name.trim(), apiKey = cleanKey(draft.apiKey), baseUrl = baseUrl)
+        if (provider.settingsError() != null || !keyLooksComplete(provider.apiKey, KeyKind.Other)) return null
+        if (provider.apiKey in listOf(cleanKey(openRouterKey), cleanKey(openAiKey))) return null
+        return provider
+    }
+
+    // Saves a moment after a paste or the last keystroke, so there's no button to press.
+    LaunchedEffect(draft) {
+        val provider = completeProvider() ?: return@LaunchedEffect
+        if (provider == (autoSaved ?: initial.takeIf { existing })) return@LaunchedEffect
+        delay(if (pasted) AUTO_SAVE_PASTE_DELAY_MS else AUTO_SAVE_DELAY_MS)
+        pasted = false
+        autoSave(provider)
+        autoSaved = provider
     }
 
     fun checkedProvider(requireKey: Boolean): ModelProvider? {
@@ -196,13 +228,18 @@ private fun ProviderEditor(
                     Text(it, Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                         color = MaterialTheme.colorScheme.primary)
                 }
+                if (autoSaved != null && autoSaved == completeProvider()) {
+                    Text("Saved", Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                }
             }
         },
         confirmButton = {
             TextButton(enabled = !testing, onClick = {
-                checkedProvider(requireKey = !existing)?.let(onSave)
-            }) { Text(if (existing) "Update provider" else "Add provider") }
+                checkedProvider(requireKey = !existing && autoSaved == null)?.let(onSave)
+            }) { Text("Done") }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+        // Once the provider has saved itself, closing keeps it, so the button says Close rather than Cancel.
+        dismissButton = { TextButton(onClick = onDismiss) { Text(if (autoSaved != null) "Close" else "Cancel") } },
     )
 }
