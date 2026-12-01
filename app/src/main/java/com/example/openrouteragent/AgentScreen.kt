@@ -667,24 +667,39 @@ fun OpenRouterAgentScreen(agent: AgentViewModel = viewModel()) {
             showModels = false
         }
     }
+    var calendarDecision by rememberSaveable { mutableStateOf<String?>(null) }
+    val calendarPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (agent.approval?.decision == calendarDecision) agent.decideTool(granted)
+        calendarDecision = null
+    }
     agent.approval?.takeIf { agent.githubReview == null }?.let { approval ->
         var answer by rememberSaveable(approval.decision) { mutableStateOf("") }
         AlertDialog(
             onDismissRequest = { agent.decideTool(false) },
-            title = { Text(if (approval.asksUser) approval.name else "Allow ${approval.name}?") },
+            title = { Text(if (approval.name == "ask_user" && approval.asksUser) "Question from the agent" else if (approval.asksUser) approval.name else "Allow ${approval.name}?") },
             text = {
                 Column(Modifier.heightIn(max = 350.dp).verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     if (approval.url.isNotBlank()) CopyableText(approval.url)
                     if (approval.savesSettings) Text("The change will be saved and available for future messages.")
-                    OutlinedSection(title = "Arguments") {
+                    if (approval.asksUser && approval.name == "ask_user") {
+                        Text(runCatching { org.json.JSONObject(approval.arguments).getString("question") }.getOrDefault(approval.arguments))
+                    } else OutlinedSection(title = "Arguments") {
                         CopyableText(approval.arguments, style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace))
                     }
                     if (approval.asksUser) EditField("Your answer", answer, { answer = it }, 3)
                 }
             },
             confirmButton = {
-                TextButton(onClick = { agent.decideTool(true, answer.trim()) },
+                TextButton(onClick = {
+                    val readingCalendar = approval.name == "calendar" && runCatching {
+                        org.json.JSONObject(approval.arguments).optString("action") == "read"
+                    }.getOrDefault(false)
+                    if (readingCalendar && voiceContext.checkSelfPermission(android.Manifest.permission.READ_CALENDAR) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                        calendarDecision = approval.decision
+                        calendarPermission.launch(android.Manifest.permission.READ_CALENDAR)
+                    } else agent.decideTool(true, answer.trim())
+                },
                     enabled = !approval.asksUser || answer.isNotBlank()) {
                     Text(when {
                         approval.asksUser -> "Send answer"
