@@ -82,10 +82,10 @@ internal class ToolOutputBudget(
         return if (tail) text.takeLast(low) else text.take(low)
     }
 
-    private fun preview(text: String, path: String): String {
+    private fun preview(text: String, path: String, budget: Int = ingestCap): String {
         val lines = text.split('\n')
-        val head = fit(lines.take(20).joinToString("\n"), (ingestCap - 256) / 2, false)
-        val tail = fit(lines.takeLast(20).joinToString("\n"), (ingestCap - 256) / 2, true)
+        val head = fit(lines.take(20).joinToString("\n"), (budget - 256).coerceAtLeast(0) / 2, false)
+        val tail = fit(lines.takeLast(20).joinToString("\n"), (budget - 256).coerceAtLeast(0) / 2, true)
         val omitted = (estimateTextTokens(text) - estimateTextTokens(head) - estimateTextTokens(tail)).coerceAtLeast(0)
         return "$head\n...\n$tail\n[output truncated: approximately $omitted tokens omitted. " +
             "Full output saved to $path. Use read_project_file with offset=1, limit=2000 for character pages; " +
@@ -109,13 +109,15 @@ internal class ToolOutputBudget(
         val path = archive(Result(0, "output", requestId, tool, text), save)
         // Account for JSON escaping in both the tool result and its serialized
         // request representation. The pointer stays outside the shortened preview.
+        var previewBudget = ingestCap
         var sample = preview(text, path)
         val envelope = JSONObject().put("contextArchive", path).put("truncated", true)
             .put("originalEstimatedTokens", estimateTextTokens(text))
             .put("notice", "Full output archived. Read with read_project_file, offset=1, limit=2000; follow nextOffset.")
             .put("preview", sample)
-        while (estimateTextTokens(JSONObject.quote(envelope.toString())) > ingestCap && sample.isNotEmpty()) {
-            sample = fit(sample, (estimateTextTokens(sample) * 0.75).toInt(), false)
+        while (estimateTextTokens(JSONObject.quote(envelope.toString())) > ingestCap && previewBudget > 256) {
+            previewBudget = (previewBudget * 0.75).toInt().coerceAtLeast(256)
+            sample = preview(text, path, previewBudget)
             envelope.put("preview", sample)
         }
         check(estimateTextTokens(JSONObject.quote(envelope.toString())) <= ingestCap)
@@ -147,10 +149,17 @@ internal class ToolOutputBudget(
             val pairs = pairing(items)
             val paths = mutableMapOf<Int, String>()
             for (result in pairs.results) {
-                if (estimateTextTokens(result.text) <= ingestCap) continue
+                if (estimateTextTokens(JSONObject.quote(result.text)) <= ingestCap) continue
                 val path = archive(result, save)
                 paths[result.index] = path
-                items.getJSONObject(result.index).put(result.field, preview(result.text, path))
+                var budget = ingestCap
+                var sample = preview(result.text, path, budget)
+                while (estimateTextTokens(JSONObject.quote(sample)) > ingestCap && budget > 256) {
+                    budget = (budget * 0.75).toInt().coerceAtLeast(256)
+                    sample = preview(result.text, path, budget)
+                }
+                check(estimateTextTokens(JSONObject.quote(sample)) <= ingestCap)
+                items.getJSONObject(result.index).put(result.field, sample)
                 capped++
             }
             val snapshot = measureContext(root.toString(), window, output)
