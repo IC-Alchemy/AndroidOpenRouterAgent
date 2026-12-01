@@ -28,6 +28,8 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import kotlinx.serialization.json.Json
 import org.json.JSONArray
@@ -90,6 +92,8 @@ internal open class AgentSdkRuntime(private val context: Context) {
         var measuredModel: String? = null
         var measuredEstimate: Int? = null
         var warnedContext = false
+        val toolOutputBudget = ToolOutputBudget()
+        val toolBudgetMutex = Mutex()
         fun alive() { lastActivity = SystemClock.elapsedRealtime() }
     }
 
@@ -405,12 +409,34 @@ internal open class AgentSdkRuntime(private val context: Context) {
                 val preparation = run.actions.launch(start = CoroutineStart.LAZY) {
                     val target = run.target
                     val sent = try {
+                        // Do this before provider conversion so both Responses and Chat tool pairs keep their IDs.
+                        // Only use the archive path when the chat has a durable project-file callback.
+                        val callback = run.onAppAction
+                        val prepared = if (callback != null) run.toolBudgetMutex.withLock {
+                            withContext(Dispatchers.Default) {
+                                val wire = JSONObject(body).optString("model").ifBlank { run.model }
+                                val window = run.modelWindows[wire] ?: run.modelWindows[wire.substringBeforeLast(':')]
+                                    ?: run.modelWindows[run.model]
+                                run.toolOutputBudget.prepare(body, window, run.configuredOutput) { path, text ->
+                                    val saved = withContext(Dispatchers.Main.immediate) {
+                                        callback("archive_tool_output", JSONObject().put("path", path).put("text", text))
+                                    }
+                                    check(saved.optBoolean("archived")) { "Tool output archive was not confirmed." }
+                                }
+                            }
+                        } else null
+                        if (prepared != null && prepared.capped + prepared.cleared > 0) {
+                            run.onUpdate(listOf(RunUpdate.Tool(LiveTool("context-tool-archive", "Context budget", "completed",
+                                "Archived/capped " + prepared.capped + " tool results; cleared " + prepared.cleared +
+                                    " older results in the outgoing request."))))
+                        }
+                        val boundedBody = prepared?.body ?: body
                         when (target) {
                             is AgentTarget.Custom -> withContext(Dispatchers.Default) {
-                                customProviderRequestBody(body, target.provider.id)
+                                customProviderRequestBody(boundedBody, target.provider.id)
                             }
-                            AgentTarget.OpenAi -> openAiRequestBody(body, checkNotNull(run.openAi))
-                            AgentTarget.OpenRouter -> body
+                            AgentTarget.OpenAi -> openAiRequestBody(boundedBody, checkNotNull(run.openAi))
+                            AgentTarget.OpenRouter -> boundedBody
                         }
                     } catch (e: CancellationException) {
                         throw e
