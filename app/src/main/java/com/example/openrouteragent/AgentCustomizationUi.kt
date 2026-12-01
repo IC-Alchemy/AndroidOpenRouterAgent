@@ -117,6 +117,11 @@ internal fun CustomizationSheet(
     var subagent by remember { mutableStateOf<SubagentDraft?>(null) }
     var showSubagentAdvanced by rememberSaveable { mutableStateOf(false) }
     var searchingSkills by rememberSaveable { mutableStateOf(false) }
+    var importingApi by remember { mutableStateOf(false) }
+    var apiText by remember { mutableStateOf("") }
+    var apiPreview by remember { mutableStateOf<OpenApiImportResult?>(null) }
+    var apiPicked by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var undoImport by remember { mutableStateOf<Set<String>>(emptySet()) }
 
     var skillQuery by rememberSaveable { mutableStateOf("") }
     var skillResults by remember { mutableStateOf<List<RemoteSkillSummary>>(emptyList()) }
@@ -194,6 +199,10 @@ internal fun CustomizationSheet(
         subagent = null
         showSubagentAdvanced = false
         searchingSkills = false
+        importingApi = false
+        apiText = ""
+        apiPreview = null
+        apiPicked = emptySet()
         skillSearchError = null
         message = null
         error = null
@@ -259,7 +268,7 @@ internal fun CustomizationSheet(
     ) {
         Column(Modifier.fillMaxWidth().fillMaxHeight(.92f).imePadding().padding(horizontal = 20.dp)) {
             val editing = tool != null || skill != null || subagent != null
-            val inSubScreen = editing || searchingSkills
+            val inSubScreen = editing || searchingSkills || importingApi
 
             Row(
                 Modifier.fillMaxWidth(),
@@ -270,6 +279,7 @@ internal fun CustomizationSheet(
                     Text(
                         text = when {
                             searchingSkills -> "Search skills.sh"
+                            importingApi -> "Import from OpenAPI"
                             tool != null -> if (config.customTools.any { it.id == tool?.id }) "Edit tool" else "New tool"
                             skill != null -> if (oldSkillName != null) "Edit skill" else "New skill"
                             subagent != null -> if (subagent?.index != null) "Edit subagent" else "New subagent"
@@ -336,6 +346,76 @@ internal fun CustomizationSheet(
                 val currentSkill = skill
                 val currentSubagent = subagent
                 when {
+                    importingApi -> {
+                        OutlinedSection(title = "OpenAPI document (JSON)") {
+                            Text(
+                                "Paste an OpenAPI 3 JSON document. Each read-only GET operation becomes one tool, fixed to the " +
+                                    "host named in the document. Nothing is sent anywhere, and nothing is turned on until you choose.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            CopyableOutlinedTextField(
+                                value = apiText,
+                                onValueChange = { apiText = it; apiPreview = null; error = null },
+                                label = { Text("OpenAPI JSON") },
+                                minLines = 4, maxLines = 10,
+                                enabled = !busy,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            Button(
+                                enabled = !busy && apiText.isNotBlank(),
+                                onClick = {
+                                    try {
+                                        val result = parseOpenApi(apiText, config.customTools.map { it.name }.toSet())
+                                        apiPreview = result
+                                        apiPicked = emptySet()
+                                        error = if (result.candidates.isEmpty()) "No usable operations found." else null
+                                    } catch (e: IllegalArgumentException) {
+                                        apiPreview = null
+                                        error = e.message ?: "This document could not be read."
+                                    }
+                                },
+                            ) { Text("Preview") }
+                        }
+                        apiPreview?.let { result ->
+                            OutlinedSection(title = "Tools from ${result.host}") {
+                                result.candidates.forEach { candidate ->
+                                    ToggleLine("${candidate.tool.name}  ·  ${candidate.operation}", candidate.tool.name in apiPicked) { on ->
+                                        apiPicked = if (on) apiPicked + candidate.tool.name else apiPicked - candidate.tool.name
+                                    }
+                                    Text(
+                                        webhookPreview(candidate.tool),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                if (result.skipped.isNotEmpty()) {
+                                    Text(
+                                        "Skipped ${result.skipped.size}: " + result.skipped.take(8).joinToString("; ") +
+                                            if (result.skipped.size > 8) "; …" else "",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                val room = 32 - config.customTools.size
+                                Button(
+                                    enabled = !busy && apiPicked.isNotEmpty() && apiPicked.size <= room,
+                                    onClick = {
+                                        val added = result.candidates.filter { it.tool.name in apiPicked }
+                                            .map { it.tool.copy(enabled = true) }
+                                        undoImport = added.map { it.id }.toSet()
+                                        commit(config.copy(customTools = config.customTools + added),
+                                            "Imported ${added.size} tool(s) from ${result.host}. Each call still asks for approval.")
+                                    },
+                                ) { Text("Import ${apiPicked.size} selected") }
+                                if (apiPicked.size > room) {
+                                    Text("You can save up to 32 tools; there is room for $room more.",
+                                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                                }
+                            }
+                        }
+                    }
+
                     searchingSkills -> {
                         OutlinedSection(title = "vercel-labs/skills directory") {
                             Row(
@@ -574,7 +654,20 @@ internal fun CustomizationSheet(
                             showModelHint = !canUseModel,
                             onCreateWithAi = { openCreateModal(CustomizationKind.TOOL) },
                             onCreateManual = { tool = CustomAgentTool(); error = null; message = null },
+                            extraActions = {
+                                OutlinedButton(
+                                    enabled = !busy,
+                                    onClick = { importingApi = true; error = null; message = null },
+                                ) { Text("Import OpenAPI") }
+                            },
                         )
+                        if (undoImport.any { id -> config.customTools.any { it.id == id } }) {
+                            TextButton(enabled = !busy, onClick = {
+                                val ids = undoImport
+                                undoImport = emptySet()
+                                commit(config.copy(customTools = config.customTools.filterNot { it.id in ids }), "Import undone.")
+                            }) { Text("Undo last import") }
+                        }
                         if (config.customTools.isEmpty()) {
                             EmptyCustomizationCard(
                                 title = "No custom tools yet",
