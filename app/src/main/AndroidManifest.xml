@@ -1,6 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Requested only for an explicitly approved calendar read; creation uses the external editor. -->
+    <uses-permission android:name="android.permission.READ_CALENDAR" />
     <!-- Background runs: a data-sync foreground service streams the agent's network response while the app is
          not on screen, and notifications show progress, approvals and finished replies. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />

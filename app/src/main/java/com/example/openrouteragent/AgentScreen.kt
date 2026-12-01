@@ -667,6 +667,11 @@ fun OpenRouterAgentScreen(agent: AgentViewModel = viewModel()) {
             showModels = false
         }
     }
+    var calendarDecision by rememberSaveable { mutableStateOf<String?>(null) }
+    val calendarPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (agent.approval?.decision == calendarDecision) agent.decideTool(granted)
+        calendarDecision = null
+    }
     agent.approval?.takeIf { agent.githubReview == null }?.let { approval ->
         var answer by rememberSaveable(approval.decision) { mutableStateOf("") }
         AlertDialog(
@@ -686,7 +691,15 @@ fun OpenRouterAgentScreen(agent: AgentViewModel = viewModel()) {
                 }
             },
             confirmButton = {
-                TextButton(onClick = { agent.decideTool(true, answer.trim()) },
+                TextButton(onClick = {
+                    val readingCalendar = approval.name == "calendar" && runCatching {
+                        org.json.JSONObject(approval.arguments).optString("action") == "read"
+                    }.getOrDefault(false)
+                    if (readingCalendar && voiceContext.checkSelfPermission(android.Manifest.permission.READ_CALENDAR) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                        calendarDecision = approval.decision
+                        calendarPermission.launch(android.Manifest.permission.READ_CALENDAR)
+                    } else agent.decideTool(true, answer.trim())
+                },
                     enabled = !approval.asksUser || answer.isNotBlank()) {
                     Text(when {
                         approval.asksUser -> "Send answer"

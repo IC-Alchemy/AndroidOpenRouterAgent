@@ -25,7 +25,7 @@ import java.util.Locale
 import java.security.MessageDigest
 
 internal val builtinAppActions = setOf("read_document", "memory_write", "memory_search", "http_request", "notify", "view_image", "share_out", "calendar")
-internal val builtinToolNames = builtinAppActions + setOf("ask_user", "view_image", "render_screenshot", "schedule_run", "share_out", "calendar")
+internal val builtinToolNames = builtinAppActions + "ask_user"
 
 internal class BuiltinPhoneTools(private val context: Context) {
     private val memory = context.getSharedPreferences("agent_builtin_memory", Context.MODE_PRIVATE)
@@ -82,6 +82,8 @@ internal class BuiltinPhoneTools(private val context: Context) {
     }
 
     private fun calendar(args: JSONObject): JSONObject {
+        if (args.optString("action") == "read") return readCalendar(args)
+        require(args.optString("action") == "create") { "Choose read or create." }
         require(AppVisibility.visible) { "Open the app before creating an event." }
         val title = args.getString("title")
         val start = args.getLong("startMs")
@@ -95,6 +97,32 @@ internal class BuiltinPhoneTools(private val context: Context) {
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         context.startActivity(intent)
         return JSONObject().put("editorOpened", true).put("saved", false)
+    }
+
+    private fun readCalendar(args: JSONObject): JSONObject {
+        if (context.checkSelfPermission(Manifest.permission.READ_CALENDAR) != PackageManager.PERMISSION_GRANTED)
+            return JSONObject().put("ok", false).put("error", "Calendar read permission was not granted.")
+        val start = args.getLong("startMs")
+        val end = args.getLong("endMs")
+        require(start > 0 && end > start && end - start <= 31L * 24 * 60 * 60 * 1000) { "Choose a calendar range of up to 31 days." }
+        val uri = CalendarContract.Instances.CONTENT_URI.buildUpon().also {
+            android.content.ContentUris.appendId(it, start)
+            android.content.ContentUris.appendId(it, end)
+        }.build()
+        val events = JSONArray()
+        var more = false
+        val columns = arrayOf(CalendarContract.Instances.TITLE, CalendarContract.Instances.BEGIN,
+            CalendarContract.Instances.END, CalendarContract.Instances.ALL_DAY)
+        val cursor = requireNotNull(context.contentResolver.query(uri, columns, CalendarContract.Instances.VISIBLE + " = 1",
+            null, CalendarContract.Instances.BEGIN + " ASC")) { "Calendar provider unavailable." }
+        cursor.use { rows ->
+            while (rows.moveToNext()) {
+                if (events.length() == 100) { more = true; break }
+                events.put(JSONObject().put("title", rows.getString(0)?.take(300).orEmpty()).put("startMs", rows.getLong(1))
+                    .put("endMs", rows.getLong(2)).put("allDay", rows.getInt(3) != 0))
+            }
+        }
+        return JSONObject().put("events", events).put("truncated", more)
     }
 
     private fun memoryPrefix(area: ProjectFileArea, args: JSONObject): String {

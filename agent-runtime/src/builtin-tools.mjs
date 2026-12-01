@@ -2,7 +2,7 @@ import { tool } from '@openrouter/agent';
 import { z } from 'zod';
 
 export const builtinNames = ['ask_user', 'read_document', 'memory_write', 'memory_search', 'http_request', 'notify', 'view_image', 'share_out', 'calendar'];
-export const reservedBuiltinNames = [...builtinNames, 'view_image', 'render_screenshot', 'schedule_run', 'share_out', 'calendar'];
+export const reservedBuiltinNames = builtinNames;
 
 export function builtinTools(options, events) {
   const result = [];
@@ -42,8 +42,8 @@ export function builtinTools(options, events) {
       });
     add('share_out', 'Open Android’s share chooser for one project file. The user chooses the destination; opening the chooser is not confirmation of delivery.',
       z.object({ path: z.string().min(1).max(255) }), args => approved('share_out', args, ''));
-    add('calendar', 'Open Android’s calendar editor to create one event; the user must save it. Start and end are Unix epoch milliseconds. Calendar reading is not supported yet.',
-      z.object({ title: z.string().min(1).max(200), startMs: z.int().positive(), endMs: z.int().positive(), description: z.string().max(2000).optional() }),
+    add('calendar', 'Read a bounded date range of Android calendar events, or open the calendar editor to create one event. The user must grant read permission or save the new event. Start and end are Unix epoch milliseconds. No updates or deletions.',
+      z.object({ action: z.enum(['read', 'create']), title: z.string().min(1).max(200).optional(), startMs: z.int().positive(), endMs: z.int().positive(), description: z.string().max(2000).optional() }),
       args => approved('calendar', args, ''));
     add('notify', 'Ask permission to post a local Android notification with a title and message.',
       z.object({ title: z.string().min(1).max(100), message: z.string().min(1).max(1000) }),
