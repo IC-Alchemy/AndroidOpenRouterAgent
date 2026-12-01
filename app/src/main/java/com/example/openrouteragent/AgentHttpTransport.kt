@@ -427,7 +427,9 @@ internal class AgentHttpTransport(
         val message = json?.optJSONObject("error")?.optString("message")?.takeIf { it.isNotBlank() }
             ?: json?.optString("message")?.takeIf { it.isNotBlank() }
             ?: raw.takeIf { it.isNotBlank() && !raw.trimStart().startsWith("<") }
-        return message?.let(exchange::redact)?.take(300)
+        val code = json?.optJSONObject("error")?.optString("code")?.takeIf { it.isNotBlank() }
+        return listOfNotNull(code, message).joinToString(": ").takeIf { it.isNotBlank() }
+            ?.let(exchange::redact)?.take(300)
     }
 
     private fun IOException.describe(exchange: Exchange): String =

@@ -145,7 +145,9 @@ internal fun mergeContinuedRun(
         else -> "The app continued this run $continues times after requests stopped."
     }
     val text = if (cutOffParts.isEmpty()) last.assistantText
-        else (cutOffParts.map { it.assistantText } + last.assistantText).reduce(::joinContinuedText)
+        else (cutOffParts.map { it.assistantText } +
+            (if (last.stopClass == StopClass.OUTPUT_CAP_REASONING) last.partialText.orEmpty() else last.assistantText))
+            .reduce(::joinContinuedText)
     val summary = (cutOffParts.map { it.reasoningSummary } + last.reasoningSummary).filterNotNull()
         .filter(String::isNotBlank).joinToString("\n").ifBlank { null }
     return last.copy(
@@ -199,6 +201,7 @@ internal fun stoppedTurnEntries(turn: InterruptedTurn): List<ChatEntry> = listOf
         toolActivity = turn.toolActivity,
         media = turn.generated,
         usage = turn.usage,
+        stopClass = turn.stopClass,
     ),
 )
 

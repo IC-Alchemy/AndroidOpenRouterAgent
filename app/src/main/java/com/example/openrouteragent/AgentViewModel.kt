@@ -1036,6 +1036,7 @@ class AgentViewModel internal constructor(
                         shellSteps = result.shellSteps, searchQueries = result.searchQueries,
                         citations = (result.citations + progress?.sources.orEmpty()).distinctBy { it.url },
                         usage = result.usage, modelUsed = result.modelUsed,
+                        stopClass = result.stopClass,
                         notice = listOfNotNull(result.notice,
                             if (noTools) null else skippedToolsNotice(currentConfig.skippedCustomTools()))
                             .joinToString("\n").ifBlank { null },
@@ -1070,16 +1071,38 @@ class AgentViewModel internal constructor(
                     ChatEntry(isUser = true, text = prompt, media = sentMedia, skill = usedSkill?.name),
                     assistantEntry,
                 )
+                val stopped = if (responseSafe && result.stopClass in setOf(StopClass.OUTPUT_CAP_CUT,
+                    StopClass.OUTPUT_CAP_REASONING, StopClass.CONTEXT_OVERFLOW)) {
+                    InterruptedTurn(prompt = prompt,
+                        reply = if (result.stopClass == StopClass.OUTPUT_CAP_REASONING && cutOffParts.isEmpty())
+                            result.partialText.orEmpty() else result.assistantText,
+                        reasoningSummary = assistantEntry.reasoningSummary.orEmpty(), error = result.notice,
+                        media = sentMedia, history = sdkResult.history,
+                        containerId = if (area.projectId == null) result.discoveredContainerId ?: runSpace.containerId else null,
+                        shellSteps = result.shellSteps, searchQueries = result.searchQueries,
+                        citations = assistantEntry.citations, toolActivity = assistantEntry.toolActivity,
+                        generated = result.media, usage = result.usage, skill = usedSkill?.name,
+                        stopClass = result.stopClass)
+                } else null
                 val finished = scopedWorkspace(priorWorkspace.copy(
-                    messages = messages,
+                    messages = if (stopped != null) priorWorkspace.messages else messages,
                     containerId = if (area.projectId != null) priorWorkspace.containerId
                         else if (responseSafe) result.discoveredContainerId ?: runSpace.containerId
                         else runSpace.containerId,
-                    sdkHistory = if (responseSafe) sdkResult.history else priorWorkspace.sdkHistory,
-                    sdkState = if (responseSafe) sdkResult.state else priorWorkspace.sdkState,
-                    interruptedTurn = null,
+                    sdkHistory = if (responseSafe && stopped == null) sdkResult.history else priorWorkspace.sdkHistory,
+                    sdkState = if (responseSafe && stopped == null) sdkResult.state else priorWorkspace.sdkState,
+                    interruptedTurn = stopped,
                 ))
                 workspace = finished
+                if (stopped != null) {
+                    turnError = stopped.error
+                    finishedTitle = "Reply stopped"
+                    interrupted = stoppedProgress(stopped, SystemClock.elapsedRealtime())
+                    canContinue = true
+                    retryPrompt = prompt
+                    retryMedia = sentMedia
+                    retrySkill = usedSkill?.name
+                }
                 if (spoken && responseSafe) replyToSpeak = assistantEntry
                 try {
                     saveWorkspace(finished)
@@ -1272,6 +1295,7 @@ class AgentViewModel internal constructor(
             toolActivity = partial?.tools.orEmpty().map { ToolActivity(it.name, it.status, it.detail) },
             generated = parts.flatMap { it.media },
             usage = partial?.usage,
+            stopClass = classifyStop(null, null, error),
         )
         val snapshot = scopedWorkspace(base.copy(interruptedTurn = turn))
         workspace = snapshot

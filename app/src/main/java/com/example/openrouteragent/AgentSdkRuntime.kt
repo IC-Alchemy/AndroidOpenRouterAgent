@@ -86,6 +86,9 @@ internal open class AgentSdkRuntime(private val context: Context) {
         var cumulativeUsage: TokenUsage? = null
         var lastResponseUsage: TokenUsage? = null
         var contextSnapshot: ContextSnapshot? = null
+        var lastMeasured: ContextSnapshot? = null
+        var measuredModel: String? = null
+        var measuredEstimate: Int? = null
         var warnedContext = false
         fun alive() { lastActivity = SystemClock.elapsedRealtime() }
     }
@@ -424,7 +427,20 @@ internal open class AgentSdkRuntime(private val context: Context) {
                         runCatching { JSONObject(body).optString("model").takeIf(String::isNotBlank) }.getOrNull()
                     // Native transport sees the actual wire payload, including SDK follow-up calls.
                     if (route == AgentEndpoint.Responses) {
-                        val snapshot = runCatching { measureContext(sent, run.modelWindows[model], run.configuredOutput) }.getOrNull()
+                        val snapshot = runCatching {
+                            val wire = JSONObject(sent).optString("model").ifBlank { run.model }
+                            val window = run.modelWindows[wire] ?: run.modelWindows[wire.substringBeforeLast(':')]
+                                ?: run.modelWindows[run.model]
+                            val measured = measureContext(sent, window, run.configuredOutput)
+                            val old = run.lastMeasured
+                            val oldEstimate = run.measuredEstimate
+                            val reconciled = if (old != null && oldEstimate != null && run.measuredModel == wire)
+                                measured.copy(promptTokens = (old.promptTokens.toLong() + measured.promptTokens - oldEstimate)
+                                    .coerceIn(0L, Int.MAX_VALUE.toLong()).toInt()) else measured
+                            run.measuredModel = wire
+                            run.measuredEstimate = measured.promptTokens
+                            reconciled
+                        }.getOrNull()
                         if (snapshot != null) {
                             run.contextSnapshot = snapshot
                             run.onUpdate(listOf(RunUpdate.Context(snapshot)))
@@ -535,10 +551,10 @@ internal open class AgentSdkRuntime(private val context: Context) {
                                 if (last.inputTokens > 0 || last.outputTokens > 0) {
                                     run.lastResponseUsage = last
                                     run.contextSnapshot?.let { snapshot ->
-                                        run.onUpdate(listOf(RunUpdate.Context(snapshot.copy(
-                                            promptTokens = last.inputTokens,
-                                            estimated = (run.modelWindows[run.model] ?: 0) <= 0,
-                                            lastOutputTokens = last.outputTokens))))
+                                        val actual = snapshot.copy(promptTokens = last.inputTokens,
+                                            estimated = snapshot.estimatedWindow, lastOutputTokens = last.outputTokens)
+                                        run.lastMeasured = actual
+                                        run.onUpdate(listOf(RunUpdate.Context(actual)))
                                     }
                                 }
                             }
@@ -604,6 +620,9 @@ internal open class AgentSdkRuntime(private val context: Context) {
                                 run.completion.complete(if (spent > 0) result.copy(result = result.result.copy(
                                     usage = withDecisionCost(result.result.usage, spent))) else result)
                             } catch (e: Exception) {
+                                val stop = classifyStop(null, null, e.message)
+                                if (stop != StopClass.OTHER) run.onUpdate(listOf(RunUpdate.Tool(LiveTool(
+                                    "stop-${stop.name}", stop.name, "stopped", stop.explanation))))
                                 run.completion.completeExceptionally(e)
                             }
                             Unit

@@ -28,12 +28,13 @@ data class ContextBudget(
     }
 }
 
+@kotlinx.serialization.Serializable
 enum class StopClass {
     OUTPUT_CAP_REASONING, OUTPUT_CAP_CUT, CONTEXT_OVERFLOW, OTHER;
 
     val explanation: String? get() = when (this) {
         OUTPUT_CAP_REASONING -> "Reasoning ate the output budget. Lower reasoning effort or raise the output limit."
-        OUTPUT_CAP_CUT -> "The answer was cut by the output token limit. Continue from where it stopped."
+        OUTPUT_CAP_CUT -> "The answer was cut (max output tokens). Continue from where it stopped."
         CONTEXT_OVERFLOW -> "The prompt exceeded the model's context window. Reduce the context or start a new chat with the saved work."
         OTHER -> null
     }
@@ -49,7 +50,7 @@ internal fun classifyStop(
     val error = errorBody.orEmpty().lowercase()
     val outputLimit = reason in setOf("length", "max_output_tokens", "max_tokens", "max_completion_tokens")
     val contextError = listOf("context_length_exceeded", "context_window_exceeded",
-        "maximum context length", "max context length", "context window exceeded",
+        "maximum context length", "max context length", "context window exceeded", "maximum context window",
         "context length exceeded", "exceeds the context window", "exceeds the model's context",
         "prompt is too long", "input is too long", "conversation is too large",
         "prompt exceeded the model's context window").any(error::contains)
@@ -108,6 +109,7 @@ internal data class ContextSnapshot(
     val toolTokens: Int = 0,
     val historyTokens: Int = 0,
     val lastOutputTokens: Int = 0,
+    val estimatedWindow: Boolean = false,
 ) {
     val percent: Int get() = if (budget.usable == 0) 100 else
         (100L * promptTokens / budget.usable).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
@@ -124,5 +126,6 @@ internal fun measureContext(body: String, window: Int?, configuredOutput: Int?):
     val system = tokens("instructions")
     val tools = tokens("tools")
     val history = tokens("input") + tokens("messages")
-    return ContextSnapshot(budget, system + tools + history, true, system, tools, history)
+    return ContextSnapshot(budget, system + tools + history, true, system, tools, history,
+        estimatedWindow = window == null || window <= 0)
 }

@@ -159,6 +159,7 @@ data class ChatEntry(
     val tokensPerSecond: Double? = null,
     /** The skill a user message was sent with, from a "/skill-name" command. */
     val skill: String? = null,
+    val stopClass: StopClass = StopClass.OTHER,
 )
 
 @Serializable
@@ -284,6 +285,7 @@ data class InterruptedTurn(
     val pending: Boolean = false,
     /** The skill the message was sent with, from a "/skill-name" command. */
     val skill: String? = null,
+    val stopClass: StopClass = StopClass.OTHER,
 )
 
 fun AgentConfig.agentToolsEnabled(): Boolean =
