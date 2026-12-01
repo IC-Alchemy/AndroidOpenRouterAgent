@@ -43,13 +43,15 @@ class AgentViewModel internal constructor(
     private val sdk: AgentSdkRuntime = AgentSdkRuntime(application),
     private val storage: AgentStorage = AgentStorage(application),
     private val modelProviderClient: ModelProviderClient = ModelProviderClient(),
+    /** Writes short chat titles with DeepSeek. Off (null) unless given, so tests never call OpenRouter. */
+    private val titler: ChatTitler? = null,
 ) : AndroidViewModel(application) {
     @JvmOverloads
     constructor(
         application: Application,
         textModerator: TextModerator? = ContentModerator.fromAssets(application),
         reportClient: ModerationReportClient = ModerationReportClient(),
-    ) : this(application, textModerator, reportClient, OpenRouterAgentClient())
+    ) : this(application, textModerator, reportClient, OpenRouterAgentClient(), titler = ChatTitler())
 
     internal val files = OpenRouterFiles(application, client)
     /** OpenAI's model list, for OpenAI models used directly with the user's own OpenAI key. */
@@ -1097,7 +1099,7 @@ class AgentViewModel internal constructor(
             return github.performAction(gitHubAccess, name, args, ::reviewGitHub)
         }
         if (name in projectFileActions) {
-            if (name == "write_project_file" || name == "edit_project_file") prepareFileArea(area)
+            if (name == "write_project_file" || name == "edit_project_file" || name == "write_project_bytes") prepareFileArea(area)
             return withContext(Dispatchers.IO) { files.store.performAction(area, name, args) }
         }
         return settingsMutex.withLock {
@@ -1713,9 +1715,30 @@ class AgentViewModel internal constructor(
 
     private suspend fun saveWorkspace(next: Workspace) {
         val scope = chatScope(config)
+        var titlePrompt: String? = null
         library = withContext(Dispatchers.IO + NonCancellable) {
-            chats.save(scope, next)
+            titlePrompt = chats.save(scope, next)
             chats.library(scope)
+        }
+        titlePrompt?.let { nameChat(scope, next.id, it) }
+    }
+
+    /**
+     * A new chat is titled from its first prompt at once. This asks DeepSeek for a short title in the background and
+     * saves it over that stand-in title, unless the chat was renamed meanwhile. Without an OpenRouter key, or when the
+     * call fails, the stand-in title stays.
+     */
+    private fun nameChat(scope: ChatScope, id: String, prompt: String) {
+        val writer = titler ?: return
+        val key = config.apiKey
+        if (key.isBlank()) return
+        viewModelScope.launch {
+            val title = writer.suggest(key, prompt)
+            if (title.isEmpty()) return@launch
+            val index = runCatching {
+                withContext(Dispatchers.IO) { if (chats.retitle(scope, id, title)) chats.library(scope) else null }
+            }.getOrNull() ?: return@launch
+            if (chatScope(config) == scope) library = index
         }
     }
 }

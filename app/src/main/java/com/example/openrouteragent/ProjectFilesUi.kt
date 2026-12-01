@@ -263,7 +263,8 @@ internal fun ProjectFilesDialog(
                     result = filePreview,
                     error = previewError,
                     onRetry = { retryPreview++ },
-                    binaryMessage = "Export this file to open it in another app."
+                    binaryMessage = "Export this file to open it in another app.",
+                    path = path,
                 )
             }
             else -> {
@@ -472,7 +473,8 @@ internal fun FileLoadError(error: String, onRetry: () -> Unit) {
 }
 
 @Composable
-internal fun BrowserFilePreview(result: FilePreview?, error: String?, onRetry: () -> Unit, binaryMessage: String) {
+internal fun BrowserFilePreview(result: FilePreview?, error: String?, onRetry: () -> Unit, binaryMessage: String,
+                                path: String? = null) {
     when {
         error != null -> FileLoadError(error, onRetry)
         result == null -> FileLoading("Loading preview…")
@@ -480,7 +482,7 @@ internal fun BrowserFilePreview(result: FilePreview?, error: String?, onRetry: (
         result.text.isEmpty() -> FileDetailText("Empty file.")
         else -> {
             if (result.truncated) FileDetailText("Showing the first 64 KB.")
-            Surface(color = MaterialTheme.colorScheme.surfaceVariant, shape = MaterialTheme.shapes.medium) {
+            if (path != null && isMarkdownPath(path)) MarkdownFilePreview(path, result.text) else Surface(color = MaterialTheme.colorScheme.surfaceVariant, shape = MaterialTheme.shapes.medium) {
                 SelectionContainer(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(12.dp)) {
                     Text(result.text, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)
                 }

@@ -1,8 +1,9 @@
 package com.example.openrouteragent
 
-import android.text.format.DateUtils
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -35,6 +36,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -60,10 +63,13 @@ internal fun ChatLibrarySheet(
     var projectsMenu by remember { mutableStateOf(false) }
     val project = library.projects.firstOrNull { it.id == filter }
     val names = library.projects.associate { it.id to it.name }
-    val results = library.chats.filter { chat ->
-        val included = filter == ALL_CHATS || (filter == UNFILED_CHATS && chat.projectId == null) || chat.projectId == filter
-        included && (chat.title.ifBlank { "New chat" }.contains(query.trim(), ignoreCase = true))
+    val inView = remember(library.chats, filter) {
+        library.chats.filter { chat ->
+            filter == ALL_CHATS || (filter == UNFILED_CHATS && chat.projectId == null) || chat.projectId == filter
+        }
     }
+    val results = remember(inView, query) { searchChats(inView, query) }
+    val sections = remember(results) { historySections(results) }
     ModalBottomSheet(onDismissRequest = { if (!busy) onClose() },
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(Modifier.fillMaxWidth().fillMaxHeight(.90f).imePadding().padding(horizontal = 20.dp),
@@ -114,24 +120,33 @@ internal fun ChatLibrarySheet(
                     }
                 }
             }
-            EditField("Search chat titles", query, { query = it })
+            EditField("Search chats and prompts", query, { query = it })
             agent.storageError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             if (results.isEmpty()) {
                 Text(if (query.isBlank()) "No chats here yet." else "No matching chats.",
                     style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(vertical = 12.dp))
             }
-            LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(results, key = { it.id }) { chat ->
-                    val current = chat.id == agent.workspace.id
-                    ChatLibraryRow(chat, current, names[chat.projectId], busy,
-                        onOpen = { agent.openChat(chat.id); onClose() },
-                        onRename = { nameDialog = NameDialog("Rename chat", chat.title) { agent.renameChat(chat.id, it) } },
-                        onMove = { move = chat },
-                        onDelete = {
-                            delete = DeleteDialog("Delete chat?", "This permanently removes the local chat and its saved agent history.") {
-                                agent.deleteChat(chat.id)
-                            }
-                        })
+            // Only the rows on screen are composed, so the list stays smooth with hundreds of chats.
+            LazyColumn(Modifier.weight(1f)) {
+                for (section in sections) {
+                    item(key = "section:" + section.label, contentType = "section") {
+                        Text(section.label, Modifier.fillMaxWidth().padding(top = 14.dp, bottom = 4.dp)
+                            .semantics { heading() },
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    items(section.chats, key = { it.id }, contentType = { "chat" }) { chat ->
+                        val current = chat.id == agent.workspace.id
+                        ChatLibraryRow(chat, current, names[chat.projectId].takeIf { filter == ALL_CHATS }, busy,
+                            onOpen = { agent.openChat(chat.id); onClose() },
+                            onRename = { nameDialog = NameDialog("Rename chat", chat.title) { agent.renameChat(chat.id, it) } },
+                            onMove = { move = chat },
+                            onDelete = {
+                                delete = DeleteDialog("Delete chat?", "This permanently removes the local chat and its saved agent history.") {
+                                    agent.deleteChat(chat.id)
+                                }
+                            })
+                    }
                 }
             }
         }
@@ -171,24 +186,34 @@ internal fun ChatLibrarySheet(
     }
 }
 
+/** One quiet history line: the title and when it was last used, then the prompt that started the chat. */
 @Composable
 private fun ChatLibraryRow(chat: SavedChat, current: Boolean, project: String?, busy: Boolean,
     onOpen: () -> Unit, onRename: () -> Unit, onMove: () -> Unit, onDelete: () -> Unit) {
     var menu by remember { mutableStateOf(false) }
-    OutlinedSection(highlighted = current) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f).heightIn(min = 48.dp)
-                .clickable(enabled = !busy, role = Role.Button, onClick = onOpen),
-                verticalArrangement = Arrangement.Center) {
-                Text(chat.title.ifBlank { "New chat" }, style = MaterialTheme.typography.bodyLarge,
-                    maxLines = 2, overflow = TextOverflow.Ellipsis)
-                val date = DateUtils.getRelativeTimeSpanString(chat.updatedAt, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS)
-                val detail = listOfNotNull("Open".takeIf { current }, project, date).joinToString(" · ")
-                if (detail.isNotEmpty()) Text(detail, style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+    val colors = MaterialTheme.colorScheme
+    Row(Modifier.fillMaxWidth().clip(MaterialTheme.shapes.medium)
+        .background(if (current) colors.secondaryContainer.copy(alpha = .55f) else Color.Transparent)
+        .clickable(enabled = !busy, role = Role.Button, onClick = onOpen)
+        .padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f).heightIn(min = 56.dp).padding(vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(chat.title.ifBlank { "New chat" }, Modifier.weight(1f),
+                    style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    color = if (current) colors.onSecondaryContainer else colors.onSurface)
+                Text(historyTime(chat.updatedAt), style = MaterialTheme.typography.labelSmall,
+                    color = colors.onSurfaceVariant, maxLines = 1)
             }
+            val detail = listOfNotNull(project, chat.firstPrompt.takeIf { it.isNotBlank() && it != chat.title })
+                .joinToString(" · ")
+            if (detail.isNotEmpty()) Text(detail, style = MaterialTheme.typography.bodySmall,
+                color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        Box {
             IconButton(enabled = !busy, onClick = { menu = true }) {
-                Icon(Icons.Default.MoreVert, contentDescription = "Manage chat")
+                Icon(Icons.Default.MoreVert, contentDescription = "Manage chat",
+                    tint = colors.onSurfaceVariant.copy(alpha = .7f))
             }
             DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                 DropdownMenuItem(text = { Text("Rename") }, onClick = { menu = false; onRename() })

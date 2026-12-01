@@ -21,6 +21,14 @@ data class CustomAgentTool(
     val enabled: Boolean = true,
     /** Record format: 0 for tools saved before versioning. [migrated] brings any saved tool up to date on load. */
     val version: Int = 0,
+    /** Webhook only: GET or POST. POST sends the schema fields not used in the URL as JSON. */
+    val method: String = "POST",
+    /** Webhook only: seconds before a call gives up, 1–60. */
+    val timeoutSeconds: Int = 15,
+    /** Webhook only: response characters kept before the reply is shortened, 1,000–100,000. */
+    val budget: Int = 20_000,
+    /** Webhook only: binary and oversize responses are saved as workspace files (after approval) instead of inline. */
+    val saveFiles: Boolean = false,
 ) {
     fun problem(): String? = problem(false)
 
@@ -31,10 +39,9 @@ data class CustomAgentTool(
             "Use a unique name with lowercase letters, digits, and underscores."
         description.isBlank() || description.length > 1024 -> "Enter a purpose of 1–1,024 characters."
         schema.length > 8192 || !validInputSchema(schema, strictSchema) -> "Enter a JSON object schema with supported properties."
-        handler == "webhook" && value.toHttpUrlOrNull()?.let {
-            it.isHttps && it.username.isEmpty() && it.password.isEmpty() &&
-                it.query == null && it.fragment == null
-        } != true -> "Enter a fixed HTTPS endpoint. Use a URL without credentials, query parameters, or a fragment."
+        handler == "webhook" && webhookProblem(value) != null -> webhookProblem(value)
+        handler == "webhook" && (method !in setOf("GET", "POST") || timeoutSeconds !in 1..60 || budget !in 1_000..100_000) ->
+            "Use GET or POST, a timeout of 1–60 seconds, and a response budget of 1,000–100,000 characters."
         handler == "template" && (value.isBlank() || value.length > 12_000) ->
             "Enter a response template of up to 12,000 characters."
         else -> null
@@ -55,6 +62,14 @@ data class CustomAgentTool(
     }
 
     private fun placeholderProblem(): String? {
+        if (handler == "webhook") {
+            val properties = runCatching { JSONObject(schema).optJSONObject("properties")?.keys()?.asSequence()?.toSet() }
+                .getOrNull().orEmpty()
+            val unknown = webhookParams(value).filter { it !in properties }
+            return unknown.takeIf { it.isNotEmpty() }?.let {
+                "The URL uses ${it.joinToString { name -> "{$name}" }}, which the input schema does not define."
+            }
+        }
         val names = unknownPlaceholders().takeIf { it.isNotEmpty() } ?: return null
         val one = names.size == 1
         val them = if (one) "it" else "them"
@@ -82,12 +97,13 @@ data class CustomAgentTool(
             else -> handler
         }
         return copy(handler = fixed, value = if (fixed == "webhook") value.trim() else value,
+            method = method.trim().uppercase().takeIf { it in setOf("GET", "POST") } ?: "POST",
             version = CUSTOM_TOOL_VERSION)
     }
 }
 
 /** The current custom tool record format. Raise it, and extend [CustomAgentTool.migrated], when the record changes. */
-internal const val CUSTOM_TOOL_VERSION = 1
+internal const val CUSTOM_TOOL_VERSION = 2
 
 /** The only handlers the runtime can run. Anything else is rejected when saving and skipped when running. */
 internal val CUSTOM_TOOL_HANDLERS = setOf("template", "ask", "webhook")
@@ -97,6 +113,83 @@ internal val CUSTOM_TOOL_HANDLERS = setOf("template", "ask", "webhook")
  * regex engine (ICU) rejects a bare "}", unlike the desktop JVM, and the error would close the app.
  */
 internal val templatePlaceholder = Regex("""\{\{\s*([A-Za-z][A-Za-z0-9_]*)\s*\}\}""")
+
+/** Both braces escaped for Android's regex engine, as with [templatePlaceholder]. */
+private val urlPlaceholder = Regex("""\{([A-Za-z][A-Za-z0-9_]*)\+?\}""")
+
+/** The {param} names a webhook URL template uses, in order. */
+internal fun webhookParams(url: String): List<String> = urlPlaceholder.findAll(url).map { it.groupValues[1] }.distinct().toList()
+
+/**
+ * Checks a webhook URL template when the tool is saved: HTTPS, a literal public host, no credentials or fragment, and
+ * placeholders only in the path and query values. The runtime checks again on every call.
+ */
+internal fun webhookProblem(template: String): String? {
+    val text = template.trim()
+    val authority = Regex("^https://([^/?#]*)", RegexOption.IGNORE_CASE).find(text)?.groupValues?.get(1)
+        ?: return "Enter an HTTPS URL."
+    if (authority.contains('{') || authority.contains('}')) return "Write the host out; placeholders belong in the path or query."
+    val probe = text.replace(urlPlaceholder, "x")
+    if (probe.contains('{') || probe.contains('}')) return "Write placeholders as {name} using letters, digits and underscores."
+    val url = probe.toHttpUrlOrNull()
+    if (url == null || !url.isHttps || url.username.isNotEmpty() || url.password.isNotEmpty() || url.fragment != null ||
+        text.contains('#') || text.endsWith("?")) {
+        return "Enter an HTTPS URL without credentials or a fragment."
+    }
+    if (privateWebhookHost(url.host)) return "Use a public host, not a private, loopback or link-local address."
+    if (Regex("""[?&](api[-_]?key|key|token|access[-_]?token|secret|password|auth|authorization|sig|signature)=""",
+            RegexOption.IGNORE_CASE).containsMatchIn(text)) return "Keep credentials out of the URL; use an MCP server for keyed APIs."
+    return null
+}
+
+private fun privateWebhookHost(raw: String): Boolean {
+    val host = raw.lowercase().trim('[', ']').trimEnd('.')
+    if (host.isEmpty() || host == "localhost" || host.endsWith(".localhost") || host.endsWith(".local") ||
+        host.endsWith(".internal") || host.endsWith(".lan")) return true
+    val v4 = Regex("""(\d+)\.(\d+)\.(\d+)\.(\d+)""").matchEntire(host)
+    if (v4 != null) {
+        val (a, b) = v4.groupValues.drop(1).take(2).map(String::toInt)
+        return a == 0 || a == 10 || a == 127 || a >= 224 || (a == 100 && b in 64..127) || (a == 169 && b == 254) ||
+            (a == 172 && b in 16..31) || (a == 192 && b == 168)
+    }
+    if (host.contains(':')) return host == "::" || host == "::1" || host.startsWith("fc") || host.startsWith("fd") ||
+        host.startsWith("fe8") || host.startsWith("fe9") || host.startsWith("fea") || host.startsWith("feb") ||
+        host.startsWith("::ffff:")
+    return !host.contains('.')
+}
+
+/**
+ * Adds a schema property for every {param} in a webhook URL that the schema lacks, so a pasted URL becomes a live tool.
+ * Path parameters become required. Known kinds get a pattern: DOIs, and plain accessions or identifiers.
+ * Returns the schema unchanged when it can't be read or nothing is missing.
+ */
+internal fun withWebhookParams(schema: String, url: String): String {
+    val root = runCatching { JSONObject(schema) }.getOrNull() ?: return schema
+    val properties = root.optJSONObject("properties") ?: return schema
+    val missing = webhookParams(url).filter { !properties.has(it) }
+    if (missing.isEmpty()) return schema
+    val inPath = webhookParams(url.substringBefore('?')).toSet()
+    val required = root.optJSONArray("required") ?: org.json.JSONArray().also { root.put("required", it) }
+    for (name in missing) {
+        val field = JSONObject().put("type", "string").put("maxLength", 512)
+        when {
+            name.contains("doi", ignoreCase = true) -> field.put("pattern", """^10\.\d{4,9}/\S+$""")
+                .put("description", "A DOI such as 10.1000/xyz123.")
+            Regex("(acc|accession|id|symbol|species|name)$", RegexOption.IGNORE_CASE).containsMatchIn(name) ->
+                field.put("pattern", "^[A-Za-z0-9_.-]+$").put("description", "The $name value.")
+            else -> field.put("description", "The $name value.")
+        }
+        properties.put(name, field)
+        if (name in inPath) required.put(name)
+    }
+    return root.toString()
+}
+
+/** A one-line description of what a webhook tool will call, with each placeholder shown by name. */
+internal fun webhookPreview(tool: CustomAgentTool): String {
+    val shown = tool.value.trim().replace(urlPlaceholder) { "<${it.groupValues[1]}>" }
+    return "${tool.method} $shown"
+}
 
 /** A custom tool that is on but can't run, and why. */
 internal data class SkippedTool(val name: String, val reason: String)

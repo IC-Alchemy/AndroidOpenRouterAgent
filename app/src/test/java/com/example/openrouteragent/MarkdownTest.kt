@@ -160,4 +160,28 @@ class MarkdownTest {
         assertEquals("one\ntwo", inline("one<br>two").text)
         assertNull(parseMarkdown("").firstOrNull())
     }
+
+    @Test
+    fun footnotesBecomeSuperscriptsWithAListAtTheEnd() {
+        val blocks = parseMarkdown("Water boils at 100 C[^b] and freezes at 0 C[^a].\n\n[^a]: Sea level.\n[^b]: At 1 atm,\n    pure water.\n")
+        assertEquals(MdBlock.Paragraph("Water boils at 100 C¹ and freezes at 0 C²."), blocks[0])
+        assertEquals(MdBlock.Rule, blocks[1])
+        val list = blocks[2] as MdBlock.ListBlock
+        assertEquals(listOf("At 1 atm, pure water.", "Sea level."),
+            list.items.map { (it.blocks.single() as MdBlock.Paragraph).text })
+    }
+
+    @Test
+    fun footnotesLeaveCodeAndUndefinedReferencesAlone() {
+        val blocks = parseMarkdown("See [^x] and [^missing].\n\n```\n[^x]\n```\n\n[^x]: Note.")
+        assertEquals(MdBlock.Paragraph("See ¹ and [^missing]."), blocks[0])
+        assertEquals(MdBlock.Code("", "[^x]"), blocks[1])
+        assertEquals(listOf(MdBlock.Paragraph("See [^only] here.")), parseMarkdown("See [^only] here."))
+    }
+
+    @Test
+    fun markdownFilesAreRecognisedByExtension() {
+        listOf("report.md", "notes/Plan.MD", "a.markdown").forEach { assertTrue(it, isMarkdownPath(it)) }
+        listOf("notes.txt", "mdfile", "archive.md.zip", null).forEach { assertTrue(it.toString(), !isMarkdownPath(it)) }
+    }
 }

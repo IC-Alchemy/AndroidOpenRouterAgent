@@ -1,7 +1,7 @@
 import { OpenRouter, deserializeConversationState, serializeConversationState,
   hasToolCall, maxCost, maxTokensUsed, serverTool, stepCountIs, tool } from '@openrouter/agent';
 import { HTTPClient } from '@openrouter/sdk/lib/http';
-import { customTool, sdkParameters, skillLoader } from './customization.mjs';
+import { customTool, sdkParameters, skillLoader, webhookTarget } from './customization.mjs';
 import { streamObserver } from './stream-events.mjs';
 import { miniAppTools } from './local-tools.mjs';
 import { discardUnfinishedSubagents, subagentConfig, subagentType } from './subagent.mjs';
@@ -125,7 +125,7 @@ export function buildCall(options, tools, approval, signal, observe, workerUsage
   if (options.sdk?.stopOnTool) stopWhen.push(hasToolCall(options.sdk.stopOnTool));
   const finalResponse = options.sdk?.finalResponse;
   const webhooks = new Map((options.customTools ?? []).filter(tool => tool.handler === 'webhook')
-    .map(tool => [tool.name, tool.value]));
+    .map(tool => [tool.name, tool]));
   const hasShell = tools.some(item => item.config?.type === 'openrouter:shell');
   const fileGuidance = fileInstructions(hasShell ? options.projectFolder : undefined,
     tools.some(item => item.function?.name === 'list_project_files'), hasShell ? options.attachmentNames : undefined);
@@ -168,7 +168,14 @@ export function buildCall(options, tools, approval, signal, observe, workerUsage
       PreToolUse: [{ handler: async ({ toolName, toolInput }) => {
         if (signal.aborted) return { block: 'The run was cancelled.' };
         const isMcp = toolName.startsWith('remote_');
-        const endpoint = isMcp ? options.mcpUrl : webhooks.get(toolName);
+        let endpoint = isMcp ? options.mcpUrl : undefined;
+        const hook = webhooks.get(toolName);
+        if (hook) {
+          try { endpoint = webhookTarget(hook, toolInput); } catch (error) {
+            observe?.toolStarted(toolName, 'failed', error.message);
+            return { block: error.message };
+          }
+        }
         if (!endpoint) {
           observe?.toolStarted(toolName);
           return {};

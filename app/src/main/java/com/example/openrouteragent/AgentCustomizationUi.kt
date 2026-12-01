@@ -439,12 +439,64 @@ internal fun CustomizationSheet(
                             "Use an object schema with properties and optional required keys.",
                         )
                         when (currentTool.handler) {
-                            "webhook" -> EditField(
-                                "HTTPS endpoint",
-                                currentTool.value,
-                                { tool = currentTool.copy(value = it); error = null },
-                                hint = "The agent asks before sending arguments here. The endpoint must allow the app’s WebView origin.",
-                            )
+                            "webhook" -> {
+                                EditField(
+                                    "HTTPS endpoint",
+                                    currentTool.value,
+                                    { tool = currentTool.copy(value = it); error = null },
+                                    hint = "The agent asks before sending anything here. Write {name} where a value goes, " +
+                                        "for example https://api.crossref.org/works/{doi+}. The server must allow requests from the app (CORS).",
+                                )
+                                val missing = webhookParams(currentTool.value).filter {
+                                    !currentTool.schema.contains("\"$it\"")
+                                }
+                                if (missing.isNotEmpty()) {
+                                    Text(
+                                        "The schema has no field for ${missing.joinToString { "{$it}" }}.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                    TextButton(onClick = {
+                                        tool = currentTool.copy(schema = withWebhookParams(currentTool.schema, currentTool.value))
+                                        error = null
+                                    }) { Text("Add to schema") }
+                                }
+                                // Tucked away: most tools never need these.
+                                var showAdvanced by remember(currentTool.id) { mutableStateOf(false) }
+                                TextButton(onClick = { showAdvanced = !showAdvanced }) {
+                                    Text(if (showAdvanced) "Hide request options" else "Request options")
+                                }
+                                if (showAdvanced) {
+                                    ChoiceStrip(listOf("POST" to "POST", "GET" to "GET"), currentTool.method) {
+                                        tool = currentTool.copy(method = it); error = null
+                                    }
+                                    Text(
+                                        if (currentTool.method == "GET") "GET sends no body. Values go in the URL."
+                                        else "POST sends the fields not used in the URL as JSON.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                    EditField(
+                                        "Timeout (seconds, 1–60)",
+                                        currentTool.timeoutSeconds.takeIf { it > 0 }?.toString().orEmpty(),
+                                        { v -> tool = currentTool.copy(timeoutSeconds = v.filter(Char::isDigit).take(2).toIntOrNull() ?: 0); error = null },
+                                    )
+                                    EditField(
+                                        "Reply size (characters, 1,000–100,000)",
+                                        currentTool.budget.takeIf { it > 0 }?.toString().orEmpty(),
+                                        { v -> tool = currentTool.copy(budget = v.filter(Char::isDigit).take(6).toIntOrNull() ?: 0); error = null },
+                                        hint = "Longer replies are shortened and the agent is told how to ask for less.",
+                                    )
+                                    ToggleLine("Save files and long replies to the workspace", currentTool.saveFiles) {
+                                        tool = currentTool.copy(saveFiles = it)
+                                    }
+                                    Text(
+                                        "Preview: ${webhookPreview(currentTool)}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
                             "template" -> EditField(
                                 "Response template",
                                 currentTool.value,
