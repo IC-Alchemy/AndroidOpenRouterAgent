@@ -195,6 +195,22 @@ class AgentCustomizationTest {
     }
 
     @Test
+    fun reviewedEdgeCasesAreRejectedWhenSaved() {
+        listOf("https://example.com:8443/x", "https://example.com/a\\b", "https://[fec0::1]/a", "https://198.18.0.1/a",
+            "https://192.88.99.1/a", "https://host.home.arpa/a", "https://[100::1]/a").forEach {
+            assertNotNull(it, webhookProblem(it))
+        }
+        assertNull(webhookProblem("https://example.com:443/x"))
+        assertNotNull(outputRefusal("wasm", byteArrayOf(1)))
+        assertNotNull(outputRefusal("php", byteArrayOf(1)))
+        assertNotNull(outputRefusal("dat", byteArrayOf(0, 0x61, 0x73, 0x6d)))
+        val store = ProjectFileStore(java.nio.file.Files.createTempDirectory("o").toFile())
+        val area = ProjectFileArea(null, "chat1")
+        assertTrue(runCatching { store.writeOutputBytes(area, "outputs/t/x.pdf.", byteArrayOf(1)) }.isFailure)
+        assertTrue(runCatching { store.writeOutputBytes(area, "outputs/t/x.pdf ", byteArrayOf(1)) }.isFailure)
+    }
+
+    @Test
     fun olderToolRecordsAreMigratedOnLoad() {
         val legacy = CustomAgentTool(name = "hook", description = "Hook", handler = " HTTP ", value = " https://example.com/hook ")
         val migrated = legacy.migrated()

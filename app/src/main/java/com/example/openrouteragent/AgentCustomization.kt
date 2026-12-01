@@ -136,6 +136,8 @@ internal fun webhookProblem(template: String): String? {
         text.contains('#') || text.endsWith("?")) {
         return "Enter an HTTPS URL without credentials or a fragment."
     }
+    if (url.port != 443) return "Only the standard HTTPS port (443) is allowed."
+    if (text.contains('\\') || text.startsWith("https:///", ignoreCase = true)) return "Remove backslashes and extra slashes from the URL."
     if (privateWebhookHost(url.host)) return "Use a public host, not a private, loopback or link-local address."
     if (Regex("""[?&](api[-_]?key|key|token|access[-_]?token|secret|password|auth|authorization|sig|signature)=""",
             RegexOption.IGNORE_CASE).containsMatchIn(text)) return "Keep credentials out of the URL; use an MCP server for keyed APIs."
@@ -145,16 +147,20 @@ internal fun webhookProblem(template: String): String? {
 private fun privateWebhookHost(raw: String): Boolean {
     val host = raw.lowercase().trim('[', ']').trimEnd('.')
     if (host.isEmpty() || host == "localhost" || host.endsWith(".localhost") || host.endsWith(".local") ||
-        host.endsWith(".internal") || host.endsWith(".lan")) return true
+        host.endsWith(".internal") || host.endsWith(".lan") || host.endsWith(".home.arpa")) return true
     val v4 = Regex("""(\d+)\.(\d+)\.(\d+)\.(\d+)""").matchEntire(host)
     if (v4 != null) {
         val (a, b) = v4.groupValues.drop(1).take(2).map(String::toInt)
         return a == 0 || a == 10 || a == 127 || a >= 224 || (a == 100 && b in 64..127) || (a == 169 && b == 254) ||
-            (a == 172 && b in 16..31) || (a == 192 && b == 168)
+            (a == 172 && b in 16..31) || (a == 192 && b == 168) || (a == 192 && b == 0) || (a == 198 && b in 18..19) ||
+            (a == 192 && b == 88)
     }
     if (host.contains(':')) return host == "::" || host == "::1" || host.startsWith("fc") || host.startsWith("fd") ||
         host.startsWith("fe8") || host.startsWith("fe9") || host.startsWith("fea") || host.startsWith("feb") ||
-        host.startsWith("::ffff:")
+        host.startsWith("fec") || host.startsWith("fed") || host.startsWith("fee") || host.startsWith("fef") ||
+        host.startsWith("ff") || host.startsWith("::ffff:") || host.startsWith("100::") || host.startsWith("64:ff9b:") ||
+        host.startsWith("2002:") || host.startsWith("2001:0:") || host.startsWith("2001::") ||
+        Regex("::[0-9a-f]{1,4}(:[0-9a-f]{1,4})?").matches(host)
     return !host.contains('.')
 }
 

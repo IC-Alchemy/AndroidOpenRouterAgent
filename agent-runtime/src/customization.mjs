@@ -94,7 +94,7 @@ export function webhookConfig(toolSpec) {
   const unknown = parsed.params.filter(param => !known.has(param));
   if (unknown.length) throw new Error(`The URL uses ${unknown.map(p => `{${p}}`).join(', ')}, which the input schema does not define.`);
   return {
-    name: toolSpec.name, parsed, method,
+    name: toolSpec.name, parsed, method, allowedKeys: [...known],
     timeoutMs: Math.min((toolSpec.timeoutSeconds || DEFAULT_TIMEOUT_MS / 1000) * 1000, 60_000),
     budget: toolSpec.budget || DEFAULT_BUDGET,
     saveFiles: toolSpec.saveFiles === true,

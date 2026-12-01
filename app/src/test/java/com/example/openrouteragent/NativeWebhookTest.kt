@@ -39,6 +39,17 @@ class NativeWebhookTest {
     }
 
     @Test
+    fun addressLiteralsAreCheckedBeforeAnyConnection() {
+        val webhook = NativeWebhook()
+        listOf("https://127.0.0.1/a", "https://10.0.0.1/a", "https://[::1]/a", "https://169.254.169.254/a", "https://[fec0::1]/a")
+            .forEach {
+                val host = it.substringAfter("://").substringBefore('/').trim('[', ']')
+                val reply = webhook.call(JSONObject().put("url", it).put("method", "GET"), setOf(host))
+                assertEquals(it, "blocked", reply.getString("kind"))
+            }
+    }
+
+    @Test
     fun hostsOutsideTheSavedToolsAreRefused() {
         val webhook = NativeWebhook()
         val reply = webhook.call(JSONObject().put("url", "https://evil.example.org/a").put("method", "GET"), setOf("api.crossref.org"))

@@ -272,3 +272,44 @@ test('review fixes: entity order, IPv4-compatible IPv6 hosts, binary without sav
   queueMicrotask(() => setTimeout(() => controller.abort(new Error('stopped')), 5));
   await assert.rejects(slow, /stopped/);
 });
+
+test('security review fixes', async () => {
+  // Hostile HTML must not hang the runtime.
+  for (const evil of ['<script '.repeat(80_000), '<'.repeat(200_000), '<!--'.repeat(80_000), '<a '.repeat(100_000)]) {
+    const started = Date.now();
+    htmlToText(evil);
+    assert.ok(Date.now() - started < 1500, `htmlToText took ${Date.now() - started} ms`);
+  }
+  assert.equal(htmlToText('a<script>x</script>b<!-- c -->d<style>p{}</style>e'), 'a b d e');
+  // Hosts, ports and template oddities.
+  for (const bad of ['https://example.com:8443/x', 'https://good.com\\.evil.com/x', 'https:///example.com/a', 'https://example.com/a\\b',
+    'https://[fec0::1]/a', 'https://[ff02::1]/a', 'https://198.18.0.1/a', 'https://192.88.99.1/a', 'https://[100::1]/a',
+    'https://example.com/s?q={q+}']) assert.throws(() => parseUrlTemplate(bad), undefined, bad);
+  assert.equal(parseUrlTemplate('https://example.com:443/x').host, 'example.com');
+  // A "." segment, and the URL shown is the URL sent.
+  const one = parseUrlTemplate('https://api.example.com/v1/{id}/x');
+  assert.throws(() => buildUrl(one, { id: '.' }), /"\."/);
+  assert.throws(() => buildUrl(parseUrlTemplate('https://api.example.com/v1/{id+}'), { id: 'a/./b' }), /"\."/);
+  assert.equal(buildUrl(one, { id: 'a b' }).url, new URL(buildUrl(one, { id: 'a b' }).url).href);
+  // Inherited names are not values.
+  const proto = parseUrlTemplate('https://h.example.com/s?c={constructor}');
+  assert.equal(buildUrl(proto, {}).url, 'https://h.example.com/s');
+  // POST sends only declared fields, and not oversize bodies.
+  const sent = [];
+  const echo = async (url, init) => { sent.push(init.body); return new Response('{}', { headers: { 'content-type': 'application/json' } }); };
+  const post = { name: 't', parsed: parseUrlTemplate('https://example.com/p'), method: 'POST', allowedKeys: ['a'] };
+  await runWebhook(post, { a: 1, extra: 'x', __proto__x: 1 }, undefined, echo);
+  assert.equal(sent[0], '{"a":1}');
+  const big = await runWebhook(post, { a: 'x'.repeat(70_000) }, undefined, echo);
+  assert.equal(big.ok, false);
+  assert.match(big.message, /64 KB/);
+  assert.equal(sent.length, 1);
+  // The audit log names only declared parameters.
+  const records = [];
+  await runWebhook(post, { a: 1, secretish: 'v' }, undefined, echo, { audit: r => records.push(r) });
+  assert.deepEqual(records[0].params, ['a']);
+});
+
+test('HTML stripping keeps indexes aligned for characters whose lowercase is longer', () => {
+  assert.equal(htmlToText('İİİ<SCRIPT>x</SCRIPT>after'), 'İİİ after');
+});
