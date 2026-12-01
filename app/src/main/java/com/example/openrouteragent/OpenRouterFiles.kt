@@ -184,7 +184,7 @@ private fun boundedTransfer(file: File): OutputStream = object : OutputStream() 
 
 internal val projectFileActions = setOf("list_project_files", "read_project_file", "write_project_file", "edit_project_file",
     // Used by webhook file outputs only. The runtime does not offer it to the model as a tool.
-    "write_project_bytes")
+    "write_project_bytes", "archive_tool_output")
 
 internal fun ProjectFileStore.performAction(area: ProjectFileArea, name: String, args: JSONObject): JSONObject {
     if (name == "list_project_files") {
@@ -198,7 +198,15 @@ internal fun ProjectFileStore.performAction(area: ProjectFileArea, name: String,
     }
     val path = args.getString("path")
     return when (name) {
-        "read_project_file" -> if (args.has("offset") || args.has("limit")) {
+        "archive_tool_output" -> {
+            archiveToolOutput(area, path, args.getString("text"))
+            JSONObject().put("path", path).put("archived", true)
+        }
+        "read_project_file" -> if (path.startsWith(".tool-output/") && (args.has("offset") || args.has("limit"))) {
+            val (text, next) = readToolArchive(area, path, args.optInt("offset", 1), args.optInt("limit", 2000))
+            JSONObject().put("path", path).put("text", text).put("offsetUnit", "character")
+                .put("nextOffset", next ?: JSONObject.NULL).put("truncated", next != null)
+        } else if (args.has("offset") || args.has("limit")) {
             val window = readLines(area, path, args.optInt("offset", 1), args.optInt("limit", 200))
             JSONObject().put("path", path).put("text", window.text).put("startLine", window.startLine)
                 .put("endLine", window.endLine).put("totalLines", window.totalLines).put("truncated", window.truncated)
