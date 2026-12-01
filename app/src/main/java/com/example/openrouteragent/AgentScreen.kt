@@ -100,6 +100,7 @@ fun OpenRouterAgentScreen(agent: AgentViewModel = viewModel()) {
             }
         }
     }
+    var showSwarm by rememberSaveable { mutableStateOf(false) }
     var showUsage by rememberSaveable { mutableStateOf(false) }
     var showHub by rememberSaveable { mutableStateOf(false) }
     var showSettings by rememberSaveable { mutableStateOf(false) }
@@ -288,6 +289,9 @@ fun OpenRouterAgentScreen(agent: AgentViewModel = viewModel()) {
         AgentRuntimeHost(agent, Modifier.align(Alignment.TopStart).size(1.dp))
         if (agent.conversation.isOpen) {
             ConversationModeScreen(agent, listen)
+        } else if (showSwarm) {
+            com.example.openrouteragent.ui.swarm.SwarmScreen(agent, onBack = { showSwarm = false },
+                onSettings = { settingsSection = "swarm"; showSettings = true })
         } else if (showUsage) {
             UsageScreen(
                 client = agent.client,
@@ -583,6 +587,7 @@ fun OpenRouterAgentScreen(agent: AgentViewModel = viewModel()) {
                     HubDestination.Workspaces -> showWorkspaces = true
                     HubDestination.DeviceFiles -> deviceFilesTarget = "all"
                     HubDestination.AllWorkspaceFiles -> workspaceFilesTarget = "all"
+                    HubDestination.Swarm -> showSwarm = true
                     HubDestination.Usage -> showUsage = true
                     HubDestination.Keys -> openKeys()
                     HubDestination.Settings -> showSettings = true
