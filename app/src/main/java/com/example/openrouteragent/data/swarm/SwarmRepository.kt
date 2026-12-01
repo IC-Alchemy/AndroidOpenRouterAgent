@@ -92,17 +92,26 @@ internal class SwarmRepository(private val scope: CoroutineScope) {
     val state = mutable.asStateFlow()
     private var stream: Job? = null
     private var api: SwarmApiClient? = null
+    private var generation = 0L
     fun attach(client: SwarmApiClient, id: String, preserve: Boolean = false) {
+        val epoch = ++generation
         stream?.cancel()
         api = client
         if (!preserve || mutable.value.snapshot?.run?.id != id) mutable.value = SwarmUiState()
         stream = scope.launch {
             var backoff = 500L
-            while (isActive) {
+            while (isActive && epoch == generation) {
                 try {
-                    if (mutable.value.snapshot == null) mutable.value = SwarmReducer.hydrate(client.snapshot(id))
+                    if (mutable.value.snapshot == null) {
+                        val fresh = client.snapshot(id)
+                        ensureActive()
+                        if (epoch != generation) break
+                        mutable.value = SwarmReducer.hydrate(fresh)
+                    }
                     if (mutable.value.snapshot?.run?.status in setOf("COMPLETED","ERROR","STOPPED","CANCELLED")) break
                     SwarmSseClient(client).stream(id, mutable.value.snapshot?.lastEventId ?: 0).collect { update ->
+                        ensureActive()
+                        if (epoch != generation) throw CancellationException("Superseded stream")
                         when (update) {
                             SwarmStreamUpdate.Open -> mutable.update { it.copy(connected = true, error = null) }
                             is SwarmStreamUpdate.Event -> {
@@ -114,13 +123,13 @@ internal class SwarmRepository(private val scope: CoroutineScope) {
                     }
                 } catch (_: Terminal) { break }
                 catch (e: CancellationException) { throw e }
-                catch (_: Exception) { mutable.update { it.copy(error = "Connection lost; retrying from last applied event.") } }
-                finally { mutable.update { it.copy(connected = false) } }
+                catch (_: Exception) { if (epoch == generation) mutable.update { it.copy(error = "Connection lost; retrying from last applied event.") } }
+                finally { if (epoch == generation) mutable.update { it.copy(connected = false) } }
                 delay(backoff); backoff = (backoff * 2).coerceAtMost(30_000)
             }
         }
     }
-    fun disconnect() { stream?.cancel(); stream = null; mutable.update { it.copy(connected = false) } }
+    fun disconnect() { generation++; stream?.cancel(); stream = null; api = null; mutable.value = SwarmUiState() }
     fun replay(index: Int?) { mutable.update { it.copy(replayIndex = index?.coerceIn(0, it.events.size)) } }
     suspend fun interject(action: SwarmInterject) { requireNotNull(api).interject(requireNotNull(state.value.snapshot).run.id, action) }
     suspend fun stop() { requireNotNull(api).stop(requireNotNull(state.value.snapshot).run.id) }

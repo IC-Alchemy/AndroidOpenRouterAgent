@@ -60,6 +60,8 @@ private fun DrawScope.graphLabel(text: String, at: Offset, size: Float = 11f, co
         }
     }
     val latest by rememberUpdatedState(snapshot)
+    val currentNodeClick by rememberUpdatedState(onNode)
+    val currentEdgeClick by rememberUpdatedState(onEdge)
     val edges = snapshot.messages.groupingBy { it.from to it.to }.eachCount()
     val latestEdges by rememberUpdatedState(edges.keys)
     Column(Modifier.fillMaxSize()) {
@@ -76,7 +78,7 @@ private fun DrawScope.graphLabel(text: String, at: Offset, size: Float = 11f, co
                     val pos = (tap-pan)/zoom
                     val points = graphPoints(latest.nodes, Size(size.width.toFloat(),size.height.toFloat()))
                     val nearest = latest.nodes.minByOrNull { (points.getValue(it.id)-pos).getDistance() }
-                    if (nearest != null && (points.getValue(nearest.id)-pos).getDistance() < 37.dp.toPx()) onNode(nearest.id)
+                    if (nearest != null && (points.getValue(nearest.id)-pos).getDistance() < 37.dp.toPx()) currentNodeClick(nearest.id)
                     else {
                         val links = latestEdges + latest.nodes.mapNotNull { n -> n.parentId?.let { it to n.id } }
                         val hit = links.mapNotNull { pair ->
@@ -84,7 +86,7 @@ private fun DrawScope.graphLabel(text: String, at: Offset, size: Float = 11f, co
                             val b = points[pair.second] ?: return@mapNotNull null
                             pair to (0..20).minOf { (bezier(a,b,it/20f)-pos).getDistance() }
                         }.minByOrNull { it.second }
-                        if (hit != null && hit.second < 18.dp.toPx()) onEdge(hit.first)
+                        if (hit != null && hit.second < 18.dp.toPx()) currentEdgeClick(hit.first)
                     }
                 }
             }) {

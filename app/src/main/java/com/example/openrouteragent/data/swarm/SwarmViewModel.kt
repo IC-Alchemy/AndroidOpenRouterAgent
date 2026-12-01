@@ -34,7 +34,11 @@ internal class SwarmViewModel(application: Application) : AndroidViewModel(appli
         require(state.value.snapshot?.run?.status !in setOf("RUNNING","PAUSED") || attachedId == null)
         val server = withContext(Dispatchers.IO) { storage.loadSwarmServer() }
         val client = SwarmApiClient(server)
-        val run = client.launch(spec, key)
+        val run = try { client.launch(spec, key) } catch (e: CancellationException) { throw e }
+        catch (_: Exception) {
+            _notice.value = "Launch was not confirmed. Check server runs before retrying to avoid a duplicate paid run."
+            return@work
+        }
         attachedId = run.id; attachedServer = server
         repository.attach(client, run.id)
         withContext(Dispatchers.IO) { storage.saveSwarmRunId(run.id) }

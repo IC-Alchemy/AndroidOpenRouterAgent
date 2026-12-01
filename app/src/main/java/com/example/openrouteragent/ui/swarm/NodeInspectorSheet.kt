@@ -58,7 +58,7 @@ import com.example.openrouteragent.data.swarm.*
                 OutlinedTextField(message,{message=it},label = { Text(if (human != null) "Answer agent" else "Steer agent") },modifier = Modifier.fillMaxWidth())
                 Button(enabled = message.isNotBlank(),onClick = {
                     onAction(SwarmInterject(if (human != null) "ANSWER_HUMAN_INPUT" else "MESSAGE",node.id,message.trim(),human?.requestId))
-                    message = ""
+                    // Keep the draft until the user sees that the server accepted the action.
                 }) { Text("Send") }
                 if (human == null) {
                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {

@@ -36,7 +36,7 @@ internal fun nodeColor(state: NodeState) = when (state) {
     DisposableEffect(owner, vm) {
         val observer = LifecycleEventObserver { _, event -> if (event == Lifecycle.Event.ON_RESUME) vm.resume() }
         owner?.lifecycle?.addObserver(observer)
-        if (owner == null || owner.lifecycle.currentState == Lifecycle.State.RESUMED) vm.resume()
+        if (owner == null) vm.resume()
         onDispose { owner?.lifecycle?.removeObserver(observer) }
     }
     var launch by remember { mutableStateOf(false) }
