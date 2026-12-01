@@ -151,6 +151,66 @@ class AgentCustomizationTest {
     }
 
     @Test
+    fun projectBriefJoinsTheInstructionsAndIsShortened() {
+        assertEquals("Be brief.", withProjectBrief("Be brief.", null))
+        assertEquals("Be brief.", withProjectBrief("Be brief.", "  \n "))
+        val joined = withProjectBrief("Be brief.", "Done means tests pass.")
+        assertTrue(joined.startsWith("Be brief.\n\nProject brief"))
+        assertTrue(joined.endsWith("Done means tests pass."))
+        val long = withProjectBrief("", "x".repeat(PROJECT_BRIEF_MAX_CHARS + 500))
+        assertTrue(long.contains("[Brief shortened."))
+        assertTrue(long.length < PROJECT_BRIEF_MAX_CHARS + 300)
+    }
+
+    @Test
+    fun savedChecksDescribeTheRecordAndWarnAboutTraps() {
+        val schema = """{"type":"object","properties":{"doi":{"type":"string","pattern":"^10\\.\\d+/\\S+$"}},"required":["doi"]}"""
+        val hook = CustomAgentTool(name = "by_doi", description = "d", handler = "webhook", method = "GET", schema = schema,
+            value = "https://api.crossref.org/works/{doi+}")
+        val checks = hook.savedChecks()
+        assertTrue(checks.toString(), checks.any { it.startsWith("schema parses: 1 field(s), required: doi") })
+        assertTrue(checks.any { it == "host allowed: api.crossref.org" })
+        assertTrue(checks.any { it == "pattern valid: doi" })
+        assertTrue(hook.copy(method = "POST").savedChecks().any { it.startsWith("Warning: every field is in the URL") })
+        val broken = hook.copy(schema = schema.replace("^10", "(").replace("""\\d+""", """\\d+"""))
+        assertTrue(broken.savedChecks().any { it.startsWith("Warning: the pattern for doi") })
+        assertTrue(SavedAgentSkill("notes", "d", "body", enabled = false).savedChecks().any { it.startsWith("Warning: saved but not enabled") })
+    }
+
+    @Test
+    fun dryRunSpellsOutTheRequestAndHintsPointToTheRightLayer() {
+        val get = CustomAgentTool(name = "by_doi", description = "Look up a DOI", handler = "webhook", method = "GET",
+            schema = """{"type":"object","properties":{"doi":{"type":"string"}}}""", value = "https://api.crossref.org/works/{doi+}")
+        val lines = webhookDryRun(get).lines()
+        assertEquals("GET https://api.crossref.org/works/<doi>", lines[0])
+        assertEquals("Body: none", lines[2])
+        assertTrue(lines[3].startsWith("Limits: 15 s, reply cut at 20,000"))
+        val post = get.copy(method = "POST", schema = """{"type":"object","properties":{"doi":{"type":"string"},"note":{"type":"string"}}}""")
+        assertEquals("Body: JSON with note", webhookDryRun(post).lines()[2])
+        assertNull(capabilityHint(get))
+        assertTrue(capabilityHint(get.copy(description = "Needs my API key"))!!.contains("MCP"))
+        assertTrue(capabilityHint(get.copy(description = "Convert units for a dilution"))!!.contains("mini app"))
+        assertTrue(capabilityHint(get.copy(description = "Remember the history of lookups"))!!.contains("mini app"))
+        assertTrue(capabilityHint(get.copy(handler = "template", description = "Follow this procedure"))!!.contains("skill"))
+    }
+
+    @Test
+    fun reviewedEdgeCasesAreRejectedWhenSaved() {
+        listOf("https://example.com:8443/x", "https://example.com/a\\b", "https://[fec0::1]/a", "https://198.18.0.1/a",
+            "https://192.88.99.1/a", "https://host.home.arpa/a", "https://[100::1]/a").forEach {
+            assertNotNull(it, webhookProblem(it))
+        }
+        assertNull(webhookProblem("https://example.com:443/x"))
+        assertNotNull(outputRefusal("wasm", byteArrayOf(1)))
+        assertNotNull(outputRefusal("php", byteArrayOf(1)))
+        assertNotNull(outputRefusal("dat", byteArrayOf(0, 0x61, 0x73, 0x6d)))
+        val store = ProjectFileStore(java.nio.file.Files.createTempDirectory("o").toFile())
+        val area = ProjectFileArea(null, "chat1")
+        assertTrue(runCatching { store.writeOutputBytes(area, "outputs/t/x.pdf.", byteArrayOf(1)) }.isFailure)
+        assertTrue(runCatching { store.writeOutputBytes(area, "outputs/t/x.pdf ", byteArrayOf(1)) }.isFailure)
+    }
+
+    @Test
     fun olderToolRecordsAreMigratedOnLoad() {
         val legacy = CustomAgentTool(name = "hook", description = "Hook", handler = " HTTP ", value = " https://example.com/hook ")
         val migrated = legacy.migrated()

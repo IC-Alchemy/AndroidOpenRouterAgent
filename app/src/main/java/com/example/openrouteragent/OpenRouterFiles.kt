@@ -198,7 +198,12 @@ internal fun ProjectFileStore.performAction(area: ProjectFileArea, name: String,
     }
     val path = args.getString("path")
     return when (name) {
-        "read_project_file" -> {
+        "read_project_file" -> if (args.has("offset") || args.has("limit")) {
+            val window = readLines(area, path, args.optInt("offset", 1), args.optInt("limit", 200))
+            JSONObject().put("path", path).put("text", window.text).put("startLine", window.startLine)
+                .put("endLine", window.endLine).put("totalLines", window.totalLines).put("truncated", window.truncated)
+                .put("numbered", true)
+        } else {
             val result = preview(area, path)
             val text = requireNotNull(result.text) { "This file is not UTF-8 text. Open it in Files or use the hosted sandbox." }
             JSONObject().put("path", path).put("text", text).put("truncated", result.truncated)
@@ -215,8 +220,17 @@ internal fun ProjectFileStore.performAction(area: ProjectFileArea, name: String,
                     .joinToString("") { "%02x".format(it) })
         }
         "edit_project_file" -> {
-            editText(area, path, args.getString("oldText"), args.getString("newText"))
-            JSONObject().put("path", path).put("edited", true)
+            if (args.has("startLine")) {
+                require(!args.has("oldText")) { "Use either oldText or startLine and endLine, not both." }
+                val start = args.getInt("startLine")
+                val end = args.optInt("endLine", start)
+                editLines(area, path, start, end, args.getString("newText"), args.optString("expectedText").takeIf { args.has("expectedText") })
+                JSONObject().put("path", path).put("edited", true).put("startLine", start).put("endLine", end)
+            } else {
+                require(args.has("oldText")) { "Give oldText, or startLine and endLine." }
+                editText(area, path, args.getString("oldText"), args.getString("newText"))
+                JSONObject().put("path", path).put("edited", true)
+            }
         }
         else -> throw IllegalArgumentException("Unknown file operation.")
     }

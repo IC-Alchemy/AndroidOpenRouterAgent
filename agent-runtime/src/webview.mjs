@@ -118,6 +118,8 @@ async function start(request) {
       ask: (name, args) => askUser(name, args, '', true),
       local: request => { flush(); return run.local.call(request); },
       appAction,
+      // Webhook calls leave a short local record: names of parameters, status, bytes and latency. Never values.
+      audit: record => { run.local.call({ tool: 'webhook_audit', record }).catch(() => {}); },
     }, run.controller.signal);
     flush();
     if (!run.controller.signal.aborted) {

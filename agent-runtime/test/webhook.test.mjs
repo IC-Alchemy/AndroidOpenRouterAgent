@@ -206,3 +206,110 @@ test('credential-looking query parameters are rejected at authoring time', () =>
     assert.throws(() => parseUrlTemplate(`https://example.com/a?${key}=abc123`), /credential/, key);
   }
 });
+
+import { nativeFetcher } from '../src/webhook.mjs';
+
+const b64 = text => btoa(text);
+
+test('native fetcher turns an Android reply into a Response and passes limits through', async () => {
+  const seen = [];
+  const fetcher = nativeFetcher(async request => {
+    seen.push(request);
+    return { ok: true, status: 200, contentType: 'application/json', retryAfter: '', bodyBase64: b64('{"a":1}') };
+  });
+  const result = await runWebhook(spec(crossref, { method: 'GET', timeoutMs: 20_000 }), { doi: '10.1/x' }, undefined, fetcher);
+  assert.equal(result.ok, true);
+  assert.equal(result.body, '{"a":1}');
+  assert.equal(seen[0].tool, 'webhook');
+  assert.equal(seen[0].url, 'https://api.crossref.org/works/10.1/x');
+  assert.equal(seen[0].timeoutMs, 20_000);
+  assert.equal(seen[0].maxBytes, 2_000_000);
+  assert.equal(seen[0].body, null);
+});
+
+test('native fetcher maps Android failures to the failure classes', async () => {
+  const run = reply => runWebhook(spec(crossref, { method: 'GET' }), { doi: '10.1/x' }, undefined, nativeFetcher(async () => reply), noSleep);
+  assert.equal((await run({ ok: false, kind: 'dns', error: 'x' })).failure, 'dns');
+  assert.equal((await run({ ok: false, kind: 'timeout', error: 'x' })).failure, 'timeout');
+  const blocked = await run({ ok: false, kind: 'blocked', error: 'Blocked: host resolves to a private or local address.' });
+  assert.equal(blocked.failure, 'blocked');
+  assert.match(blocked.message, /private/);
+  const redirect = await run({ ok: true, status: 302, contentType: '', bodyBase64: '' });
+  assert.match(redirect.message, /redirect/i);
+});
+
+test('native fetcher passes Retry-After so GET retries wait', async () => {
+  let calls = 0;
+  const waits = [];
+  const fetcher = nativeFetcher(async () => ++calls < 2
+    ? { ok: true, status: 429, contentType: 'text/plain', retryAfter: '3', bodyBase64: b64('slow') }
+    : { ok: true, status: 200, contentType: 'text/plain', bodyBase64: b64('fine') });
+  const result = await runWebhook(spec(crossref, { method: 'GET' }), { doi: '10.1/x' }, undefined, fetcher, { sleep: async ms => waits.push(ms) });
+  assert.equal(result.body, 'fine');
+  assert.deepEqual(waits, [3000]);
+});
+
+test('native fetcher rejects when the run is cancelled', async () => {
+  const controller = new AbortController();
+  const fetcher = nativeFetcher(() => new Promise(() => {}));
+  const pending = runWebhook(spec(crossref, { method: 'GET' }), { doi: '10.1/x' }, controller.signal, fetcher);
+  queueMicrotask(() => controller.abort(new Error('stopped')));
+  await assert.rejects(pending, /stopped/);
+});
+
+test('review fixes: entity order, IPv4-compatible IPv6 hosts, binary without saveFiles, abortable retry wait', async () => {
+  assert.equal(htmlToText('<p>&amp;lt;b&amp;gt;</p>'), '&lt;b&gt;');
+  for (const host of ['https://[::7f00:1]/a', 'https://[64:ff9b::7f00:1]/a', 'https://[2002:7f00:1::]/a']) {
+    assert.throws(() => parseUrlTemplate(host), /public host/, host);
+  }
+  const binary = await runWebhook(spec('https://example.com/f', { method: 'GET' }), {}, undefined,
+    async () => new Response(new Uint8Array([0x25, 0x50, 0xff]), { headers: { 'content-type': 'application/pdf' } }));
+  assert.equal(binary.body, '');
+  assert.match(binary.note, /Save files/);
+  const controller = new AbortController();
+  const slow = runWebhook(spec(crossref, { method: 'GET' }), { doi: '10.1/x' }, controller.signal,
+    async () => new Response('x', { status: 503, headers: { 'retry-after': '9' } }), { sleep: () => new Promise(() => {}) });
+  queueMicrotask(() => setTimeout(() => controller.abort(new Error('stopped')), 5));
+  await assert.rejects(slow, /stopped/);
+});
+
+test('security review fixes', async () => {
+  // Hostile HTML must not hang the runtime.
+  for (const evil of ['<script '.repeat(80_000), '<'.repeat(200_000), '<!--'.repeat(80_000), '<a '.repeat(100_000)]) {
+    const started = Date.now();
+    htmlToText(evil);
+    assert.ok(Date.now() - started < 1500, `htmlToText took ${Date.now() - started} ms`);
+  }
+  assert.equal(htmlToText('a<script>x</script>b<!-- c -->d<style>p{}</style>e'), 'a b d e');
+  // Hosts, ports and template oddities.
+  for (const bad of ['https://example.com:8443/x', 'https://good.com\\.evil.com/x', 'https:///example.com/a', 'https://example.com/a\\b',
+    'https://[fec0::1]/a', 'https://[ff02::1]/a', 'https://198.18.0.1/a', 'https://192.88.99.1/a', 'https://[100::1]/a',
+    'https://example.com/s?q={q+}']) assert.throws(() => parseUrlTemplate(bad), undefined, bad);
+  assert.equal(parseUrlTemplate('https://example.com:443/x').host, 'example.com');
+  // A "." segment, and the URL shown is the URL sent.
+  const one = parseUrlTemplate('https://api.example.com/v1/{id}/x');
+  assert.throws(() => buildUrl(one, { id: '.' }), /"\."/);
+  assert.throws(() => buildUrl(parseUrlTemplate('https://api.example.com/v1/{id+}'), { id: 'a/./b' }), /"\."/);
+  assert.equal(buildUrl(one, { id: 'a b' }).url, new URL(buildUrl(one, { id: 'a b' }).url).href);
+  // Inherited names are not values.
+  const proto = parseUrlTemplate('https://h.example.com/s?c={constructor}');
+  assert.equal(buildUrl(proto, {}).url, 'https://h.example.com/s');
+  // POST sends only declared fields, and not oversize bodies.
+  const sent = [];
+  const echo = async (url, init) => { sent.push(init.body); return new Response('{}', { headers: { 'content-type': 'application/json' } }); };
+  const post = { name: 't', parsed: parseUrlTemplate('https://example.com/p'), method: 'POST', allowedKeys: ['a'] };
+  await runWebhook(post, { a: 1, extra: 'x', __proto__x: 1 }, undefined, echo);
+  assert.equal(sent[0], '{"a":1}');
+  const big = await runWebhook(post, { a: 'x'.repeat(70_000) }, undefined, echo);
+  assert.equal(big.ok, false);
+  assert.match(big.message, /64 KB/);
+  assert.equal(sent.length, 1);
+  // The audit log names only declared parameters.
+  const records = [];
+  await runWebhook(post, { a: 1, secretish: 'v' }, undefined, echo, { audit: r => records.push(r) });
+  assert.deepEqual(records[0].params, ['a']);
+});
+
+test('HTML stripping keeps indexes aligned for characters whose lowercase is longer', () => {
+  assert.equal(htmlToText('İİİ<SCRIPT>x</SCRIPT>after'), 'İİİ after');
+});

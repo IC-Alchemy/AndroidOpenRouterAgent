@@ -203,6 +203,7 @@ fun OpenRouterAgentScreen(agent: AgentViewModel = viewModel()) {
         !agent.isWorkingChat && !isExporting && !agent.isModerating
     var showChatLibrary by rememberSaveable { mutableStateOf(false) }
     var deviceFilesTarget by rememberSaveable { mutableStateOf<String?>(null) }
+    var linkedFilePath by rememberSaveable { mutableStateOf<String?>(null) }
     var workspaceFilesTarget by rememberSaveable { mutableStateOf<String?>(null) }
     var githubTarget by rememberSaveable { mutableStateOf<String?>(null) }
 
@@ -453,7 +454,10 @@ fun OpenRouterAgentScreen(agent: AgentViewModel = viewModel()) {
                             tools = config.takeUnless { agent.chatMode || agent.usingNonOpenRouterModel },
                         ) { agent.promptText = it }
                     } else {
-                        CompositionLocalProvider(LocalTranscriptSelection provides { if (isRunning) following = false }) {
+                        CompositionLocalProvider(
+                            LocalTranscriptSelection provides { if (isRunning) following = false },
+                            LocalOpenProjectFile provides { path -> linkedFilePath = path; deviceFilesTarget = "current" },
+                        ) {
                             LazyColumn(
                                 state = listState, modifier = Modifier.weight(1f).widthIn(max = 840.dp).fillMaxWidth()
                                     .nestedScroll(manualScroll),
@@ -728,7 +732,7 @@ fun OpenRouterAgentScreen(agent: AgentViewModel = viewModel()) {
             project != null -> "Files in ${project.name}"
             area == null -> "Device files"
             else -> "Chat files"
-        }) { deviceFilesTarget = null }
+        }, initialPath = linkedFilePath) { deviceFilesTarget = null; linkedFilePath = null }
     }
     val cloudTarget = workspaceFilesTarget
     if (!agent.isLoading && agent.openRouterReady && cloudTarget != null) {
@@ -799,6 +803,7 @@ private fun ProjectFilePanel(
     agent: AgentViewModel,
     area: ProjectFileArea?,
     title: String,
+    initialPath: String? = null,
     close: () -> Unit,
 ) {
     val files = agent.files
@@ -807,7 +812,7 @@ private fun ProjectFilePanel(
         { path -> files.upload(apiKey, area, path) }
     } else null
     ProjectFilesDialog(
-        title = title, onDismiss = close,
+        title = title, onDismiss = close, initialPath = initialPath,
         list = { withContext(Dispatchers.IO) { files.store.list(area, it) } },
         createFolder = { path ->
             if (area != null) agent.prepareFileArea(area)

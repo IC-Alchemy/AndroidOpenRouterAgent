@@ -136,6 +136,8 @@ internal fun webhookProblem(template: String): String? {
         text.contains('#') || text.endsWith("?")) {
         return "Enter an HTTPS URL without credentials or a fragment."
     }
+    if (url.port != 443) return "Only the standard HTTPS port (443) is allowed."
+    if (text.contains('\\') || text.startsWith("https:///", ignoreCase = true)) return "Remove backslashes and extra slashes from the URL."
     if (privateWebhookHost(url.host)) return "Use a public host, not a private, loopback or link-local address."
     if (Regex("""[?&](api[-_]?key|key|token|access[-_]?token|secret|password|auth|authorization|sig|signature)=""",
             RegexOption.IGNORE_CASE).containsMatchIn(text)) return "Keep credentials out of the URL; use an MCP server for keyed APIs."
@@ -145,16 +147,20 @@ internal fun webhookProblem(template: String): String? {
 private fun privateWebhookHost(raw: String): Boolean {
     val host = raw.lowercase().trim('[', ']').trimEnd('.')
     if (host.isEmpty() || host == "localhost" || host.endsWith(".localhost") || host.endsWith(".local") ||
-        host.endsWith(".internal") || host.endsWith(".lan")) return true
+        host.endsWith(".internal") || host.endsWith(".lan") || host.endsWith(".home.arpa")) return true
     val v4 = Regex("""(\d+)\.(\d+)\.(\d+)\.(\d+)""").matchEntire(host)
     if (v4 != null) {
         val (a, b) = v4.groupValues.drop(1).take(2).map(String::toInt)
         return a == 0 || a == 10 || a == 127 || a >= 224 || (a == 100 && b in 64..127) || (a == 169 && b == 254) ||
-            (a == 172 && b in 16..31) || (a == 192 && b == 168)
+            (a == 172 && b in 16..31) || (a == 192 && b == 168) || (a == 192 && b == 0) || (a == 198 && b in 18..19) ||
+            (a == 192 && b == 88)
     }
     if (host.contains(':')) return host == "::" || host == "::1" || host.startsWith("fc") || host.startsWith("fd") ||
         host.startsWith("fe8") || host.startsWith("fe9") || host.startsWith("fea") || host.startsWith("feb") ||
-        host.startsWith("::ffff:")
+        host.startsWith("fec") || host.startsWith("fed") || host.startsWith("fee") || host.startsWith("fef") ||
+        host.startsWith("ff") || host.startsWith("::ffff:") || host.startsWith("100::") || host.startsWith("64:ff9b:") ||
+        host.startsWith("2002:") || host.startsWith("2001:0:") || host.startsWith("2001::") ||
+        Regex("::[0-9a-f]{1,4}(:[0-9a-f]{1,4})?").matches(host)
     return !host.contains('.')
 }
 
@@ -189,6 +195,92 @@ internal fun withWebhookParams(schema: String, url: String): String {
 internal fun webhookPreview(tool: CustomAgentTool): String {
     val shown = tool.value.trim().replace(urlPlaceholder) { "<${it.groupValues[1]}>" }
     return "${tool.method} $shown"
+}
+
+/**
+ * What was checked when a tool or skill was saved, one line each, for the reply to the model. Warnings start with
+ * "Warning:". These describe the saved record only; it takes effect on the next message.
+ */
+internal fun CustomAgentTool.savedChecks(): List<String> {
+    val checks = mutableListOf<String>()
+    val root = runCatching { JSONObject(schema) }.getOrNull()
+    val properties = root?.optJSONObject("properties")
+    val required = root?.optJSONArray("required")
+    val requiredNames = (0 until (required?.length() ?: 0)).map { required!!.getString(it) }
+    checks += "schema parses: ${properties?.length() ?: 0} field(s)" +
+        if (requiredNames.isEmpty()) "" else ", required: ${requiredNames.joinToString()}"
+    when (handler) {
+        "webhook" -> {
+            val params = webhookParams(value)
+            checks += "host allowed: ${value.substringAfter("://").substringBefore('/').substringBefore('?')}"
+            checks += "$method, ${params.size} URL parameter(s)${if (params.isEmpty()) "" else ": " + params.joinToString()}"
+            for (name in params) {
+                val pattern = properties?.optJSONObject(name)?.optString("pattern").orEmpty()
+                if (pattern.isEmpty()) continue
+                checks += if (runCatching { Regex(pattern) }.isSuccess) "pattern valid: $name" else
+                    "Warning: the pattern for $name is not a valid regular expression, so every call would be rejected."
+            }
+            if (method == "POST" && properties != null && params.size >= properties.length()) {
+                checks += "Warning: every field is in the URL, so the POST body will be empty. Consider GET."
+            }
+            if (method == "GET" && properties != null && properties.keys().asSequence().any { it !in params }) {
+                checks += "Warning: GET sends no body, so fields that are not in the URL are ignored."
+            }
+        }
+        "template" -> checks += "template uses ${templatePlaceholder.findAll(value).map { it.groupValues[1] }.distinct().count()} field(s)"
+        "ask" -> checks += "ask: the run will pause and show the arguments"
+    }
+    return checks
+}
+
+internal fun SavedAgentSkill.savedChecks(): List<String> = listOf(
+    "frontmatter valid: $name",
+    "${body.length} characters of instructions" + if (body.length > 12_000) " (long; consider splitting)" else "",
+    if (enabled) "enabled" + if (pinned) " and pinned to every run" else "; the model loads it on demand"
+    else "Warning: saved but not enabled, so it will not be used until turned on",
+)
+
+/**
+ * The exact request a webhook tool will make, as plain lines, so it can be read before the first live call. Values the
+ * model supplies are shown as <name>. The agent still asks before every call.
+ */
+internal fun webhookDryRun(tool: CustomAgentTool): String {
+    val params = webhookParams(tool.value).toSet()
+    val properties = runCatching { JSONObject(tool.schema).optJSONObject("properties")?.keys()?.asSequence()?.toList() }
+        .getOrNull().orEmpty()
+    val bodyFields = properties.filter { it !in params }
+    return listOf(
+        webhookPreview(tool),
+        "Headers: Accept" + if (tool.method == "POST") ", Content-Type: application/json" else "",
+        "Body: " + when {
+            tool.method == "GET" -> "none"
+            bodyFields.isEmpty() -> "empty JSON object"
+            else -> "JSON with ${bodyFields.joinToString()}"
+        },
+        "Limits: ${tool.timeoutSeconds} s, reply cut at ${"%,d".format(tool.budget)} characters" +
+            if (tool.saveFiles) ", larger or binary replies saved to a file you approve" else ", 2 MB read",
+        "Sent: no cookies, no credentials, no redirects. You approve each call.",
+    ).joinToString("\n")
+}
+
+/**
+ * A nudge when a tool is aimed at something a custom tool cannot do well, so the author finds the right layer early.
+ * Returns null when nothing looks off. This is a hint, never a block.
+ */
+internal fun capabilityHint(tool: CustomAgentTool): String? {
+    val text = "${tool.name} ${tool.description}".lowercase()
+    fun has(vararg words: String) = words.any { Regex("\\b" + Regex.escape(it)).containsMatchIn(text) }
+    return when {
+        has("api key", "apikey", "token", "oauth", "bearer", "log in", "login", "password", "credential") ->
+            "A tool can't hold keys or logins. Use an MCP server for a service that needs them."
+        has("calculate", "compute", "convert", "dilution", "average", "sum of", "percent", "unit") && tool.handler != "ask" ->
+            "A tool can't do arithmetic. Ask for a mini app that computes it."
+        has("remember", "save to", "store ", "database", "history of", "keep track") ->
+            "Keeping data between runs needs a mini app, not a tool."
+        tool.handler == "template" && has("procedure", "workflow", "step by step", "whenever", "style guide", "checklist") ->
+            "A repeatable procedure usually works better as a skill."
+        else -> null
+    }
 }
 
 /** A custom tool that is on but can't run, and why. */
@@ -367,6 +459,8 @@ data class SdkSettings(
     val renderMarkdown: Boolean = true,
     /** Reads a reply aloud when its prompt was dictated with the microphone or the Ask tile. */
     val readVoiceReplies: Boolean = true,
+    /** Ends each app tool result with a status line, [step 7/20 · $0.14/$0.50 · 3m12s], so the model can pace itself. */
+    val runFooter: Boolean = true,
     val saveReasoning: Boolean = true,
     val discoverSkills: Boolean = true,
     val theme: String = "oled",

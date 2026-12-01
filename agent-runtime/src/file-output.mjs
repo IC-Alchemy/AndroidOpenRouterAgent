@@ -17,7 +17,7 @@ const EXTENSIONS = {
 
 const BLOCKED_EXTENSIONS = new Set(['exe', 'dll', 'so', 'dylib', 'apk', 'aab', 'dex', 'jar', 'class', 'sh', 'bash', 'zsh',
   'bat', 'cmd', 'com', 'msi', 'scr', 'ps1', 'vbs', 'wsf', 'bin', 'elf', 'app', 'pkg', 'deb', 'rpm', 'js', 'mjs', 'py',
-  'pl', 'rb', 'lnk', 'jse', 'hta']);
+  'pl', 'rb', 'lnk', 'jse', 'hta', 'vbe', 'psm1', 'php', 'pyc', 'desktop', 'url', 'wasm', 'jsp', 'asp', 'aspx', 'cgi', 'run', 'ko']);
 const BLOCKED_MIME = /(x-msdownload|x-dosexec|x-executable|x-sharedlib|x-mach-binary|android\.package-archive|java-archive|x-sh|x-shellscript|x-bat|javascript|x-python|x-msi)/i;
 
 /** Why these bytes may not be saved, or undefined when they may. Checks type, extension and file signature. */
@@ -27,7 +27,7 @@ export function refusedReason(mimeType, extension, bytes) {
   const head = bytes.subarray(0, 4);
   const is = (...values) => values.every((value, index) => head[index] === value);
   if (is(0x4d, 0x5a) || is(0x7f, 0x45, 0x4c, 0x46) || is(0x23, 0x21) || is(0xca, 0xfe, 0xba, 0xbe) ||
-      is(0xfe, 0xed, 0xfa) || is(0xcf, 0xfa, 0xed, 0xfe) || is(0x64, 0x65, 0x78, 0x0a)) {
+      is(0xfe, 0xed, 0xfa) || is(0xcf, 0xfa, 0xed, 0xfe) || is(0xce, 0xfa, 0xed, 0xfe) || is(0x00, 0x61, 0x73, 0x6d) || is(0x64, 0x65, 0x78, 0x0a)) {
     return 'The bytes look like an executable program, which is never saved.';
   }
   return undefined;

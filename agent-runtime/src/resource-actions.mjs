@@ -124,7 +124,7 @@ const actionDefinitions = {
 export const resourceActionNames = Object.keys(actionDefinitions);
 const reservedCustomNames = new Set([
   ...githubToolNames,
-  'device_time_zone', 'load_skill', 'shared', 'task',
+  'device_time_zone', 'load_skill', 'shared', 'task', 'list_agent_resources',
   'list_project_files', 'read_project_file', 'write_project_file', 'edit_project_file',
   ...resourceActionNames,
 ]);
