@@ -16,6 +16,7 @@ internal class ToolOutputBudget(
     private data class Result(val index: Int, val field: String, val id: String, val tool: String, val text: String)
     private data class Pairing(val results: List<Result>, val pendingFrom: Int)
     private val archived = mutableSetOf<String>()
+    private val ingestedEnvelopes = mutableMapOf<String, String>()
 
     private fun id(item: JSONObject, vararg fields: String): String =
         fields.asSequence().map { item.optString(it) }.firstOrNull { it.isNotBlank() }.orEmpty()
@@ -104,7 +105,7 @@ internal class ToolOutputBudget(
     ): JSONObject {
         if (tool !in readOnlyAppTools) return value
         val text = value.toString()
-        if (estimateTextTokens(text) <= ingestCap) return value
+        if (estimateTextTokens(JSONObject.quote(text)) <= ingestCap) return value
         val path = archive(Result(0, "output", requestId, tool, text), save)
         // Account for JSON escaping in both the tool result and its serialized
         // request representation. The pointer stays outside the shortened preview.
@@ -118,6 +119,7 @@ internal class ToolOutputBudget(
             envelope.put("preview", sample)
         }
         check(estimateTextTokens(JSONObject.quote(envelope.toString())) <= ingestCap)
+        ingestedEnvelopes[path] = digest(envelope.toString())
         return envelope
     }
 
@@ -127,7 +129,7 @@ internal class ToolOutputBudget(
     // Only recognize archive pointers written by this guard in this run.
     // An arbitrary tool result can contain misleading JSON and must be archived normally.
     private fun existingArchive(text: String): String? =
-        runCatching { JSONObject(text).optString("contextArchive") }.getOrNull()?.takeIf { it in archived }
+        runCatching { JSONObject(text).optString("contextArchive") }.getOrNull()?.takeIf { ingestedEnvelopes[it] == digest(text) }
 
     /** Keeps item positions and identifiers. Distillation protects the newest grace
      * zone and unfinished parallel tool groups. Archive failure aborts preparation. */
