@@ -145,7 +145,9 @@ internal fun mergeContinuedRun(
         else -> "The app continued this run $continues times after requests stopped."
     }
     val text = if (cutOffParts.isEmpty()) last.assistantText
-        else (cutOffParts.map { it.assistantText } + last.assistantText).reduce(::joinContinuedText)
+        else (cutOffParts.map { it.assistantText } +
+            (if (last.stopClass == StopClass.OUTPUT_CAP_REASONING) last.partialText.orEmpty() else last.assistantText))
+            .reduce(::joinContinuedText)
     val summary = (cutOffParts.map { it.reasoningSummary } + last.reasoningSummary).filterNotNull()
         .filter(String::isNotBlank).joinToString("\n").ifBlank { null }
     return last.copy(
@@ -162,7 +164,7 @@ internal fun mergeContinuedRun(
 }
 
 /** How many times one reply that keeps reaching the output token limit is continued before it is kept as it is. */
-internal const val MAX_CUT_OFF_CONTINUES = 4
+internal const val MAX_CUT_OFF_CONTINUES = 2
 
 /** Sent, hidden from the chat, when a reply reached the output token limit, so the model picks it up mid-sentence. */
 internal const val CUT_OFF_CONTINUE_PROMPT =
@@ -199,6 +201,7 @@ internal fun stoppedTurnEntries(turn: InterruptedTurn): List<ChatEntry> = listOf
         toolActivity = turn.toolActivity,
         media = turn.generated,
         usage = turn.usage,
+        stopClass = turn.stopClass,
     ),
 )
 

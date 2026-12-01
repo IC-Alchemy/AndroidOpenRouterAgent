@@ -159,6 +159,7 @@ data class ChatEntry(
     val tokensPerSecond: Double? = null,
     /** The skill a user message was sent with, from a "/skill-name" command. */
     val skill: String? = null,
+    val stopClass: StopClass = StopClass.OTHER,
 )
 
 @Serializable
@@ -181,6 +182,9 @@ data class AgentRunResult(
     val media: List<ChatMedia> = emptyList(),
     /** The reply stopped because it reached the output token limit, not because the model finished it. */
     val cutOff: Boolean = false,
+    val stopClass: StopClass = StopClass.OTHER,
+    /** Actual visible text before a stop, excluding the display fallback. */
+    val partialText: String? = null,
 )
 
 const val DEFAULT_MODEL = "deepseek/deepseek-v4.1-flash-1017"
@@ -281,6 +285,7 @@ data class InterruptedTurn(
     val pending: Boolean = false,
     /** The skill the message was sent with, from a "/skill-name" command. */
     val skill: String? = null,
+    val stopClass: StopClass = StopClass.OTHER,
 )
 
 fun AgentConfig.agentToolsEnabled(): Boolean =

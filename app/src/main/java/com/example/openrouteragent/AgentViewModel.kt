@@ -937,13 +937,16 @@ class AgentViewModel internal constructor(
                     }
                 }
                 var runPrompt = prompt
+                var runConfig = currentConfig
+                var reasoningRetried = false
+                var outputContinues = 0
                 // Attachments go with the first request, and again when that same request is resent.
                 var sendMedia = true
                 lateinit var sdkResult: SdkRunResult
                 while (true) {
                     checkpoint = null
                     try {
-                        sdkResult = sdk.run(currentConfig, runSpace, runPrompt, model, availableModels, builtInGuide,
+                        sdkResult = sdk.run(runConfig, runSpace, runPrompt, model, availableModels, builtInGuide,
                             onUpdate = ::updateProgress, onApproval = { approvals = approvals + it; notifyBackground() },
                             files = runFiles.copy(github = gitHubAccess != null,
                                 media = if (sendMedia) runMedia else emptyList()),
@@ -954,7 +957,25 @@ class AgentViewModel internal constructor(
                         // A reply cut off by the output token limit isn't what the model meant to say: ask it to go on
                         // from where it stopped, in the same conversation, and join the parts into one reply.
                         val cut = sdkResult.result
-                        if (cut.cutOff && cutOffParts.size < MAX_CUT_OFF_CONTINUES && sdkResult.history != null) {
+                        val lowered = if (cut.stopClass == StopClass.OUTPUT_CAP_REASONING && !reasoningRetried)
+                            lowerReasoningEffort(runConfig.sdk.reasoning) else null
+                        if (lowered != null && sdkResult.history != null) {
+                            reasoningRetried = true
+                            runConfig = runConfig.copy(sdk = runConfig.sdk.copy(reasoning = lowered))
+                            if (cut.partialText != null) cutOffParts.add(cut.copy(assistantText = cut.partialText, notice = null))
+                            else earlier.add(cut.copy(notice = null))
+                            runSpace = runSpace.copy(sdkHistory = sdkResult.history, sdkState = sdkResult.state,
+                                containerId = if (area.projectId != null) runSpace.containerId
+                                    else cut.discoveredContainerId ?: runSpace.containerId)
+                            runPrompt = CUT_OFF_CONTINUE_PROMPT
+                            sendMedia = false
+                            resumes++
+                            approvals = emptyList()
+                            notifyBackground()
+                            continue
+                        }
+                        if (cut.cutOff && outputContinues < MAX_CUT_OFF_CONTINUES && sdkResult.history != null) {
+                            outputContinues++
                             cutOffParts.add(cut.copy(notice = null))
                             runSpace = runSpace.copy(sdkHistory = sdkResult.history, sdkState = sdkResult.state,
                                 containerId = if (area.projectId != null) runSpace.containerId
@@ -963,7 +984,7 @@ class AgentViewModel internal constructor(
                             sendMedia = false
                             resumes++
                             approvals = emptyList()
-                            progress = progress?.extending(cutOffParts.size, MAX_CUT_OFF_CONTINUES)
+                            progress = progress?.extending(outputContinues, MAX_CUT_OFF_CONTINUES)
                             notifyBackground()
                             continue
                         }
@@ -1015,6 +1036,7 @@ class AgentViewModel internal constructor(
                         shellSteps = result.shellSteps, searchQueries = result.searchQueries,
                         citations = (result.citations + progress?.sources.orEmpty()).distinctBy { it.url },
                         usage = result.usage, modelUsed = result.modelUsed,
+                        stopClass = result.stopClass,
                         notice = listOfNotNull(result.notice,
                             if (noTools) null else skippedToolsNotice(currentConfig.skippedCustomTools()))
                             .joinToString("\n").ifBlank { null },
@@ -1049,16 +1071,38 @@ class AgentViewModel internal constructor(
                     ChatEntry(isUser = true, text = prompt, media = sentMedia, skill = usedSkill?.name),
                     assistantEntry,
                 )
+                val stopped = if (responseSafe && result.stopClass in setOf(StopClass.OUTPUT_CAP_CUT,
+                    StopClass.OUTPUT_CAP_REASONING, StopClass.CONTEXT_OVERFLOW)) {
+                    InterruptedTurn(prompt = prompt,
+                        reply = if (result.stopClass == StopClass.OUTPUT_CAP_REASONING && cutOffParts.isEmpty())
+                            result.partialText.orEmpty() else result.assistantText,
+                        reasoningSummary = assistantEntry.reasoningSummary.orEmpty(), error = result.notice,
+                        media = sentMedia, history = sdkResult.history,
+                        containerId = if (area.projectId == null) result.discoveredContainerId ?: runSpace.containerId else null,
+                        shellSteps = result.shellSteps, searchQueries = result.searchQueries,
+                        citations = assistantEntry.citations, toolActivity = assistantEntry.toolActivity,
+                        generated = result.media, usage = result.usage, skill = usedSkill?.name,
+                        stopClass = result.stopClass)
+                } else null
                 val finished = scopedWorkspace(priorWorkspace.copy(
-                    messages = messages,
+                    messages = if (stopped != null) priorWorkspace.messages else messages,
                     containerId = if (area.projectId != null) priorWorkspace.containerId
                         else if (responseSafe) result.discoveredContainerId ?: runSpace.containerId
                         else runSpace.containerId,
-                    sdkHistory = if (responseSafe) sdkResult.history else priorWorkspace.sdkHistory,
-                    sdkState = if (responseSafe) sdkResult.state else priorWorkspace.sdkState,
-                    interruptedTurn = null,
+                    sdkHistory = if (responseSafe && stopped == null) sdkResult.history else priorWorkspace.sdkHistory,
+                    sdkState = if (responseSafe && stopped == null) sdkResult.state else priorWorkspace.sdkState,
+                    interruptedTurn = stopped,
                 ))
                 workspace = finished
+                if (stopped != null) {
+                    turnError = stopped.error
+                    finishedTitle = "Reply stopped"
+                    interrupted = stoppedProgress(stopped, SystemClock.elapsedRealtime())
+                    canContinue = true
+                    retryPrompt = prompt
+                    retryMedia = sentMedia
+                    retrySkill = usedSkill?.name
+                }
                 if (spoken && responseSafe) replyToSpeak = assistantEntry
                 try {
                     saveWorkspace(finished)
@@ -1251,6 +1295,7 @@ class AgentViewModel internal constructor(
             toolActivity = partial?.tools.orEmpty().map { ToolActivity(it.name, it.status, it.detail) },
             generated = parts.flatMap { it.media },
             usage = partial?.usage,
+            stopClass = classifyStop(null, null, error),
         )
         val snapshot = scopedWorkspace(base.copy(interruptedTurn = turn))
         workspace = snapshot

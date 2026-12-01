@@ -105,6 +105,16 @@ internal fun AgentRunStatus(
                 Text(meta, style = MaterialTheme.typography.labelSmall, fontFamily = FontFamily.Monospace,
                     color = muted, maxLines = 1, softWrap = false)
             }
+            progress.context?.let { snapshot ->
+                val color = when {
+                    snapshot.percent >= 90 -> MaterialTheme.colorScheme.error
+                    snapshot.percent >= 80 -> MaterialTheme.colorScheme.tertiary
+                    else -> muted
+                }
+                Text("ctx ${if (snapshot.estimated) "~" else ""}${snapshot.percent}% · ${compactCount(snapshot.promptTokens)}/${compactCount(snapshot.budget.usable)}",
+                    modifier = Modifier.clickable(onClick = onActivity), color = color,
+                    style = MaterialTheme.typography.labelSmall, maxLines = 1, softWrap = false)
+            }
             if (!following) CompactIconAction("Jump to latest", Icons.Default.KeyboardArrowDown, onFollow)
             CompactIconAction("Run activity", StudioSymbols.Activity, onActivity)
         }
@@ -191,7 +201,7 @@ internal fun LiveAgentReply(progress: AgentProgress, interrupted: Boolean = fals
         }
         if (interrupted) {
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                onContinue?.let { TextButton(onClick = it) { Text("Continue") } }
+                onContinue?.let { androidx.compose.material3.Button(onClick = it) { Text("Continue") } }
                 onRetry?.let { TextButton(onClick = it) { Text("Retry") } }
                 onRetryWithoutTools?.let { TextButton(onClick = it) { Text("Retry without tools") } }
             }
@@ -377,6 +387,18 @@ internal fun RunActivityDialog(
         text = {
             Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                progress.context?.let { context ->
+                    OutlinedSection(title = "Context budget") {
+                        Text("${context.promptTokens} / ${context.budget.usable} usable tokens" +
+                            if (context.estimated) " (estimated)" else " (last provider-reported input)",
+                            style = MaterialTheme.typography.bodySmall)
+                        Text("Estimated breakdown: instructions ${context.systemTokens}, tools ${context.toolTokens}, " +
+                            "history ${context.historyTokens}. Last output ${context.lastOutputTokens}.",
+                            style = MaterialTheme.typography.bodySmall)
+                        Text("Window ${context.budget.modelWindow}; summary reserve ${context.budget.reserve}; " +
+                            "turn buffer ${context.budget.turnBuffer}.", style = MaterialTheme.typography.bodySmall)
+                    }
+                }
                 if (progress.summary.isNotBlank()) CollapsibleReasoningBox(progress.summary)
                 progress.tools.forEach {
                     ToolActivityRow(ToolActivity(it.name, it.status, it.detail))
