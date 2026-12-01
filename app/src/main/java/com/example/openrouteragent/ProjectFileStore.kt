@@ -68,6 +68,50 @@ internal class ProjectFileStore(private val root: File) {
         atomicWrite(target) { it.write(bytes) }
     }
 
+    /** Internal archive, not a model-writable tool. Immutable, idempotent and atomic. */
+    @Synchronized
+    fun archiveToolOutput(area: ProjectFileArea, path: String, text: String) {
+        require(archivePath.matches(path)) { "Invalid tool archive path." }
+        val bytes = text.toByteArray(Charsets.UTF_8)
+        require(bytes.size <= OUTPUT_FILE_MAX_BYTES) { "Tool archive exceeds 10 MB." }
+        val target = resolve(area, path)
+        if (target.exists()) {
+            require(target.isFile && target.length() == bytes.size.toLong() && target.readBytes().contentEquals(bytes)) {
+                "Tool archive already exists with different contents."
+            }
+            return
+        }
+        atomicWrite(target) { it.write(bytes) }
+    }
+
+    /** Character paging also works for a single huge JSON/log line. Offsets are one-based UTF-16 units. */
+    @Synchronized
+    fun readToolArchive(area: ProjectFileArea, path: String, offset: Int, limit: Int): Pair<String, Int?> {
+        require(archivePath.matches(path)) { "Invalid tool archive path." }
+        val start = offset.coerceAtLeast(1)
+        val wanted = limit.coerceIn(2, 2000)
+        return regularFile(area, path).bufferedReader(Charsets.UTF_8).use { reader ->
+            var remaining = (start - 1).toLong()
+            while (remaining > 0) {
+                val skipped = reader.skip(remaining)
+                if (skipped == 0L) return@use "" to null
+                remaining -= skipped
+            }
+            val buffer = CharArray(wanted + 1)
+            var count = 0
+            while (count < buffer.size) {
+                val n = reader.read(buffer, count, buffer.size - count)
+                if (n < 0) break
+                count += n
+            }
+            var end = minOf(wanted, count)
+            if (count > end && end > 0 && Character.isHighSurrogate(buffer[end - 1])) end--
+            String(buffer, 0, end) to (start + end).takeIf { count > end }
+        }
+    }
+
+    private val archivePath = Regex("\\.tool-output/[A-Za-z0-9_-]{1,40}-[0-9a-f]{24}-[0-9a-f]{64}\\.txt")
+
     @Synchronized
     fun editText(area: ProjectFileArea, path: String, oldText: String, newText: String) {
         require(oldText.isNotEmpty()) { "Include the exact text to replace." }
