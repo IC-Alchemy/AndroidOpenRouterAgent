@@ -30,7 +30,7 @@ internal class NativeWebhook(private val base: OkHttpClient = OkHttpClient()) {
      * [allowedHosts] are the hosts of the webhook tools saved and switched on for this run. A request to any other host
      * is refused, so a compromised runtime still cannot send a call to a place the user never saved.
      */
-    fun call(request: JSONObject, allowedHosts: Set<String>): JSONObject {
+    fun call(request: JSONObject, allowedHosts: Set<String>, allowAuthorization: Boolean = false): JSONObject {
         val url = request.optString("url").toHttpUrlOrNull()
         if (url == null || !url.isHttps || url.port != 443 || url.username.isNotEmpty() || url.password.isNotEmpty() ||
             url.fragment != null) return failure("blocked", "Only plain HTTPS URLs on port 443 can be called.")
@@ -47,12 +47,21 @@ internal class NativeWebhook(private val base: OkHttpClient = OkHttpClient()) {
         val headers = request.optJSONObject("headers")
         val builder = Request.Builder().url(url).header("User-Agent", "OpenRouterStudio-Tool/1.0")
         headers?.optString("Accept")?.takeIf { it.isNotBlank() && it.length < 200 }?.let { builder.header("Accept", it) }
+        if (allowAuthorization) {
+            headers?.keys()?.asSequence()?.firstOrNull { it.equals("Authorization", ignoreCase = true) }?.let { key ->
+                val value = headers.getString(key)
+                require(value.length <= 4000 && value.none { it == '\r' || it == '\n' }) { "Invalid Authorization header." }
+                builder.header("Authorization", value)
+            }
+        }
         val body = request.optString("body", "").takeIf { method == "POST" && !request.isNull("body") }
         val contentType = headers?.optString("Content-Type")?.takeIf { it.isNotBlank() } ?: "application/json"
         builder.method(method, body?.toRequestBody(contentType.toMediaTypeOrNull()))
         val client = base.newBuilder()
             .dns(PublicOnlyDns).followRedirects(false).followSslRedirects(false)
             .cookieJar(okhttp3.CookieJar.NO_COOKIES)
+            .retryOnConnectionFailure(!allowAuthorization)
+            .proxy(java.net.Proxy.NO_PROXY)
             .callTimeout(timeout, TimeUnit.MILLISECONDS).build()
         return try {
             client.newCall(builder.build()).execute().use { response ->

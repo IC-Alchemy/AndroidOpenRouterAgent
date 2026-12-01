@@ -238,6 +238,9 @@ internal class ProjectFileStore(private val root: File) {
         }
     }
 
+    // Same project containment and symlink checks as ordinary file reads.
+    internal fun documentFile(area: ProjectFileArea, path: String): File = regularFile(area, path)
+
     private fun regularFile(area: ProjectFileArea?, path: String): File =
         resolve(area, path).also { require(it.isFile) { "The file was not found." } }
 

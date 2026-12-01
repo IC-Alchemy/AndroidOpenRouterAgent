@@ -54,6 +54,7 @@ class AgentViewModel internal constructor(
     ) : this(application, textModerator, reportClient, OpenRouterAgentClient(), titler = ChatTitler())
 
     internal val files = OpenRouterFiles(application, client)
+    private val builtinTools = BuiltinPhoneTools(application)
     /** OpenAI's model list, for OpenAI models used directly with the user's own OpenAI key. */
     internal val openAi = OpenAiClient()
     /** OpenRouter's decision models, for the Decisions pane. */
@@ -1139,6 +1140,9 @@ class AgentViewModel internal constructor(
     private suspend fun executeAppAction(
         area: ProjectFileArea, gitHubAccess: GitHubAgentAccess?, name: String, args: JSONObject,
     ): JSONObject {
+        if (name in builtinAppActions) {
+            return withContext(Dispatchers.IO) { builtinTools.handle(area, files.store, name, args) }
+        }
         if (name in githubActions) {
             check(gitHubAccess != null && gitHubAccess.project == area.projectId) {
                 "GitHub tools are unavailable in this chat."

@@ -126,7 +126,7 @@ internal class ToolOutputBudget(
     }
 
     private val readOnlyAppTools = setOf("list_project_files", "read_project_file",
-        "github_list_files", "github_read_files")
+        "github_list_files", "github_read_files", "read_document", "memory_search")
 
     // Only recognize archive pointers written by this guard in this run.
     // An arbitrary tool result can contain misleading JSON and must be archived normally.

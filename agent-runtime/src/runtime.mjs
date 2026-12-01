@@ -6,6 +6,7 @@ import { withRunStatus } from './run-status.mjs';
 import { customTool, sdkParameters, skillLoader, webhookTarget } from './customization.mjs';
 import { streamObserver } from './stream-events.mjs';
 import { miniAppTools } from './local-tools.mjs';
+import { builtinTools, reservedBuiltinNames } from './builtin-tools.mjs';
 import { discardUnfinishedSubagents, subagentConfig, subagentType } from './subagent.mjs';
 import { fileInstructions, projectFileTools } from './project-files.mjs';
 import { resourceActionNames, resourceActionTools } from './resource-actions.mjs';
@@ -75,6 +76,7 @@ export function buildTools(options, events, signal, onWorkerUsage, meter = { sta
   if (options.miniApps && events?.local && options.modelDetails?.[options.model]?.tools !== false) {
     tools.push(...miniAppTools(events.local));
   }
+  if (options.modelDetails?.[options.model]?.tools !== false) tools.push(...builtinTools(options, events ?? {}));
   const seen = new Set(tools.map(t => t.config?.type));
   const subagentNames = new Set();
   for (const item of options.extraTools ?? []) {
@@ -94,7 +96,7 @@ export function buildTools(options, events, signal, onWorkerUsage, meter = { sta
   const hasBodyBuilder = options.appActions && events.fetcher && options.bodyBuilderModels?.length &&
     options.modelDetails?.[options.model]?.tools !== false;
   for (const spec of options.customTools ?? []) {
-    if (githubToolNames.includes(spec.name)) continue;
+    if (githubToolNames.includes(spec.name) || reservedBuiltinNames.includes(spec.name)) continue;
     // One bad saved tool is left out with a warning; it never stops the run.
     try {
       tools.push(customTool(spec, events, signal));

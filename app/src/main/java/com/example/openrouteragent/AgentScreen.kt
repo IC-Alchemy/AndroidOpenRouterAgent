@@ -671,13 +671,15 @@ fun OpenRouterAgentScreen(agent: AgentViewModel = viewModel()) {
         var answer by rememberSaveable(approval.decision) { mutableStateOf("") }
         AlertDialog(
             onDismissRequest = { agent.decideTool(false) },
-            title = { Text(if (approval.asksUser) approval.name else "Allow ${approval.name}?") },
+            title = { Text(if (approval.name == "ask_user" && approval.asksUser) "Question from the agent" else if (approval.asksUser) approval.name else "Allow ${approval.name}?") },
             text = {
                 Column(Modifier.heightIn(max = 350.dp).verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     if (approval.url.isNotBlank()) CopyableText(approval.url)
                     if (approval.savesSettings) Text("The change will be saved and available for future messages.")
-                    OutlinedSection(title = "Arguments") {
+                    if (approval.asksUser && approval.name == "ask_user") {
+                        Text(runCatching { org.json.JSONObject(approval.arguments).getString("question") }.getOrDefault(approval.arguments))
+                    } else OutlinedSection(title = "Arguments") {
                         CopyableText(approval.arguments, style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace))
                     }
                     if (approval.asksUser) EditField("Your answer", answer, { answer = it }, 3)
