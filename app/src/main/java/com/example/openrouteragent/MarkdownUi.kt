@@ -45,6 +45,9 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
+/** Opens a Markdown file from this chat's or project's folder when a reply links to it. Null where there is no file area. */
+internal val LocalOpenProjectFile = androidx.compose.runtime.staticCompositionLocalOf<((String) -> Unit)?> { null }
+
 private class MarkdownScope(
     val style: TextStyle,
     val color: Color,
@@ -71,6 +74,7 @@ internal fun MarkdownText(
     val blocks = remember(markdown) { parseMarkdown(markdown) }
     val colors = MaterialTheme.colorScheme
     val uriHandler = LocalUriHandler.current
+    val openProjectFile = LocalOpenProjectFile.current
     val inline = remember(colors.primary, colors.onSurface) {
         MarkdownInlineStyle(link = colors.primary, codeBackground = colors.onSurface.copy(alpha = 0.10f))
     }
@@ -79,7 +83,9 @@ internal fun MarkdownText(
         color = color.takeOrElse { style.color.takeOrElse { LocalContentColor.current } },
         inline = inline,
         keepSelection = keepSelectionOnReplacement,
-        openLink = { url -> runCatching { uriHandler.openUri(url) } },
+        openLink = { url ->
+            if (isProjectFileLink(url)) openProjectFile?.invoke(url) else runCatching { uriHandler.openUri(url) }
+        },
     )
     MarkdownBlocks(blocks, scope, modifier.fillMaxWidth())
 }

@@ -32,7 +32,11 @@ export function privateHost(hostname) {
   if (host.includes(':')) {
     const mapped = host.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/);
     if (mapped) return privateHost(mapped[1]);
-    return host === '::' || host === '::1' || /^f[cd]/.test(host) || /^fe[89ab]/.test(host) || host.startsWith('::ffff:');
+    // Also unspecified, loopback, unique-local, link-local, IPv4-compatible and mapped, and the tunnel prefixes that can
+    // wrap an IPv4 address (NAT64 64:ff9b::, 6to4 2002::, Teredo 2001:0::).
+    return host === '::' || host === '::1' || /^f[cd]/.test(host) || /^fe[89ab]/.test(host) || host.startsWith('::ffff:') ||
+      /^::[0-9a-f]{1,4}(:[0-9a-f]{1,4})?$/.test(host) || host.startsWith('64:ff9b:') || host.startsWith('2002:') ||
+      host.startsWith('2001:0:') || host.startsWith('2001::');
   }
   return !host.includes('.');
 }
@@ -166,8 +170,8 @@ export function htmlToText(html) {
     .replace(/<!--[\s\S]*?-->/g, ' ')
     .replace(/<\/?(p|div|br|li|tr|h[1-6]|section|article|table)\b[^>]*>/gi, '\n')
     .replace(/<[^>]*>/g, ' ')
-    .replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>')
-    .replace(/&quot;/g, '"').replace(/&#39;/g, "'")
+    .replace(/&nbsp;/g, ' ').replace(/&lt;/g, '<').replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&')
     .replace(/[ \t\f\v\r]+/g, ' ').replace(/ ?\n ?/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
 }
 
@@ -219,7 +223,7 @@ function narrowHint(parsed) {
 }
 
 function describeError(status, text, parsed, retryAfter) {
-  const oneLine = htmlToText(text).replace(/\s+/g, ' ').slice(0, 160);
+  const oneLine = htmlToText(text).replace(/[<>]/g, '').replace(/\s+/g, ' ').slice(0, 160);
   if (status === 429) return `Rate limited (429). ${retryAfter ? `Retry after ${retryAfter}. ` : ''}Wait before calling this tool again.`;
   if (status >= 500) return `The server failed (${status}). ${oneLine ? oneLine + ' ' : ''}Try again later; the request itself looks valid.`;
   if (status === 404) return `Not found (404). Check the value you passed.`;
@@ -271,13 +275,13 @@ const redactedMessage = (error) => String(error?.message ?? error).replace(/http
 /** Classifies a thrown fetch failure into one of the authoring-feedback categories with a next action. */
 export function classifyFailure(error, timedOut) {
   if (error?.kind === 'blocked') return { kind: 'blocked', message: String(error.message).replace(/^Blocked:\s*/, '') };
-  if (error?.kind === 'redirect') return { kind: '4xx', message: 'The server redirected, and redirects are not followed. Use the final URL as the endpoint.' };
+  if (error?.kind === 'redirect') return { kind: 'redirect', message: 'The server redirected, and redirects are not followed. Use the final URL as the endpoint.' };
   if (error?.kind === 'dns') return { kind: 'dns', message: 'The host name did not resolve. Check the host in the URL.' };
   if (error?.kind === 'timeout') return { kind: 'timeout', message: 'The request timed out. Narrow the query or try again later.' };
   if (error?.kind === 'network') return { kind: 'network', message: String(error.message) };
   if (timedOut) return { kind: 'timeout', message: 'The request timed out. Narrow the query or try again later.' };
   const text = String(error?.message ?? error);
-  if (/redirect/i.test(text)) return { kind: '4xx', message: 'The server redirected, and redirects are off for custom tools. Use the final URL as the endpoint.' };
+  if (/redirect/i.test(text)) return { kind: 'redirect', message: 'The server redirected, and redirects are off for custom tools. Use the final URL as the endpoint.' };
   if (/ENOTFOUND|getaddrinfo|dns|resolve/i.test(text)) return { kind: 'dns', message: 'The host name did not resolve. Check the host in the URL.' };
   if (/Failed to fetch|NetworkError|Load failed|cors/i.test(text)) {
     return { kind: 'cors', message: 'The request was blocked before a response arrived, which usually means the server sends no CORS headers. A longer timeout will not fix this; use an MCP server or adapter.' };
@@ -322,7 +326,11 @@ export async function runWebhook(spec, args, signal, fetcher, hooks = {}) {
       const retryable = method === 'GET' && (response.status === 429 || response.status >= 500) && attempt < MAX_RETRIES;
       if (retryable) {
         attempt++;
-        await sleep(Math.min(retryAfter != null ? retryAfter * 1000 : 500 * 2 ** attempt, 10_000));
+        await Promise.race([sleep(Math.min(retryAfter != null ? retryAfter * 1000 : 500 * 2 ** attempt, 10_000)),
+          new Promise((_, reject) => {
+            if (signal?.aborted) reject(signal.reason);
+            else signal?.addEventListener('abort', () => reject(signal.reason), { once: true });
+          })]);
         continue;
       }
       const elapsedMs = Date.now() - started;
@@ -336,6 +344,10 @@ export async function runWebhook(spec, args, signal, fetcher, hooks = {}) {
       if (spec.saveFiles && ((contentType && !textual(contentType)) || raw.text.length > budget)) {
         return { ok: true, ...base, file: { data: raw.data, mimeType: contentType, clipped: raw.clipped,
           preview: textual(contentType) || !contentType ? raw.text.slice(0, 400) : undefined } };
+      }
+      if (contentType && !textual(contentType)) {
+        return { ok: true, ...base, body: '', note: `A ${contentType} response of ${raw.bytes} bytes was not returned as text. ` +
+          'Turn on "Save files" for this tool to keep it as a workspace file.' };
       }
       const shaped = shapeBody(raw, contentType, budget, parsed);
       return { ok: true, ...base, body: shaped.text, ...(shaped.note && { note: shaped.note }) };

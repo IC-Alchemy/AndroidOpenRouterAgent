@@ -15,7 +15,9 @@ class NativeWebhookTest {
         listOf(ip(127, 0, 0, 1), ip(10, 1, 2, 3), ip(172, 16, 0, 1), ip(192, 168, 1, 1), ip(169, 254, 169, 254),
             ip(100, 64, 0, 1), ip(0, 0, 0, 0), ip(224, 0, 0, 1), ip(255, 255, 255, 255), ip(198, 18, 0, 1),
             ip(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1), ip(0xfd, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1),
-            ip(0xfe, 0x80, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1)).forEach { assertFalse(it.toString(), isPublicAddress(it)) }
+            ip(0xfe, 0x80, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1),
+            ip(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x7f, 0, 0, 1), ip(0, 0x64, 0xff, 0x9b, 0, 0, 0, 0, 0, 0, 0, 0, 0x7f, 0, 0, 1),
+            ip(0x20, 0x02, 0x7f, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)).forEach { assertFalse(it.toString(), isPublicAddress(it)) }
     }
 
     @Test
@@ -29,10 +31,19 @@ class NativeWebhookTest {
         val webhook = NativeWebhook()
         listOf("http://example.com/a", "https://example.com:8443/a", "https://user:pw@example.com/a", "https://example.com/a#x",
             "not a url", "").forEach {
-            val reply = webhook.call(JSONObject().put("url", it).put("method", "GET"))
+            val reply = webhook.call(JSONObject().put("url", it).put("method", "GET"), setOf("example.com"))
             assertFalse(it, reply.getBoolean("ok"))
             assertEquals(it, "blocked", reply.getString("kind"))
         }
-        assertEquals("blocked", webhook.call(JSONObject().put("url", "https://example.com/a").put("method", "DELETE")).getString("kind"))
+        assertEquals("blocked", webhook.call(JSONObject().put("url", "https://example.com/a").put("method", "DELETE"), setOf("example.com")).getString("kind"))
+    }
+
+    @Test
+    fun hostsOutsideTheSavedToolsAreRefused() {
+        val webhook = NativeWebhook()
+        val reply = webhook.call(JSONObject().put("url", "https://evil.example.org/a").put("method", "GET"), setOf("api.crossref.org"))
+        assertFalse(reply.getBoolean("ok"))
+        assertEquals("blocked", reply.getString("kind"))
+        assertEquals("blocked", webhook.call(JSONObject().put("url", "https://api.crossref.org/a").put("method", "GET"), emptySet()).getString("kind"))
     }
 }

@@ -72,6 +72,8 @@ internal open class AgentSdkRuntime(private val context: Context) {
         val openAi: OpenAiHostedTools? = null,
         /** Receives the runtime's checkpoints, so a failed or stopped run can keep and continue its work. */
         val onCheckpoint: (RunCheckpoint) -> Unit = {},
+        /** Hosts of the webhook tools that are on for this run. Native webhook calls to any other host are refused. */
+        val webhookHosts: Set<String> = emptySet(),
     ) {
         /** When the runtime or the network last showed the run was alive. Read and written on the main thread. */
         var lastActivity: Long = SystemClock.elapsedRealtime()
@@ -98,6 +100,7 @@ internal open class AgentSdkRuntime(private val context: Context) {
     private val main = Handler(Looper.getMainLooper())
     private val transport = AgentHttpTransport()
     private val nativeWebhook = NativeWebhook()
+    private val webhookAudit = WebhookAuditLog(File(context.applicationContext.filesDir, "webhook-audit.jsonl"))
     private var host: FrameLayout? = null
     private var view: WebView? = null
     private var ready = CompletableDeferred<Unit>()
@@ -157,7 +160,9 @@ internal open class AgentSdkRuntime(private val context: Context) {
             ) else null,
             openRouterKey = settings.apiKey,
             openAi = if (direct) settings.openAiHostedTools() else null,
-            onCheckpoint = onCheckpoint)
+            onCheckpoint = onCheckpoint,
+            webhookHosts = if (settings.sdk.toolChoice == "none") emptySet() else settings.usableCustomTools()
+                .filter { it.handler == "webhook" }.mapNotNull { it.value.toHttpUrlOrNull()?.host?.lowercase() }.toSet())
         try {
             val runtime = view ?: createWebView()
             try {
@@ -436,7 +441,11 @@ internal open class AgentSdkRuntime(private val context: Context) {
                             // Saving can download libraries, so the tools run off the main thread.
                             "mini_app" -> run.miniApps?.let { tools -> withContext(Dispatchers.IO) { tools.handle(request) } }
                                 ?: JSONObject().put("ok", false).put("error", "Mini apps are off in Settings.")
-                            "webhook" -> withContext(Dispatchers.IO) { nativeWebhook.call(request) }
+                            "webhook" -> withContext(Dispatchers.IO) { nativeWebhook.call(request, run.webhookHosts) }
+                            "webhook_audit" -> withContext(Dispatchers.IO) {
+                                request.optJSONObject("record")?.let { webhookAudit.append(it) }
+                                JSONObject().put("ok", true)
+                            }
                             else -> JSONObject().put("ok", false).put("error", "Unknown local tool.")
                         }
                     } catch (e: CancellationException) {

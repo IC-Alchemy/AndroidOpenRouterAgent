@@ -74,10 +74,12 @@ internal fun ProjectFilesDialog(
     writeText: suspend (path: String, text: String, previousText: String?) -> Unit,
     importFile: suspend (uri: Uri, directory: String) -> String,
     exportFile: suspend (path: String, uri: Uri) -> Unit,
-    upload: (suspend (path: String) -> WorkspaceFileRef)? = null
+    upload: (suspend (path: String) -> WorkspaceFileRef)? = null,
+    /** A file to open straight away, such as one a reply linked to. */
+    initialPath: String? = null,
 ) {
-    var directory by rememberSaveable { mutableStateOf("") }
-    var selectedPath by rememberSaveable { mutableStateOf<String?>(null) }
+    var directory by rememberSaveable { mutableStateOf(initialPath?.substringBeforeLast('/', "").orEmpty()) }
+    var selectedPath by rememberSaveable { mutableStateOf(initialPath) }
     var pendingImportDirectory by rememberSaveable { mutableStateOf<String?>(null) }
     var pendingExportPath by rememberSaveable { mutableStateOf<String?>(null) }
     var revision by remember { mutableIntStateOf(0) }

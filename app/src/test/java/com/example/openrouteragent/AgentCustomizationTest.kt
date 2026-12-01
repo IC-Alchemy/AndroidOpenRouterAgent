@@ -178,6 +178,23 @@ class AgentCustomizationTest {
     }
 
     @Test
+    fun dryRunSpellsOutTheRequestAndHintsPointToTheRightLayer() {
+        val get = CustomAgentTool(name = "by_doi", description = "Look up a DOI", handler = "webhook", method = "GET",
+            schema = """{"type":"object","properties":{"doi":{"type":"string"}}}""", value = "https://api.crossref.org/works/{doi+}")
+        val lines = webhookDryRun(get).lines()
+        assertEquals("GET https://api.crossref.org/works/<doi>", lines[0])
+        assertEquals("Body: none", lines[2])
+        assertTrue(lines[3].startsWith("Limits: 15 s, reply cut at 20,000"))
+        val post = get.copy(method = "POST", schema = """{"type":"object","properties":{"doi":{"type":"string"},"note":{"type":"string"}}}""")
+        assertEquals("Body: JSON with note", webhookDryRun(post).lines()[2])
+        assertNull(capabilityHint(get))
+        assertTrue(capabilityHint(get.copy(description = "Needs my API key"))!!.contains("MCP"))
+        assertTrue(capabilityHint(get.copy(description = "Convert units for a dilution"))!!.contains("mini app"))
+        assertTrue(capabilityHint(get.copy(description = "Remember the history of lookups"))!!.contains("mini app"))
+        assertTrue(capabilityHint(get.copy(handler = "template", description = "Follow this procedure"))!!.contains("skill"))
+    }
+
+    @Test
     fun olderToolRecordsAreMigratedOnLoad() {
         val legacy = CustomAgentTool(name = "hook", description = "Hook", handler = " HTTP ", value = " https://example.com/hook ")
         val migrated = legacy.migrated()

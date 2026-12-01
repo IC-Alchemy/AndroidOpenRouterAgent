@@ -427,6 +427,9 @@ internal fun CustomizationSheet(
                             { tool = currentTool.copy(description = it); error = null },
                             2,
                         )
+                        capabilityHint(currentTool)?.let {
+                            Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
                         ChoiceStrip(
                             listOf("template" to "Template", "ask" to "Ask me", "webhook" to "Webhook"),
                             currentTool.handler,
@@ -445,7 +448,7 @@ internal fun CustomizationSheet(
                                     currentTool.value,
                                     { tool = currentTool.copy(value = it); error = null },
                                     hint = "The agent asks before sending anything here. Write {name} where a value goes, " +
-                                        "for example https://api.crossref.org/works/{doi+}. The server must allow requests from the app (CORS).",
+                                        "for example https://api.crossref.org/works/{doi+}.",
                                 )
                                 val missing = webhookParams(currentTool.value).filter {
                                     !currentTool.schema.contains("\"$it\"")
@@ -491,7 +494,7 @@ internal fun CustomizationSheet(
                                         tool = currentTool.copy(saveFiles = it)
                                     }
                                     Text(
-                                        "Preview: ${webhookPreview(currentTool)}",
+                                        "Dry run\n${webhookDryRun(currentTool)}",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )

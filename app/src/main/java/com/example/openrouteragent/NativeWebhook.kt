@@ -26,10 +26,15 @@ import java.util.concurrent.TimeUnit
  * - Redirects are returned to the runtime as 3xx results and not followed.
  */
 internal class NativeWebhook(private val base: OkHttpClient = OkHttpClient()) {
-    fun call(request: JSONObject): JSONObject {
+    /**
+     * [allowedHosts] are the hosts of the webhook tools saved and switched on for this run. A request to any other host
+     * is refused, so a compromised runtime still cannot send a call to a place the user never saved.
+     */
+    fun call(request: JSONObject, allowedHosts: Set<String>): JSONObject {
         val url = request.optString("url").toHttpUrlOrNull()
         if (url == null || !url.isHttps || url.port != 443 || url.username.isNotEmpty() || url.password.isNotEmpty() ||
             url.fragment != null) return failure("blocked", "Only plain HTTPS URLs on port 443 can be called.")
+        if (url.host.lowercase() !in allowedHosts) return failure("blocked", "This host is not one of your saved tools' hosts.")
         val method = request.optString("method", "POST").uppercase()
         if (method != "GET" && method != "POST") return failure("blocked", "Only GET and POST are allowed.")
         val timeout = request.optLong("timeoutMs", 15_000).coerceIn(1_000, 60_000)
@@ -98,7 +103,12 @@ internal fun isPublicAddress(address: InetAddress): Boolean {
     return when (bytes.size) {
         4 -> !(bytes[0] == 0 || bytes[0] >= 240 || (bytes[0] == 100 && bytes[1] in 64..127) ||
             (bytes[0] == 192 && bytes[1] == 0 && bytes[2] == 0) || (bytes[0] == 198 && bytes[1] in 18..19))
-        16 -> !((bytes[0] and 0xfe) == 0xfc || (bytes[0] == 0xfe && (bytes[1] and 0xc0) == 0x80))
+        // Unique-local and link-local, IPv4-compatible (::a.b.c.d), and the tunnel prefixes that wrap an IPv4 address:
+        // NAT64 64:ff9b::/96, 6to4 2002::/16 and Teredo 2001:0::/32.
+        16 -> !((bytes[0] and 0xfe) == 0xfc || (bytes[0] == 0xfe && (bytes[1] and 0xc0) == 0x80) ||
+            bytes.take(12).all { it == 0 } ||
+            (bytes[0] == 0x00 && bytes[1] == 0x64 && bytes[2] == 0xff && bytes[3] == 0x9b) ||
+            (bytes[0] == 0x20 && bytes[1] == 0x02) || (bytes[0] == 0x20 && bytes[1] == 0x01 && bytes[2] == 0 && bytes[3] == 0))
         else -> false
     }
 }

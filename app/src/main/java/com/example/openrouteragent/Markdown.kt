@@ -322,6 +322,11 @@ internal data class MarkdownInlineStyle(val link: Color, val codeBackground: Col
 internal const val MARKDOWN_URL_TAG = "markdown-url"
 
 private val OPENABLE_URL = Regex("""^(?:https?://|mailto:|tel:)\S+$""", RegexOption.IGNORE_CASE)
+
+/** A link to a Markdown file in the chat's or project's folder, such as outputs/report.md. No scheme, no leading slash. */
+internal val PROJECT_FILE_LINK = Regex("""^(?![A-Za-z][A-Za-z0-9+.-]*:)[^\s<>"\\/][^\s<>"\\]{0,253}\.(?:md|markdown)$""", RegexOption.IGNORE_CASE)
+
+internal fun isProjectFileLink(url: String): Boolean = PROJECT_FILE_LINK.matches(url) && url.split('/').none { it.isEmpty() || it == ".." || it == "." }
 private val BARE_URL = Regex("""https?://[^\s<>"]+""", RegexOption.IGNORE_CASE)
 private val HTML_BREAK = Regex("""<br\s*/?>""", RegexOption.IGNORE_CASE)
 private const val PUNCTUATION = "!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~"
@@ -425,7 +430,7 @@ private class InlineWriter(private val out: AnnotatedString.Builder, private val
     }
 
     private fun writeLink(url: String, label: () -> Unit) {
-        val openable = OPENABLE_URL.matches(url)
+        val openable = OPENABLE_URL.matches(url) || isProjectFileLink(url)
         if (openable) out.pushStringAnnotation(MARKDOWN_URL_TAG, url)
         out.pushStyle(SpanStyle(color = style.link, textDecoration = if (openable) TextDecoration.Underline else null))
         label()

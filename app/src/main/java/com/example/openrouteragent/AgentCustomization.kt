@@ -234,6 +234,49 @@ internal fun SavedAgentSkill.savedChecks(): List<String> = listOf(
     else "Warning: saved but not enabled, so it will not be used until turned on",
 )
 
+/**
+ * The exact request a webhook tool will make, as plain lines, so it can be read before the first live call. Values the
+ * model supplies are shown as <name>. The agent still asks before every call.
+ */
+internal fun webhookDryRun(tool: CustomAgentTool): String {
+    val params = webhookParams(tool.value).toSet()
+    val properties = runCatching { JSONObject(tool.schema).optJSONObject("properties")?.keys()?.asSequence()?.toList() }
+        .getOrNull().orEmpty()
+    val bodyFields = properties.filter { it !in params }
+    return listOf(
+        webhookPreview(tool),
+        "Headers: Accept" + if (tool.method == "POST") ", Content-Type: application/json" else "",
+        "Body: " + when {
+            tool.method == "GET" -> "none"
+            bodyFields.isEmpty() -> "empty JSON object"
+            else -> "JSON with ${bodyFields.joinToString()}"
+        },
+        "Limits: ${tool.timeoutSeconds} s, reply cut at ${"%,d".format(tool.budget)} characters" +
+            if (tool.saveFiles) ", larger or binary replies saved to a file you approve" else ", 2 MB read",
+        "Sent: no cookies, no credentials, no redirects. You approve each call.",
+    ).joinToString("\n")
+}
+
+/**
+ * A nudge when a tool is aimed at something a custom tool cannot do well, so the author finds the right layer early.
+ * Returns null when nothing looks off. This is a hint, never a block.
+ */
+internal fun capabilityHint(tool: CustomAgentTool): String? {
+    val text = "${tool.name} ${tool.description}".lowercase()
+    fun has(vararg words: String) = words.any { Regex("\\b" + Regex.escape(it)).containsMatchIn(text) }
+    return when {
+        has("api key", "apikey", "token", "oauth", "bearer", "log in", "login", "password", "credential") ->
+            "A tool can't hold keys or logins. Use an MCP server for a service that needs them."
+        has("calculate", "compute", "convert", "dilution", "average", "sum of", "percent", "unit") && tool.handler != "ask" ->
+            "A tool can't do arithmetic. Ask for a mini app that computes it."
+        has("remember", "save to", "store ", "database", "history of", "keep track") ->
+            "Keeping data between runs needs a mini app, not a tool."
+        tool.handler == "template" && has("procedure", "workflow", "step by step", "whenever", "style guide", "checklist") ->
+            "A repeatable procedure usually works better as a skill."
+        else -> null
+    }
+}
+
 /** A custom tool that is on but can't run, and why. */
 internal data class SkippedTool(val name: String, val reason: String)
 

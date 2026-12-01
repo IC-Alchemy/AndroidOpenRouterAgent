@@ -256,3 +256,19 @@ test('native fetcher rejects when the run is cancelled', async () => {
   queueMicrotask(() => controller.abort(new Error('stopped')));
   await assert.rejects(pending, /stopped/);
 });
+
+test('review fixes: entity order, IPv4-compatible IPv6 hosts, binary without saveFiles, abortable retry wait', async () => {
+  assert.equal(htmlToText('<p>&amp;lt;b&amp;gt;</p>'), '&lt;b&gt;');
+  for (const host of ['https://[::7f00:1]/a', 'https://[64:ff9b::7f00:1]/a', 'https://[2002:7f00:1::]/a']) {
+    assert.throws(() => parseUrlTemplate(host), /public host/, host);
+  }
+  const binary = await runWebhook(spec('https://example.com/f', { method: 'GET' }), {}, undefined,
+    async () => new Response(new Uint8Array([0x25, 0x50, 0xff]), { headers: { 'content-type': 'application/pdf' } }));
+  assert.equal(binary.body, '');
+  assert.match(binary.note, /Save files/);
+  const controller = new AbortController();
+  const slow = runWebhook(spec(crossref, { method: 'GET' }), { doi: '10.1/x' }, controller.signal,
+    async () => new Response('x', { status: 503, headers: { 'retry-after': '9' } }), { sleep: () => new Promise(() => {}) });
+  queueMicrotask(() => setTimeout(() => controller.abort(new Error('stopped')), 5));
+  await assert.rejects(slow, /stopped/);
+});

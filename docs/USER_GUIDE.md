@@ -200,7 +200,7 @@ Touch and hold to select text in chat messages, tool output, file previews, or t
 
 ## Customize your agent
 
-Open **Settings → Tools → Save and open custom tools & skills**. **Tools** registers validated SDK functions with a JSON object schema. Supported handlers are templates, questions answered in the app, and HTTPS JSON webhooks. Webhooks ask for approval before a request and publish a live progress event. They need a CORS-enabled endpoint. Tool results become part of the agent conversation.
+Open **Settings → Tools → Save and open custom tools & skills**. **Tools** registers validated SDK functions with a JSON object schema. Supported handlers are templates, questions answered in the app, and HTTPS JSON webhooks. Webhooks ask for approval before a request and publish a live progress event. Calls are sent from Android, so the server does not need CORS. Write `{name}` in the URL path or query to let the agent fill in a value; see [docs/handlers/webhook.md](handlers/webhook.md). Tool results become part of the agent conversation.
 
 **Skills & app guide** saves text instructions with a name and description. Import or export the Markdown `SKILL.md` form. The import uses the name, description, and Markdown body, and opens the skill disabled for review. A tool-capable model sees enabled skills by name and description and can load their full text on demand. Pin a skill to include its instructions on each run. The built-in app guide is readable offline.
 
