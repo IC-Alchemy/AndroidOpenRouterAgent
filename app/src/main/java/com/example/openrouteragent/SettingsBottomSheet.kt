@@ -31,24 +31,30 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
@@ -148,6 +154,56 @@ internal fun SettingsBottomSheet(
         allowedDomainsCsv = allowedDomains, systemInstructions = instructions, mcpUrl = mcpUrl.trim(),
         mcpToken = mcpToken, extraToolsJson = toolsJson)
 
+    // Keys and addresses save on their own a moment after a paste or the last keystroke, without Save settings.
+    // Only fields that look complete save this way, so a half-typed key never replaces a working one.
+    var savedFields by remember { mutableStateOf(ConnectionFields.of(initialConfig)) }
+    var pasted by remember { mutableStateOf(false) }
+    var autoSaveNote by remember { mutableStateOf<String?>(null) }
+    var autoSaveError by remember { mutableStateOf(false) }
+    val edited = ConnectionFields(apiKey, openAiKey, modelProviders, mcpUrl, mcpToken)
+    LaunchedEffect(edited) {
+        val next = autoSaveFields(savedFields, edited) ?: return@LaunchedEffect
+        // The provider editor already waited before it changed the list.
+        val onlyProviders = next.copy(modelProviders = savedFields.modelProviders) == savedFields
+        delay(if (pasted || onlyProviders) AUTO_SAVE_PASTE_DELAY_MS else AUTO_SAVE_DELAY_MS)
+        pasted = false
+        val before = savedFields
+        autoSaveNote = "Saving…"
+        autoSaveError = false
+        // Runs outside this effect, so a keystroke during the save doesn't cut it off halfway.
+        scope.launch {
+            try {
+                agent.saveConnectionSettings { current -> next.changesOnto(current, before) }
+                savedFields = next
+                if (next.apiKey != before.apiKey) signedIn = false
+                autoSaveNote = "Saved"
+                delay(AUTO_SAVE_NOTE_MS)
+                if (autoSaveNote == "Saved") autoSaveNote = null
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: IllegalStateException) {
+                autoSaveError = true
+                autoSaveNote = "Not saved while a reply is running. Tap Save settings once it finishes."
+            } catch (e: Exception) {
+                autoSaveError = true
+                autoSaveNote = next.modelProviders.fold(
+                    "Not saved: " + e.userMessage(next.apiKey).redact(next.openAiKey).redact(next.mcpToken),
+                ) { message, provider -> message.redact(provider.apiKey) }
+            }
+        }
+    }
+    // A key pasted just before Settings closes still saves.
+    val latestEdited by rememberUpdatedState(edited)
+    val latestSaved by rememberUpdatedState(savedFields)
+    DisposableEffect(Unit) {
+        onDispose {
+            val saved = latestSaved
+            autoSaveFields(saved, latestEdited)?.let { next ->
+                agent.saveConnectionSettingsInBackground { current -> next.changesOnto(current, saved) }
+            }
+        }
+    }
+
     fun save(then: (() -> Unit)? = null) {
         error = null
         val updated = try {
@@ -162,6 +218,7 @@ internal fun SettingsBottomSheet(
         scope.launch {
             try {
                 onSave(updated)
+                savedFields = ConnectionFields.of(updated)
                 onDismiss()
                 then?.invoke()
             } catch (e: CancellationException) {
@@ -208,7 +265,11 @@ internal fun SettingsBottomSheet(
                         OutlinedSection(title = "OpenRouter", highlighted = true) {
                             OutlinedTextField(
                                 value = apiKey,
-                                onValueChange = { apiKey = it; testResult = null; error = null },
+                                onValueChange = {
+                                    if (looksLikePaste(apiKey, it)) pasted = true
+                                    apiKey = if (pasted) cleanKey(it) else it
+                                    testResult = null; error = null
+                                },
                                 label = { Text("OpenRouter API key") },
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                                 singleLine = true,
@@ -262,10 +323,10 @@ internal fun SettingsBottomSheet(
                             }
                             agent.signInError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                             if (signedIn && apiKey.isNotBlank()) {
-                                Text("Signed in. OpenRouter created a key for this app. Tap Save to connect.",
+                                Text("Signed in. OpenRouter created a key for this app, and it saves on its own.",
                                     color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.bodySmall)
                             }
-                            if (initialConfig.apiKey.isNotBlank() && apiKey.trim() != initialConfig.apiKey) {
+                            if (savedFields.apiKey.isNotBlank() && cleanKey(apiKey) != savedFields.apiKey) {
                                 Text("Changing the key starts a new conversation.",
                                     style = MaterialTheme.typography.bodySmall)
                             }
@@ -277,7 +338,11 @@ internal fun SettingsBottomSheet(
                                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             OutlinedTextField(
                                 value = openAiKey,
-                                onValueChange = { openAiKey = it; openAiTestResult = null; error = null },
+                                onValueChange = {
+                                    if (looksLikePaste(openAiKey, it)) pasted = true
+                                    openAiKey = if (pasted) cleanKey(it) else it
+                                    openAiTestResult = null; error = null
+                                },
                                 label = { Text("OpenAI API key") },
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                                 singleLine = true,
@@ -439,11 +504,15 @@ internal fun SettingsBottomSheet(
                         }
 
                         OutlinedSection(title = "Remote MCP server") {
-                            CopyableOutlinedTextField(mcpUrl, { mcpUrl = it }, label = { Text("Remote MCP HTTPS endpoint") },
+                            CopyableOutlinedTextField(mcpUrl, { if (looksLikePaste(mcpUrl, it)) pasted = true; mcpUrl = it },
+                                label = { Text("Remote MCP HTTPS endpoint") },
                                 supportingText = { Text("The app asks before calling a remote tool.") },
                                 modifier = Modifier.fillMaxWidth(), singleLine = true)
                             if (mcpUrl.isNotBlank()) {
-                                OutlinedTextField(mcpToken, { mcpToken = it }, label = { Text("MCP bearer token (optional)") },
+                                OutlinedTextField(mcpToken, {
+                                    if (looksLikePaste(mcpToken, it)) pasted = true
+                                    mcpToken = if (pasted) cleanKey(it) else it
+                                }, label = { Text("MCP bearer token (optional)") },
                                     visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth(),
                                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                                     singleLine = true)
@@ -499,6 +568,11 @@ internal fun SettingsBottomSheet(
 
             HorizontalDivider()
             error?.let { CopyableText(it, Modifier.padding(top = 8.dp), color = MaterialTheme.colorScheme.error) }
+            autoSaveNote?.let {
+                Text(it, Modifier.padding(top = 8.dp).semantics { liveRegion = LiveRegionMode.Polite },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (autoSaveError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary)
+            }
             Row(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 12.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 OutlinedButton(onClick = onDismiss, enabled = !working, modifier = Modifier.weight(1f)) { Text("Cancel") }

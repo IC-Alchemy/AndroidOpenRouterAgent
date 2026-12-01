@@ -1511,7 +1511,30 @@ class AgentViewModel internal constructor(
     internal suspend fun fetchRemoteSkill(skill: RemoteSkillSummary): SavedAgentSkill =
         skillsDirectory.fetchSkill(skill)
 
-    suspend fun saveSettings(updated: AgentConfig) = settingsMutex.withLock {
+    suspend fun saveSettings(updated: AgentConfig) = settingsMutex.withLock { saveSettingsLocked(updated) }
+
+    /**
+     * Saves the key and address fields that [change] sets on top of the settings saved right now, so it never undoes
+     * another save. Settings calls this a moment after a key or a provider address is pasted or typed.
+     */
+    internal suspend fun saveConnectionSettings(change: (AgentConfig) -> AgentConfig) = settingsMutex.withLock {
+        saveSettingsLocked(change(config))
+    }
+
+    /** Saves connection settings after the Settings sheet has closed, so a key pasted just before closing is kept. */
+    internal fun saveConnectionSettingsInBackground(change: (AgentConfig) -> AgentConfig) {
+        viewModelScope.launch {
+            try {
+                saveConnectionSettings(change)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // Settings is closed, so there's nowhere to show this; the key stays as it was and Settings shows it.
+            }
+        }
+    }
+
+    private suspend fun saveSettingsLocked(updated: AgentConfig) {
         check(activePrompt == null && !isLoading && !isWorkingChat && !isExporting && !isModerating)
         updated.settingsError()?.let { throw IllegalArgumentException(it) }
         val clean = updated.copy(apiKey = updated.apiKey.trim(), openAiKey = updated.openAiKey.trim(),
