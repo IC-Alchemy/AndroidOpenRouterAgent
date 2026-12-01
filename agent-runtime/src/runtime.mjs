@@ -1,6 +1,7 @@
 import { OpenRouter, deserializeConversationState, serializeConversationState,
   hasToolCall, maxCost, maxTokensUsed, serverTool, stepCountIs, tool } from '@openrouter/agent';
 import { HTTPClient } from '@openrouter/sdk/lib/http';
+import { agentResourcesTool } from './introspection.mjs';
 import { withRunStatus } from './run-status.mjs';
 import { customTool, sdkParameters, skillLoader, webhookTarget } from './customization.mjs';
 import { streamObserver } from './stream-events.mjs';
@@ -112,6 +113,7 @@ export function buildTools(options, events, signal, onWorkerUsage, meter = { sta
       approval: events.approval && ((label, args, url) => events.approval(label, args, url, true)),
     }, signal)];
     tools.push(...local.filter(item => !names.has(item.function.name)));
+    if (!names.has('list_agent_resources')) tools.push(agentResourcesTool(options, tools));
   }
   return withRunStatus(tools, meter, options);
 }

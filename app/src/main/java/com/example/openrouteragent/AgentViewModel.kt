@@ -856,7 +856,10 @@ class AgentViewModel internal constructor(
             projectSandbox = area.projectId?.let { projectSandboxId(it, config) },
             attachments = attachments,
         )
-        val currentConfig = (if (noTools) config.withoutTools() else config).let { base ->
+        val brief = if (noTools) null else runCatching { files.store.preview(area, PROJECT_BRIEF_FILE).text }.getOrNull()
+        val currentConfig = (if (noTools) config.withoutTools() else config).let { briefed ->
+            if (brief.isNullOrBlank()) briefed else briefed.copy(systemInstructions = withProjectBrief(briefed.systemInstructions, brief))
+        }.let { base ->
             if (usedSkill == null) base else base.copy(systemInstructions = listOf(base.systemInstructions.trim(),
                 SlashCommands.skillInstructions(usedSkill, typedSkill?.argument
                     ?: prompt.takeUnless { it == SlashCommands.skillPrompt(usedSkill.name, "") }.orEmpty()))

@@ -6,7 +6,7 @@ import org.json.JSONObject
 
 internal data class ResourceChange(val config: AgentConfig, val result: JSONObject)
 
-internal val RESERVED_CUSTOM_TOOL_NAMES = setOf("shared", "task", "create_subagent", "create_custom_tool",
+internal val RESERVED_CUSTOM_TOOL_NAMES = setOf("shared", "task", "list_agent_resources", "create_subagent", "create_custom_tool",
     "create_skill", "enable_server_tool", DECISION_TOOL_NAME) + projectFileActions + githubActions
 
 internal fun prepareResourceAction(config: AgentConfig, name: String, args: JSONObject): ResourceChange {
@@ -57,6 +57,7 @@ private fun prepareCustomTool(config: AgentConfig, args: JSONObject): ResourceCh
     return ResourceChange(updated, resourceResult("custom_tool", name).put("saved", JSONObject()
         .put("name", tool.name).put("description", tool.description).put("schema", tool.schema)
         .put("handler", tool.handler).put("value", tool.value).put("enabled", tool.enabled).put("version", tool.version)
+        .put("checks", org.json.JSONArray(tool.savedChecks())).put("takesEffect", "on the next message")
         .apply { if (tool.handler == "webhook") put("method", tool.method).put("saveFiles", tool.saveFiles).put("params", org.json.JSONArray(webhookParams(tool.value))) }))
 }
 
@@ -71,7 +72,8 @@ private fun prepareSkill(config: AgentConfig, args: JSONObject): ResourceChange 
         body = args.requiredText("body", 36_000), pinned = pinned)
     skill.problem()?.let { throw IllegalArgumentException(it) }
     val updated = config.copy(savedSkills = config.savedSkills + skill)
-    return ResourceChange(updated, resourceResult("skill", name))
+    return ResourceChange(updated, resourceResult("skill", name).put("checks", org.json.JSONArray(skill.savedChecks()))
+        .put("takesEffect", "on the next message"))
 }
 
 private fun prepareServerTool(config: AgentConfig, args: JSONObject): ResourceChange {

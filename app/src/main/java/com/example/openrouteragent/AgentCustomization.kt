@@ -191,6 +191,49 @@ internal fun webhookPreview(tool: CustomAgentTool): String {
     return "${tool.method} $shown"
 }
 
+/**
+ * What was checked when a tool or skill was saved, one line each, for the reply to the model. Warnings start with
+ * "Warning:". These describe the saved record only; it takes effect on the next message.
+ */
+internal fun CustomAgentTool.savedChecks(): List<String> {
+    val checks = mutableListOf<String>()
+    val root = runCatching { JSONObject(schema) }.getOrNull()
+    val properties = root?.optJSONObject("properties")
+    val required = root?.optJSONArray("required")
+    val requiredNames = (0 until (required?.length() ?: 0)).map { required!!.getString(it) }
+    checks += "schema parses: ${properties?.length() ?: 0} field(s)" +
+        if (requiredNames.isEmpty()) "" else ", required: ${requiredNames.joinToString()}"
+    when (handler) {
+        "webhook" -> {
+            val params = webhookParams(value)
+            checks += "host allowed: ${value.substringAfter("://").substringBefore('/').substringBefore('?')}"
+            checks += "$method, ${params.size} URL parameter(s)${if (params.isEmpty()) "" else ": " + params.joinToString()}"
+            for (name in params) {
+                val pattern = properties?.optJSONObject(name)?.optString("pattern").orEmpty()
+                if (pattern.isEmpty()) continue
+                checks += if (runCatching { Regex(pattern) }.isSuccess) "pattern valid: $name" else
+                    "Warning: the pattern for $name is not a valid regular expression, so every call would be rejected."
+            }
+            if (method == "POST" && properties != null && params.size >= properties.length()) {
+                checks += "Warning: every field is in the URL, so the POST body will be empty. Consider GET."
+            }
+            if (method == "GET" && properties != null && properties.keys().asSequence().any { it !in params }) {
+                checks += "Warning: GET sends no body, so fields that are not in the URL are ignored."
+            }
+        }
+        "template" -> checks += "template uses ${templatePlaceholder.findAll(value).map { it.groupValues[1] }.distinct().count()} field(s)"
+        "ask" -> checks += "ask: the run will pause and show the arguments"
+    }
+    return checks
+}
+
+internal fun SavedAgentSkill.savedChecks(): List<String> = listOf(
+    "frontmatter valid: $name",
+    "${body.length} characters of instructions" + if (body.length > 12_000) " (long; consider splitting)" else "",
+    if (enabled) "enabled" + if (pinned) " and pinned to every run" else "; the model loads it on demand"
+    else "Warning: saved but not enabled, so it will not be used until turned on",
+)
+
 /** A custom tool that is on but can't run, and why. */
 internal data class SkippedTool(val name: String, val reason: String)
 

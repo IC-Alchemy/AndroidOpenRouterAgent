@@ -9,6 +9,10 @@ import java.io.OutputStream
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 
+internal data class LineWindow(val text: String, val startLine: Int, val endLine: Int, val totalLines: Int, val truncated: Boolean)
+
+internal const val LINE_READ_MAX_BYTES = 5L * 1000 * 1000
+
 internal data class ProjectFileEntry(val path: String, val isDirectory: Boolean, val sizeBytes: Long? = null)
 
 internal data class ProjectFileArea(val projectId: String?, val chatId: String) {
@@ -69,12 +73,65 @@ internal class ProjectFileStore(private val root: File) {
         require(oldText.isNotEmpty()) { "Include the exact text to replace." }
         val current = completeText(area, path)
         val offset = current.indexOf(oldText)
-        require(offset >= 0 && current.indexOf(oldText, offset + 1) < 0) {
-            "The original text must appear exactly once."
+        require(offset >= 0) { "The original text was not found. Read the file again and copy it exactly, or use startLine and endLine." }
+        val matches = generateSequence(offset) { previous -> current.indexOf(oldText, previous + 1).takeIf { it >= 0 } }.toList()
+        require(matches.size == 1) {
+            "The original text appears ${matches.size} times, at lines ${matches.take(6).joinToString { lineAt(current, it).toString() }}" +
+                (if (matches.size > 6) ", and more" else "") + ". Include more surrounding text, or use startLine and endLine."
         }
         val updated = current.replaceRange(offset, offset + oldText.length, newText)
         writeText(area, path, updated, current)
     }
+
+    /**
+     * Replaces lines [startLine]..[endLine] (1-based, inclusive) with [newText]. An empty [newText] deletes them, and
+     * endLine = startLine - 1 inserts before startLine without removing anything. [expected], when given, must equal the
+     * lines being replaced, which catches an edit made against a stale view of the file.
+     */
+    @Synchronized
+    fun editLines(area: ProjectFileArea, path: String, startLine: Int, endLine: Int, newText: String, expected: String? = null) {
+        val current = completeText(area, path)
+        val trailing = current.endsWith("\n")
+        val lines = if (current.isEmpty()) emptyList() else (if (trailing) current.dropLast(1) else current).split("\n")
+        require(startLine in 1..lines.size + 1 && endLine in startLine - 1..lines.size) {
+            "Lines must be within 1 to ${lines.size}. This file has ${lines.size} lines."
+        }
+        val removed = lines.subList(startLine - 1, endLine).joinToString("\n")
+        require(expected == null || expected.trimEnd('\n') == removed) {
+            "Lines $startLine to $endLine no longer match what you expected. Read the file again."
+        }
+        val inserted = if (newText.isEmpty()) emptyList() else newText.removeSuffix("\n").split("\n")
+        val result = lines.take(startLine - 1) + inserted + lines.drop(endLine)
+        val updated = result.joinToString("\n") + if (result.isNotEmpty() && (trailing || lines.isEmpty())) "\n" else ""
+        writeText(area, path, updated, current)
+    }
+
+    /** One window of a UTF-8 text file with numbered lines. Works on files too large to edit, up to [LINE_READ_MAX_BYTES]. */
+    @Synchronized
+    fun readLines(area: ProjectFileArea?, path: String, offset: Int, limit: Int): LineWindow {
+        val file = regularFile(area, path)
+        require(file.length() <= LINE_READ_MAX_BYTES) { "This file is larger than 5 MB. Use the hosted sandbox to read it." }
+        val first = offset.coerceAtLeast(1)
+        val wanted = limit.coerceIn(1, 2000)
+        val out = StringBuilder()
+        var total = 0
+        var last = first - 1
+        var cut = false
+        file.bufferedReader(Charsets.UTF_8).useLines { sequence ->
+            for (line in sequence) {
+                total++
+                if (total < first || total >= first + wanted || cut) continue
+                require('\u0000' !in line) { "This file is not UTF-8 text." }
+                val row = "%6d\t%s\n".format(total, line)
+                if (out.length + row.length > FILE_PREVIEW_LIMIT) { cut = true; continue }
+                out.append(row)
+                last = total
+            }
+        }
+        return LineWindow(out.toString(), first, last, total, truncated = cut || last < minOf(total, first + wanted - 1))
+    }
+
+    private fun lineAt(text: String, index: Int) = text.substring(0, index).count { it == '\n' } + 1
 
     @Synchronized
     fun importCopy(area: ProjectFileArea?, path: String, openSource: () -> InputStream): String {

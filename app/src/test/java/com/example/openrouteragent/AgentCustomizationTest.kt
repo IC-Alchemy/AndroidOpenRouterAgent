@@ -151,6 +151,33 @@ class AgentCustomizationTest {
     }
 
     @Test
+    fun projectBriefJoinsTheInstructionsAndIsShortened() {
+        assertEquals("Be brief.", withProjectBrief("Be brief.", null))
+        assertEquals("Be brief.", withProjectBrief("Be brief.", "  \n "))
+        val joined = withProjectBrief("Be brief.", "Done means tests pass.")
+        assertTrue(joined.startsWith("Be brief.\n\nProject brief"))
+        assertTrue(joined.endsWith("Done means tests pass."))
+        val long = withProjectBrief("", "x".repeat(PROJECT_BRIEF_MAX_CHARS + 500))
+        assertTrue(long.contains("[Brief shortened."))
+        assertTrue(long.length < PROJECT_BRIEF_MAX_CHARS + 300)
+    }
+
+    @Test
+    fun savedChecksDescribeTheRecordAndWarnAboutTraps() {
+        val schema = """{"type":"object","properties":{"doi":{"type":"string","pattern":"^10\\.\\d+/\\S+$"}},"required":["doi"]}"""
+        val hook = CustomAgentTool(name = "by_doi", description = "d", handler = "webhook", method = "GET", schema = schema,
+            value = "https://api.crossref.org/works/{doi+}")
+        val checks = hook.savedChecks()
+        assertTrue(checks.toString(), checks.any { it.startsWith("schema parses: 1 field(s), required: doi") })
+        assertTrue(checks.any { it == "host allowed: api.crossref.org" })
+        assertTrue(checks.any { it == "pattern valid: doi" })
+        assertTrue(hook.copy(method = "POST").savedChecks().any { it.startsWith("Warning: every field is in the URL") })
+        val broken = hook.copy(schema = schema.replace("^10", "(").replace("""\\d+""", """\\d+"""))
+        assertTrue(broken.savedChecks().any { it.startsWith("Warning: the pattern for doi") })
+        assertTrue(SavedAgentSkill("notes", "d", "body", enabled = false).savedChecks().any { it.startsWith("Warning: saved but not enabled") })
+    }
+
+    @Test
     fun olderToolRecordsAreMigratedOnLoad() {
         val legacy = CustomAgentTool(name = "hook", description = "Hook", handler = " HTTP ", value = " https://example.com/hook ")
         val migrated = legacy.migrated()

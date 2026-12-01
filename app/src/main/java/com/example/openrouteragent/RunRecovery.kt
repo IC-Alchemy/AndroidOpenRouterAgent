@@ -98,6 +98,19 @@ internal const val LONG_TASK_GUIDANCE =
         "asked to continue after a stop, read PROGRESS.md and your files and carry on from the next step instead of " +
         "starting over."
 
+/** The file in a project or chat folder that every run reads first: constraints, glossary, definition of done. */
+internal const val PROJECT_BRIEF_FILE = "project-brief.md"
+internal const val PROJECT_BRIEF_MAX_CHARS = 8_000
+
+/** Adds the project brief to the instructions, shortened to [PROJECT_BRIEF_MAX_CHARS]. A blank brief changes nothing. */
+internal fun withProjectBrief(instructions: String, brief: String?): String {
+    val text = brief?.trim().orEmpty()
+    if (text.isEmpty()) return instructions
+    val shown = if (text.length > PROJECT_BRIEF_MAX_CHARS) text.take(PROJECT_BRIEF_MAX_CHARS) + "\n[Brief shortened. Read $PROJECT_BRIEF_FILE for the rest.]" else text
+    return listOf(instructions.trim(), "Project brief, written by the user in $PROJECT_BRIEF_FILE. Follow it for this project:\n$shown")
+        .filter(String::isNotBlank).joinToString("\n\n")
+}
+
 internal fun runInstructions(config: AgentConfig): String =
     if (config.agentToolsEnabled()) listOf(config.systemInstructions.trim(), LONG_TASK_GUIDANCE)
         .filter(String::isNotBlank).joinToString("\n\n")
