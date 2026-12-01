@@ -94,4 +94,42 @@ class ToolOutputBudgetTest {
         assertEquals("c", after.getJSONObject(1).getString("tool_call_id"))
         assertTrue(after.getJSONObject(1).getString("content").contains("output truncated"))
     }
+
+    @Test fun appResultIsBoundedBeforeSdkAndOriginalIsArchived() = runBlocking {
+        val guard = ToolOutputBudget()
+        val original = JSONObject().put("files", JSONArray().put(JSONObject()
+            .put("path", "a.kt").put("text", "\"\\\n".repeat(140_000))))
+        val saved = mutableMapOf<String, String>()
+        val bounded = guard.ingestAppResult("github_read_files", "run:1", original) { path, text -> saved[path] = text }
+        assertTrue(bounded.getBoolean("truncated"))
+        assertEquals(original.toString(), saved[bounded.getString("contextArchive")])
+        assertTrue(estimateTextTokens(JSONObject.quote(bounded.toString())) <= 8_000)
+        // The envelope is replayed as the tool result, then cleared to the original
+        // archive rather than an archive of the already truncated preview.
+        val items = JSONArray().put(call("one")).put(result("one", bounded.toString()))
+            .put(user("later".repeat(60_000)))
+        val prepared = guard.prepare(body(items), 128_000, 8_000) { path, text -> saved[path] = text }
+        assertEquals(1, saved.size)
+        val cleared = JSONObject(prepared.body).getJSONArray("input").getJSONObject(1).getString("output")
+        assertTrue(cleared.contains(bounded.getString("contextArchive")))
+    }
+
+    @Test fun smallReadsAndMutationReceiptsAreUnchanged() = runBlocking {
+        val guard = ToolOutputBudget()
+        val small = JSONObject().put("text", "hello")
+        val mutation = JSONObject().put("text", "x".repeat(60_000))
+        assertSame(small, guard.ingestAppResult("read_project_file", "r", small) { _, _ -> fail("unexpected archive") })
+        assertSame(mutation, guard.ingestAppResult("github_publish", "w", mutation) { _, _ -> fail("unexpected archive") })
+    }
+
+    @Test fun failedIngestionArchiveDoesNotReturnTruncatedData() = runBlocking {
+        val guard = ToolOutputBudget()
+        val original = JSONObject().put("text", "abc".repeat(20_000))
+        try {
+            guard.ingestAppResult("read_project_file", "r", original) { _, _ -> error("disk full") }
+            fail("Archive must succeed first")
+        } catch (error: IllegalStateException) {
+            assertEquals("disk full", error.message)
+        }
+    }
 }

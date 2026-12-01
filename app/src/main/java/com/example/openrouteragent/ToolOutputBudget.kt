@@ -16,6 +16,7 @@ internal class ToolOutputBudget(
     private data class Result(val index: Int, val field: String, val id: String, val tool: String, val text: String)
     private data class Pairing(val results: List<Result>, val pendingFrom: Int)
     private val archived = mutableSetOf<String>()
+    private val ingestedEnvelopes = mutableMapOf<String, String>()
 
     private fun id(item: JSONObject, vararg fields: String): String =
         fields.asSequence().map { item.optString(it) }.firstOrNull { it.isNotBlank() }.orEmpty()
@@ -81,15 +82,56 @@ internal class ToolOutputBudget(
         return if (tail) text.takeLast(low) else text.take(low)
     }
 
-    private fun preview(text: String, path: String): String {
+    private fun preview(text: String, path: String, budget: Int = ingestCap): String {
         val lines = text.split('\n')
-        val head = fit(lines.take(20).joinToString("\n"), (ingestCap - 256) / 2, false)
-        val tail = fit(lines.takeLast(20).joinToString("\n"), (ingestCap - 256) / 2, true)
+        val head = fit(lines.take(20).joinToString("\n"), (budget - 256).coerceAtLeast(0) / 2, false)
+        val tail = fit(lines.takeLast(20).joinToString("\n"), (budget - 256).coerceAtLeast(0) / 2, true)
         val omitted = (estimateTextTokens(text) - estimateTextTokens(head) - estimateTextTokens(tail)).coerceAtLeast(0)
         return "$head\n...\n$tail\n[output truncated: approximately $omitted tokens omitted. " +
             "Full output saved to $path. Use read_project_file with offset=1, limit=2000 for character pages; " +
             "follow nextOffset to recover more.]"
     }
+
+    /**
+     * Bound Android read-only tool replies before they enter the SDK. Keep the
+     * reply an object. Mutation receipts are excluded: a storage failure must not
+     * turn a successful mutation into a tool error that could cause a retry.
+     */
+    suspend fun ingestAppResult(
+        tool: String,
+        requestId: String,
+        value: JSONObject,
+        save: suspend (String, String) -> Unit,
+    ): JSONObject {
+        if (tool !in readOnlyAppTools) return value
+        val text = value.toString()
+        if (estimateTextTokens(JSONObject.quote(text)) <= ingestCap) return value
+        val path = archive(Result(0, "output", requestId, tool, text), save)
+        // Account for JSON escaping in both the tool result and its serialized
+        // request representation. The pointer stays outside the shortened preview.
+        var previewBudget = ingestCap
+        var sample = preview(text, path)
+        val envelope = JSONObject().put("contextArchive", path).put("truncated", true)
+            .put("originalEstimatedTokens", estimateTextTokens(text))
+            .put("notice", "Full output archived. Read with read_project_file, offset=1, limit=2000; follow nextOffset.")
+            .put("preview", sample)
+        while (estimateTextTokens(JSONObject.quote(envelope.toString())) > ingestCap && previewBudget > 256) {
+            previewBudget = (previewBudget * 0.75).toInt().coerceAtLeast(256)
+            sample = preview(text, path, previewBudget)
+            envelope.put("preview", sample)
+        }
+        check(estimateTextTokens(JSONObject.quote(envelope.toString())) <= ingestCap)
+        ingestedEnvelopes[path] = digest(envelope.toString())
+        return envelope
+    }
+
+    private val readOnlyAppTools = setOf("list_project_files", "read_project_file",
+        "github_list_files", "github_read_files")
+
+    // Only recognize archive pointers written by this guard in this run.
+    // An arbitrary tool result can contain misleading JSON and must be archived normally.
+    private fun existingArchive(text: String): String? =
+        runCatching { JSONObject(text).optString("contextArchive") }.getOrNull()?.takeIf { ingestedEnvelopes[it] == digest(text) }
 
     /** Keeps item positions and identifiers. Distillation protects the newest grace
      * zone and unfinished parallel tool groups. Archive failure aborts preparation. */
@@ -107,10 +149,17 @@ internal class ToolOutputBudget(
             val pairs = pairing(items)
             val paths = mutableMapOf<Int, String>()
             for (result in pairs.results) {
-                if (estimateTextTokens(result.text) <= ingestCap) continue
+                if (estimateTextTokens(JSONObject.quote(result.text)) <= ingestCap) continue
                 val path = archive(result, save)
                 paths[result.index] = path
-                items.getJSONObject(result.index).put(result.field, preview(result.text, path))
+                var budget = ingestCap
+                var sample = preview(result.text, path, budget)
+                while (estimateTextTokens(JSONObject.quote(sample)) > ingestCap && budget > 256) {
+                    budget = (budget * 0.75).toInt().coerceAtLeast(256)
+                    sample = preview(result.text, path, budget)
+                }
+                check(estimateTextTokens(JSONObject.quote(sample)) <= ingestCap)
+                items.getJSONObject(result.index).put(result.field, sample)
                 capped++
             }
             val snapshot = measureContext(root.toString(), window, output)
@@ -128,7 +177,7 @@ internal class ToolOutputBudget(
                 val item = items.getJSONObject(result.index)
                 val live = item.getString(result.field)
                 if (estimateTextTokens(live) <= clearAbove) continue
-                val path = paths[result.index] ?: archive(result, save)
+                val path = paths[result.index] ?: existingArchive(result.text) ?: archive(result, save)
                 val stub = "[tool result cleared to free context: " + result.tool.take(80).ifBlank { "tool" } +
                     ", approximately " + estimateTextTokens(result.text) + " tokens. Original result saved to $path. " +
                     "Use read_project_file with offset=1, limit=2000; follow nextOffset.]"
