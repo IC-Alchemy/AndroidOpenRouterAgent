@@ -1,7 +1,7 @@
 import { tool } from '@openrouter/agent';
 import { z } from 'zod';
 
-export const builtinNames = ['ask_user', 'read_document', 'memory_write', 'memory_search', 'http_request', 'notify'];
+export const builtinNames = ['ask_user', 'read_document', 'memory_write', 'memory_search', 'http_request', 'notify', 'view_image', 'share_out', 'calendar'];
 export const reservedBuiltinNames = [...builtinNames, 'view_image', 'render_screenshot', 'schedule_run', 'share_out', 'calendar'];
 
 export function builtinTools(options, events) {
@@ -14,6 +14,9 @@ export function builtinTools(options, events) {
     async args => { const answer = await events.ask('ask_user', args); return { answer: answer ?? null, skipped: answer == null }; });
   if (!options.appActions || !events.appAction) return result;
   const action = (name, args) => events.appAction(name, args);
+  if (options.modelDetails?.[options.model]?.input?.includes('image')) add('view_image',
+    'Inspect an image in the current device project folder (or a saved chat image by its stored filename). Returns actual image input to the model, not base64 text. Hosted sandbox files must first be copied to the device.',
+    z.object({ path: z.string().min(1).max(255) }), args => action('view_image', args));
   add('read_document', 'Extract text from a device project PDF (Android 15+) or UTF-8 document. For PDFs use one-based page and limit; for text use character offsets. Scans may have no text.',
     z.object({ path: z.string().min(1).max(255), offset: z.int().min(1).optional(), limit: z.int().min(1).max(20).optional() }),
     args => action('read_document', args));
@@ -37,6 +40,11 @@ export function builtinTools(options, events) {
         const headers = Object.fromEntries(Object.entries(args.headers ?? {}).map(([k,v]) => [k, k.toLowerCase() === 'authorization' ? '[redacted]' : v]));
         return approved('http_request', args, args.url, { ...args, headers });
       });
+    add('share_out', 'Open Android’s share chooser for one project file. The user chooses the destination; opening the chooser is not confirmation of delivery.',
+      z.object({ path: z.string().min(1).max(255) }), args => approved('share_out', args, ''));
+    add('calendar', 'Open Android’s calendar editor to create one event; the user must save it. Start and end are Unix epoch milliseconds. Calendar reading is not supported yet.',
+      z.object({ title: z.string().min(1).max(200), startMs: z.int().positive(), endMs: z.int().positive(), description: z.string().max(2000).optional() }),
+      args => approved('calendar', args, ''));
     add('notify', 'Ask permission to post a local Android notification with a title and message.',
       z.object({ title: z.string().min(1).max(100), message: z.string().min(1).max(1000) }),
       args => approved('notify', args, ''));

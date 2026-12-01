@@ -121,8 +121,14 @@ internal fun measureContext(body: String, window: Int?, configuredOutput: Int?):
     val output = sequenceOf("max_output_tokens", "max_completion_tokens", "max_tokens")
         .map { root.optInt(it) }.firstOrNull { it > 0 } ?: configuredOutput
     val budget = ContextBudget.forModel(window, output)
-    fun tokens(key: String): Int = root.opt(key)?.takeUnless { it == JSONObject.NULL }?.toString()
-        ?.let(::estimateTextTokens) ?: 0
+    fun tokens(key: String): Int {
+        val value = root.opt(key)?.takeUnless { it == JSONObject.NULL }?.toString() ?: return 0
+        // Base64 is transport encoding, not language tokens. Reserve a conservative
+        // estimate per inline image instead of counting every encoded byte as text.
+        val image = Regex("data:image/[A-Za-z0-9.+-]+;base64,[A-Za-z0-9+/=]+")
+        val matches = image.findAll(value).count()
+        return estimateTextTokens(image.replace(value, "[inline image]")) + matches * 4096
+    }
     val system = tokens("instructions")
     val tools = tokens("tools")
     val history = tokens("input") + tokens("messages")

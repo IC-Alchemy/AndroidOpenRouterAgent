@@ -78,6 +78,7 @@ internal open class AgentSdkRuntime(private val context: Context) {
         val webhookHosts: Set<String> = emptySet(),
         val modelWindows: Map<String, Int> = emptyMap(),
         val configuredOutput: Int? = null,
+        val visionModels: Set<String> = emptySet(),
     ) {
         /** When the runtime or the network last showed the run was alive. Read and written on the main thread. */
         var lastActivity: Long = SystemClock.elapsedRealtime()
@@ -176,6 +177,7 @@ internal open class AgentSdkRuntime(private val context: Context) {
             onCheckpoint = onCheckpoint,
             modelWindows = (catalog + model).associate { it.id to it.contextLength },
             configuredOutput = settings.sdk.outputTokens,
+            visionModels = (catalog + model).filter { "image" in it.inputModalities }.map { it.id }.toSet(),
             webhookHosts = if (settings.sdk.toolChoice == "none") emptySet() else settings.usableCustomTools()
                 .filter { it.handler == "webhook" }.mapNotNull { it.value.toHttpUrlOrNull()?.host?.lowercase() }.toSet())
         try {
@@ -430,7 +432,19 @@ internal open class AgentSdkRuntime(private val context: Context) {
                                 "Archived/capped " + prepared.capped + " tool results; cleared " + prepared.cleared +
                                     " older results in the outgoing request."))))
                         }
-                        val boundedBody = prepared?.body ?: body
+                        val rawBounded = prepared?.body ?: body
+                        val wireModel = JSONObject(rawBounded).optString("model").ifBlank { run.model }
+                        val boundedBody = if (wireModel in run.visionModels) withContext(Dispatchers.IO) {
+                            attachViewedImages(rawBounded) { ref ->
+                                // Only this chat’s media, never drafts or arbitrary paths.
+                                val chatId = mediaRun?.takeIf { it.first == run.id }?.second
+                                if (chatId == null || !isMediaFileName(ref)) null else {
+                                    val image = File(media.chatDir(chatId), ref)
+                                    if (!image.isFile || image.length() > 1_500_000) null
+                                    else "data:image/jpeg;base64," + java.util.Base64.getEncoder().encodeToString(image.readBytes())
+                                }
+                            }
+                        } else rawBounded
                         when (target) {
                             is AgentTarget.Custom -> withContext(Dispatchers.Default) {
                                 customProviderRequestBody(boundedBody, target.provider.id)
