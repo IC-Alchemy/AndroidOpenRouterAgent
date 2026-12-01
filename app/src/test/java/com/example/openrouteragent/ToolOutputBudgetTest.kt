@@ -107,7 +107,7 @@ class ToolOutputBudgetTest {
         // The envelope is replayed as the tool result, then cleared to the original
         // archive rather than an archive of the already truncated preview.
         val items = JSONArray().put(call("one")).put(result("one", bounded.toString()))
-            .put(user("later".repeat(17_000)))
+            .put(user("later".repeat(60_000)))
         val prepared = guard.prepare(body(items), 128_000, 8_000) { path, text -> saved[path] = text }
         assertEquals(1, saved.size)
         val cleared = JSONObject(prepared.body).getJSONArray("input").getJSONObject(1).getString("output")
