@@ -937,13 +937,16 @@ class AgentViewModel internal constructor(
                     }
                 }
                 var runPrompt = prompt
+                var runConfig = currentConfig
+                var reasoningRetried = false
+                var outputContinues = 0
                 // Attachments go with the first request, and again when that same request is resent.
                 var sendMedia = true
                 lateinit var sdkResult: SdkRunResult
                 while (true) {
                     checkpoint = null
                     try {
-                        sdkResult = sdk.run(currentConfig, runSpace, runPrompt, model, availableModels, builtInGuide,
+                        sdkResult = sdk.run(runConfig, runSpace, runPrompt, model, availableModels, builtInGuide,
                             onUpdate = ::updateProgress, onApproval = { approvals = approvals + it; notifyBackground() },
                             files = runFiles.copy(github = gitHubAccess != null,
                                 media = if (sendMedia) runMedia else emptyList()),
@@ -954,7 +957,25 @@ class AgentViewModel internal constructor(
                         // A reply cut off by the output token limit isn't what the model meant to say: ask it to go on
                         // from where it stopped, in the same conversation, and join the parts into one reply.
                         val cut = sdkResult.result
-                        if (cut.cutOff && cutOffParts.size < MAX_CUT_OFF_CONTINUES && sdkResult.history != null) {
+                        val lowered = if (cut.stopClass == StopClass.OUTPUT_CAP_REASONING && !reasoningRetried)
+                            lowerReasoningEffort(runConfig.sdk.reasoning) else null
+                        if (lowered != null && sdkResult.history != null) {
+                            reasoningRetried = true
+                            runConfig = runConfig.copy(sdk = runConfig.sdk.copy(reasoning = lowered))
+                            if (cut.partialText != null) cutOffParts.add(cut.copy(assistantText = cut.partialText, notice = null))
+                            else earlier.add(cut.copy(notice = null))
+                            runSpace = runSpace.copy(sdkHistory = sdkResult.history, sdkState = sdkResult.state,
+                                containerId = if (area.projectId != null) runSpace.containerId
+                                    else cut.discoveredContainerId ?: runSpace.containerId)
+                            runPrompt = CUT_OFF_CONTINUE_PROMPT
+                            sendMedia = false
+                            resumes++
+                            approvals = emptyList()
+                            notifyBackground()
+                            continue
+                        }
+                        if (cut.cutOff && outputContinues < MAX_CUT_OFF_CONTINUES && sdkResult.history != null) {
+                            outputContinues++
                             cutOffParts.add(cut.copy(notice = null))
                             runSpace = runSpace.copy(sdkHistory = sdkResult.history, sdkState = sdkResult.state,
                                 containerId = if (area.projectId != null) runSpace.containerId
@@ -963,7 +984,7 @@ class AgentViewModel internal constructor(
                             sendMedia = false
                             resumes++
                             approvals = emptyList()
-                            progress = progress?.extending(cutOffParts.size, MAX_CUT_OFF_CONTINUES)
+                            progress = progress?.extending(outputContinues, MAX_CUT_OFF_CONTINUES)
                             notifyBackground()
                             continue
                         }

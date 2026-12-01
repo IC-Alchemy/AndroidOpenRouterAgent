@@ -74,6 +74,8 @@ internal open class AgentSdkRuntime(private val context: Context) {
         val onCheckpoint: (RunCheckpoint) -> Unit = {},
         /** Hosts of the webhook tools that are on for this run. Native webhook calls to any other host are refused. */
         val webhookHosts: Set<String> = emptySet(),
+        val modelWindows: Map<String, Int> = emptyMap(),
+        val configuredOutput: Int? = null,
     ) {
         /** When the runtime or the network last showed the run was alive. Read and written on the main thread. */
         var lastActivity: Long = SystemClock.elapsedRealtime()
@@ -81,6 +83,10 @@ internal open class AgentSdkRuntime(private val context: Context) {
         var waitingForUser: Int = 0
         val preparingHttp = mutableMapOf<String, Job>()
 
+        var cumulativeUsage: TokenUsage? = null
+        var lastResponseUsage: TokenUsage? = null
+        var contextSnapshot: ContextSnapshot? = null
+        var warnedContext = false
         fun alive() { lastActivity = SystemClock.elapsedRealtime() }
     }
 
@@ -161,6 +167,8 @@ internal open class AgentSdkRuntime(private val context: Context) {
             openRouterKey = settings.apiKey,
             openAi = if (direct) settings.openAiHostedTools() else null,
             onCheckpoint = onCheckpoint,
+            modelWindows = (catalog + model).associate { it.id to it.contextLength },
+            configuredOutput = settings.sdk.outputTokens,
             webhookHosts = if (settings.sdk.toolChoice == "none") emptySet() else settings.usableCustomTools()
                 .filter { it.handler == "webhook" }.mapNotNull { it.value.toHttpUrlOrNull()?.host?.lowercase() }.toSet())
         try {
@@ -414,6 +422,19 @@ internal open class AgentSdkRuntime(private val context: Context) {
                     if (runtime !== view || activeRun !== run || run.completion.isCompleted) return@launch
                     val model = if (route == AgentEndpoint.Responses) run.model else
                         runCatching { JSONObject(body).optString("model").takeIf(String::isNotBlank) }.getOrNull()
+                    // Native transport sees the actual wire payload, including SDK follow-up calls.
+                    if (route == AgentEndpoint.Responses) {
+                        val snapshot = runCatching { measureContext(sent, run.modelWindows[model], run.configuredOutput) }.getOrNull()
+                        if (snapshot != null) {
+                            run.contextSnapshot = snapshot
+                            run.onUpdate(listOf(RunUpdate.Context(snapshot)))
+                            if (!run.warnedContext && snapshot.promptTokens >= snapshot.budget.warnAt) {
+                                run.warnedContext = true
+                                run.onUpdate(listOf(RunUpdate.Tool(LiveTool("context-warning", "Context budget", "warning",
+                                    "Estimated context at ${snapshot.percent}% of usable window. Save durable state to PROGRESS.md."))))
+                            }
+                        }
+                    }
                     transport.start(runId, requestId, run.apiKey, sent, model, run.idleSeconds, route, target) { kind, value ->
                         main.post {
                             if (runtime === view && activeRun?.id == runId) {
@@ -508,6 +529,19 @@ internal open class AgentSdkRuntime(private val context: Context) {
                             updates.filterIsInstance<RunUpdate.Usage>().lastOrNull()?.value?.cost
                                 ?.let { cost -> run.decisions?.let { it.runCost = maxOf(it.runCost, cost) } }
                             run.onUpdate(updates)
+                            for (update in updates.filterIsInstance<RunUpdate.Usage>()) {
+                                val last = responseUsageDelta(run.cumulativeUsage, update.value)
+                                run.cumulativeUsage = update.value
+                                if (last.inputTokens > 0 || last.outputTokens > 0) {
+                                    run.lastResponseUsage = last
+                                    run.contextSnapshot?.let { snapshot ->
+                                        run.onUpdate(listOf(RunUpdate.Context(snapshot.copy(
+                                            promptTokens = last.inputTokens,
+                                            estimated = (run.modelWindows[run.model] ?: 0) <= 0,
+                                            lastOutputTokens = last.outputTokens))))
+                                    }
+                                }
+                            }
                         })
                     }
                     "approval" -> {
@@ -559,18 +593,29 @@ internal open class AgentSdkRuntime(private val context: Context) {
                         val value = event.getJSONObject("value")
                         val history = value.optJSONArray("history")?.toString()?.takeIf { it.length <= MAX_HISTORY_BYTES }
                         val state = (value.opt("state") as? String)?.takeIf { it.length <= MAX_HISTORY_BYTES }
-                        val result = SdkRunResult(parseAgentResult(value.getJSONObject("response").toString()), history, state)
+                        val response = value.getJSONObject("response").toString()
                         ({ run: ActiveRun ->
-                            val spent = run.decisions?.spent ?: 0.0
-                            run.completion.complete(if (spent > 0) result.copy(result = result.result.copy(
-                                usage = withDecisionCost(result.result.usage, spent))) else result)
+                            try {
+                                val result = SdkRunResult(parseAgentResult(response, run.lastResponseUsage), history, state)
+                                val stop = result.result.stopClass
+                                if (stop != StopClass.OTHER) run.onUpdate(listOf(RunUpdate.Tool(LiveTool(
+                                    "stop-${stop.name}", stop.name, "stopped", stop.explanation))))
+                                val spent = run.decisions?.spent ?: 0.0
+                                run.completion.complete(if (spent > 0) result.copy(result = result.result.copy(
+                                    usage = withDecisionCost(result.result.usage, spent))) else result)
+                            } catch (e: Exception) {
+                                run.completion.completeExceptionally(e)
+                            }
                             Unit
                         })
                     }
                     "error" -> {
                         val message = sdkErrorText(event.getString("value"))
                         ({ run: ActiveRun ->
-                            run.completion.completeExceptionally(IOException(message.redact(run.apiKey).redact(run.openRouterKey)))
+                            val stop = classifyStop(null, null, message)
+                            if (stop != StopClass.OTHER) run.onUpdate(listOf(RunUpdate.Tool(LiveTool(
+                                "stop-${stop.name}", stop.name, "stopped", stop.explanation))))
+                            run.completion.completeExceptionally(IOException((stop.explanation ?: message).redact(run.apiKey).redact(run.openRouterKey)))
                             Unit
                         })
                     }

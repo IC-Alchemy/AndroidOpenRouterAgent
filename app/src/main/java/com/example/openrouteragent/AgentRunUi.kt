@@ -105,6 +105,16 @@ internal fun AgentRunStatus(
                 Text(meta, style = MaterialTheme.typography.labelSmall, fontFamily = FontFamily.Monospace,
                     color = muted, maxLines = 1, softWrap = false)
             }
+            progress.context?.let { snapshot ->
+                val color = when {
+                    snapshot.percent >= 90 -> MaterialTheme.colorScheme.error
+                    snapshot.percent >= 80 -> MaterialTheme.colorScheme.tertiary
+                    else -> muted
+                }
+                Text("ctx ${if (snapshot.estimated) "~" else ""}${snapshot.percent}% · ${compactCount(snapshot.promptTokens.toLong())}/${compactCount(snapshot.budget.usable.toLong())}",
+                    modifier = Modifier.clickable(onClick = onActivity), color = color,
+                    style = MaterialTheme.typography.labelSmall, maxLines = 1, softWrap = false)
+            }
             if (!following) CompactIconAction("Jump to latest", Icons.Default.KeyboardArrowDown, onFollow)
             CompactIconAction("Run activity", StudioSymbols.Activity, onActivity)
         }

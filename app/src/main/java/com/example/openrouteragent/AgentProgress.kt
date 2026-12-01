@@ -25,6 +25,7 @@ internal sealed interface RunUpdate {
     data class Text(val text: String, val summary: Boolean) : RunUpdate
     data class Tool(val entry: LiveTool) : RunUpdate
     data class Usage(val value: TokenUsage) : RunUpdate
+    data class Context(val value: ContextSnapshot) : RunUpdate
     data class Source(val value: WebCitation) : RunUpdate
     data class Files(val value: List<LiveFile>) : RunUpdate
 }
@@ -55,6 +56,7 @@ internal data class AgentProgress(
     /** Tokens per second and tokens so far, per model call and for the whole run. */
     val rate: TokenRate = TokenRate(),
     val revision: Int = 0,
+    val context: ContextSnapshot? = null,
 ) {
     /** Output tokens so far: the reported count when the provider sent one, else an estimate. */
     val outputTokens: Int get() = maxOf(usage?.outputTokens ?: 0, (streamedChars / 4).toInt())
@@ -98,6 +100,7 @@ internal data class AgentProgress(
                     if (index < 0) result.copy(tools = tools).withTimeline(result.timeline + LiveBlock.ToolCall(next.id))
                     else result.copy(tools = tools)
                 }
+                is RunUpdate.Context -> result.copy(context = update.value)
                 is RunUpdate.Usage -> result.copy(usage = update.value,
                     rate = result.rate.usage(update.value.outputTokens, update.value.totalTokens, now))
                 is RunUpdate.Source -> result.copy(sources = (result.sources + update.value).distinctBy { it.url }.take(32))

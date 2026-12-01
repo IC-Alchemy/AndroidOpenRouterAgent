@@ -162,7 +162,7 @@ internal fun mergeContinuedRun(
 }
 
 /** How many times one reply that keeps reaching the output token limit is continued before it is kept as it is. */
-internal const val MAX_CUT_OFF_CONTINUES = 4
+internal const val MAX_CUT_OFF_CONTINUES = 2
 
 /** Sent, hidden from the chat, when a reply reached the output token limit, so the model picks it up mid-sentence. */
 internal const val CUT_OFF_CONTINUE_PROMPT =

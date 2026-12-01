@@ -377,13 +377,15 @@ class OpenRouterAgentClient(
         body?.string()?.takeIf { it.isNotBlank() } ?: throw IOException("OpenRouter returned an empty response.")
 }
 
-internal fun parseAgentResult(raw: String): AgentRunResult {
+internal fun parseAgentResult(raw: String, lastResponseUsage: TokenUsage? = null): AgentRunResult {
     val root = JSONObject(raw)
     val status = root.string("status")
     val error = root.optJSONObject("error")
     if (error != null || status in setOf("failed", "cancelled", "canceled", "queued", "in_progress")) {
         val detail = error?.string("message") ?: status ?: "unknown error"
-        throw IOException("OpenRouter run did not complete. ${detail.take(500)}")
+        val stop = classifyStop(readStopUsage(root.optJSONObject("usage")),
+            root.optJSONObject("incomplete_details")?.string("reason"), error?.toString() ?: detail)
+        throw IOException(stop.explanation ?: "OpenRouter run did not complete. ${detail.take(500)}")
     }
 
     val finalText = mutableListOf<String>()
@@ -479,10 +481,7 @@ internal fun parseAgentResult(raw: String): AgentRunResult {
     calls.values.forEach { (commands, id) ->
         if (commands.isNotEmpty()) shellSteps.add(ShellExecutionStep(id, commands, emptyList(), emptyList()))
     }
-    val usage = root.optJSONObject("usage")?.let {
-        TokenUsage(it.optInt("input_tokens"), it.optInt("output_tokens"), it.optInt("total_tokens"),
-            it.optDouble("cost").takeIf { cost -> cost.isFinite() }, it.optInt("cached_tokens"), it.optInt("reasoning_tokens"))
-    }
+    val usage = readStopUsage(root.optJSONObject("usage"))
     val links = imageLinks.distinct().mapIndexed { index, url ->
         "[Generated image${if (imageLinks.size > 1) " ${index + 1}" else ""}]($url)"
     }
@@ -495,20 +494,26 @@ internal fun parseAgentResult(raw: String): AgentRunResult {
         }
     }
     val reason = root.optJSONObject("incomplete_details")?.string("reason")
+    val visible = (finalText.ifEmpty { intermediateText }).joinToString("\n\n").ifBlank { root.string("output_text").orEmpty() }
+    val callUsage = lastResponseUsage ?: usage
+    val visibleTokens = estimateTextTokens(visible).let { estimate ->
+        if (callUsage != null && callUsage.outputTokens > 0 && callUsage.reasoningTokens > 0)
+            minOf(estimate, (callUsage.outputTokens - callUsage.reasoningTokens).coerceAtLeast(0)) else estimate
+    }
+    val stop = if (status == "incomplete") classifyStop(callUsage, reason, error?.toString(), visibleTokens)
+        else StopClass.OTHER
     val notice = when {
         root.optBoolean("stopped_for_repetition") -> "The agent stopped after detecting repeated steps."
-        status == "incomplete" -> "OpenRouter returned a partial response${reason?.let { " (${it.replace('_', ' ')})" }.orEmpty()}."
+        stop.explanation != null -> stop.explanation
+        status == "incomplete" -> "OpenRouter returned an incomplete response${reason?.let { " (${it.replace('_', ' ')})" }.orEmpty()}."
         imageErrors.isNotEmpty() -> "The image could not be made: ${imageErrors.first()}"
         else -> null
     }
     return AgentRunResult(text, summary.joinToString("\n").ifBlank { null }, shellSteps,
         searchQueries.distinct(), citations.distinctBy { it.url }, containerId, usage, root.string("model"),
-        notice, images.distinctBy { it.file }, cutOff = status == "incomplete" && reason.isOutputLimit())
+        notice, images.distinctBy { it.file }, cutOff = stop == StopClass.OUTPUT_CAP_CUT,
+        stopClass = stop, partialText = visible.takeIf { status == "incomplete" && it.isNotBlank() })
 }
-
-/** Incomplete reasons that mean the model ran out of output tokens mid-reply, so asking it to go on can finish it. */
-private fun String?.isOutputLimit(): Boolean =
-    this != null && (contains("token", ignoreCase = true) || contains("length", ignoreCase = true))
 
 private val IMAGE_ITEMS = setOf("openrouter:image_generation", "image_generation_call")
 

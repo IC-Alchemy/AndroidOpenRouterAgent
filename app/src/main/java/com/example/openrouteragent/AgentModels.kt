@@ -181,6 +181,9 @@ data class AgentRunResult(
     val media: List<ChatMedia> = emptyList(),
     /** The reply stopped because it reached the output token limit, not because the model finished it. */
     val cutOff: Boolean = false,
+    val stopClass: StopClass = StopClass.OTHER,
+    /** Actual visible text before a stop, excluding the display fallback. */
+    val partialText: String? = null,
 )
 
 const val DEFAULT_MODEL = "deepseek/deepseek-v4.1-flash-1017"
