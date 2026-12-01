@@ -75,8 +75,12 @@ internal class BuiltinPhoneTools(private val context: Context) {
         val copy = source.copyTo(File(folder, source.name))
         val uri = FileProvider.getUriForFile(context, context.packageName + ".files", copy)
         val mime = android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(source.extension.lowercase(Locale.ROOT)) ?: "application/octet-stream"
-        val send = Intent(Intent.ACTION_SEND).setType(mime).putExtra(Intent.EXTRA_STREAM, uri)
-            .setClipData(ClipData.newRawUri(source.name, uri)).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        val send = Intent(Intent.ACTION_SEND).apply {
+            type = mime
+            putExtra(Intent.EXTRA_STREAM, uri)
+            clipData = ClipData.newRawUri(source.name, uri)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
         context.startActivity(Intent.createChooser(send, "Share file").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         return JSONObject().put("chooserOpened", true).put("path", path).put("delivered", false)
     }
