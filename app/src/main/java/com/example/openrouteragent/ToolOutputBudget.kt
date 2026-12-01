@@ -91,6 +91,44 @@ internal class ToolOutputBudget(
             "follow nextOffset to recover more.]"
     }
 
+    /**
+     * Bound Android read-only tool replies before they enter the SDK. Keep the
+     * reply an object. Mutation receipts are excluded: a storage failure must not
+     * turn a successful mutation into a tool error that could cause a retry.
+     */
+    suspend fun ingestAppResult(
+        tool: String,
+        requestId: String,
+        value: JSONObject,
+        save: suspend (String, String) -> Unit,
+    ): JSONObject {
+        if (tool !in readOnlyAppTools) return value
+        val text = value.toString()
+        if (estimateTextTokens(text) <= ingestCap) return value
+        val path = archive(Result(0, "output", requestId, tool, text), save)
+        // Account for JSON escaping in both the tool result and its serialized
+        // request representation. The pointer stays outside the shortened preview.
+        var sample = preview(text, path)
+        val envelope = JSONObject().put("contextArchive", path).put("truncated", true)
+            .put("originalEstimatedTokens", estimateTextTokens(text))
+            .put("notice", "Full output archived. Read with read_project_file, offset=1, limit=2000; follow nextOffset.")
+            .put("preview", sample)
+        while (estimateTextTokens(JSONObject.quote(envelope.toString())) > ingestCap && sample.isNotEmpty()) {
+            sample = fit(sample, (estimateTextTokens(sample) * 0.75).toInt(), false)
+            envelope.put("preview", sample)
+        }
+        check(estimateTextTokens(JSONObject.quote(envelope.toString())) <= ingestCap)
+        return envelope
+    }
+
+    private val readOnlyAppTools = setOf("list_project_files", "read_project_file",
+        "github_list_files", "github_read_files")
+
+    // Only recognize archive pointers written by this guard in this run.
+    // An arbitrary tool result can contain misleading JSON and must be archived normally.
+    private fun existingArchive(text: String): String? =
+        runCatching { JSONObject(text).optString("contextArchive") }.getOrNull()?.takeIf { it in archived }
+
     /** Keeps item positions and identifiers. Distillation protects the newest grace
      * zone and unfinished parallel tool groups. Archive failure aborts preparation. */
     suspend fun prepare(
@@ -128,7 +166,7 @@ internal class ToolOutputBudget(
                 val item = items.getJSONObject(result.index)
                 val live = item.getString(result.field)
                 if (estimateTextTokens(live) <= clearAbove) continue
-                val path = paths[result.index] ?: archive(result, save)
+                val path = paths[result.index] ?: existingArchive(result.text) ?: archive(result, save)
                 val stub = "[tool result cleared to free context: " + result.tool.take(80).ifBlank { "tool" } +
                     ", approximately " + estimateTextTokens(result.text) + " tokens. Original result saved to $path. " +
                     "Use read_project_file with offset=1, limit=2000; follow nextOffset.]"
