@@ -67,7 +67,7 @@ Open **More options → Decisions** to ask one of OpenRouter's decision models a
 
 The model menu lists OpenRouter's decision models with what each one reads. Photos are sent as JPEG between 256 and 1,024 pixels. Video and audio go up to 16 MB, and only a few models read them (for example `cloudflare/clef-omni` or `google/gemini-decision-1`); the app says so before sending when the catalog shows a model can't read an input, and explains OpenRouter's 400 reply if a model or provider refuses it.
 
-In Settings, **Decisions (openrouter_decide)** gives the agent a tool for the same decisions. The agent can pass text options, a yes-or-no check, or score levels, and can include the photos and recordings attached to the current message. The decision model field sets the tool's model; it is blank by default, which uses `typesafe/jev-1.13`. Each decision is billed by OpenRouter.
+In Settings, **Decisions (openrouter_decide)** gives the agent a tool for the same decisions. Each decision the agent makes is added to that reply's cost, and no new decision starts once the chat's **Max cost** is spent. The agent can pass text options, a yes-or-no check, or score levels, and can include the photos and recordings attached to the current message. The decision model field sets the tool's model; it is blank by default, which uses `typesafe/jev-1.13`. Each decision is billed by OpenRouter.
 
 ## Side conversation
 
@@ -77,6 +77,18 @@ Tap the small **side conversation** button beside the message box, or type **/si
 - Side messages use the OpenRouter or OpenAI (direct) model chosen for the main chat and send plain chat without tools. Use the main chat with custom providers. On-device moderation applies when it is on.
 - Close the panel by tapping outside it, with ✕, or with Back. Its messages stay until **New side conversation**, which also turns the context toggle back on. Side conversations are not saved to the chat library.
 - A dot on the button means a side reply is in progress or arrived while the panel was closed.
+
+## Slash commands
+
+Type **/** at the start of the message box to list the commands. Tap one to run it, or to fill it in when it takes text.
+
+- **/side** or **/btw**: open the side conversation, or ask it something.
+- **/new**: start a new chat. **/agent** and **/chat** switch this chat's mode.
+- **/model**: open Models. **/skills**: open your skills in Customize. **/decide** or **/decisions**: open Decisions.
+- **/help** or **/commands**: open the app guide.
+- **/skill-name your request**: send the request with that skill's instructions for this one reply. **/skill-name** alone asks for the skill. A skill named like a built-in command is reached as **/skill:name**. The message shows the skill above it, and Resend uses it again.
+
+Commands that take no text, such as /new, are ordinary messages when text follows them. While a reply runs, only the built-in commands work; /new, /agent, /chat, /model and /skills wait until it ends.
 
 ## Conversation mode
 

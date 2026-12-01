@@ -189,6 +189,8 @@ internal object StudioSymbols {
         "A3.5 3.5 0 1 0 8.5 13.5")
     val Photo = symbol("Photo", "M3 5 H21 V19 H3 Z M3 16 L8 11 L13 16 L16 13 L21 18 M14 9 A1.5 1.5 0 1 0 17 9 " +
         "A1.5 1.5 0 1 0 14 9")
+    val Bookmark = symbol("Saved prompts", "M6 3 H18 V21 L12 16.5 L6 21 Z")
+    val BookmarkAdd = symbol("Save prompt", "M6 3 H18 V21 L12 16.5 L6 21 Z M12 7 V13 M9 10 H15")
     val Speaker = symbol("Read aloud", "M4 9 H8 L13 5 V19 L8 15 H4 Z M16 9 A4 4 0 0 1 16 15 " +
         "M18.5 6.5 A7.5 7.5 0 0 1 18.5 17.5")
 

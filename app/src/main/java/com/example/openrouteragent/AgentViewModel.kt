@@ -32,6 +32,9 @@ internal const val POLICY_PROMPT_BLOCKED = "This prompt violates our content pol
 internal const val APP_CLOSED_MID_RUN = "The app closed before this reply finished."
 internal const val POLICY_RESPONSE_WARNING = "This response was hidden because it violates our content policy."
 
+/** Shown when a slash command that changes the chat is typed while a reply is running. */
+internal const val BUSY_FOR_COMMAND = "Wait for this reply to finish, or stop it, first."
+
 class AgentViewModel internal constructor(
     application: Application,
     private val textModerator: TextModerator?,
@@ -188,6 +191,11 @@ class AgentViewModel internal constructor(
         private set
     private var retryPrompt: String? = null
     private var retryMedia: List<ChatMedia> = emptyList()
+    /** The skill the stopped message was sent with, so a resend uses it again. */
+    private var retrySkill: String? = null
+    /** The skill the running message was sent with, from a "/skill-name" command. */
+    internal var activeSkill by mutableStateOf<String?>(null)
+        private set
     /** True when the stopped reply on screen has work to continue from. */
     internal var canContinue by mutableStateOf(false)
         private set
@@ -246,25 +254,44 @@ class AgentViewModel internal constructor(
             textModerator?.takeIf { config.enableModeration }, text)
     }
 
+    /** Every slash command: the built-in ones and one per enabled skill, the app guide included. */
+    internal val slashCommands: List<SlashCommand>
+        get() = SlashCommands.commands(listOfNotNull(builtInGuide) + config.savedSkills)
+
     /**
-     * Runs a slash command typed in the main composer and clears it. Returns false when [text] isn't a command, so it
-     * goes to the main chat as usual. A command never sends anything to the main chat.
+     * Runs a slash command typed in the main composer. Returns null when [text] isn't a command, so it goes to the
+     * main chat as usual. The side conversation, a new chat and the mode switch run here and clear the composer. For
+     * a sheet to open (models, skills, Decisions, the guide) the composer is cleared and the action comes back for the
+     * screen to open it. A skill command comes back as [SlashAction.Skill] with the composer untouched: the screen
+     * sends it like any message, and [send] adds the skill.
      */
-    fun runSlashCommand(text: String): Boolean {
-        val typed = SlashCommands.parse(text) ?: return false
-        when (typed.command) {
-            SlashCommands.Side -> {
-                promptText = ""
+    /** Says that a command which changes the chat has to wait for the running reply. */
+    internal fun showBusyForCommand() {
+        turnError = BUSY_FOR_COMMAND
+    }
+
+    internal fun runSlashCommand(text: String): SlashAction? {
+        val typed = SlashCommands.parse(text, slashCommands) ?: return null
+        val action = typed.command.action
+        if (action == SlashAction.Skill) return action
+        promptText = ""
+        when (action) {
+            SlashAction.Side -> {
                 side.open()
                 if (typed.argument.isNotEmpty()) sendSide(typed.argument)
             }
-            SlashCommands.Conversation -> {
+            SlashAction.New, SlashAction.Agent, SlashAction.Chat -> when {
+                activePrompt != null -> turnError = BUSY_FOR_COMMAND
+                action == SlashAction.New -> newConversation()
+                SlashCommands.Conversation -> {
                 promptText = ""
                 openConversation()
             }
-            else -> return false
+            else -> setChatMode(action == SlashAction.Chat)
+            }
+            else -> Unit
         }
-        return true
+        return action
     }
 
     init {
@@ -735,7 +762,7 @@ class AgentViewModel internal constructor(
         if (activePrompt != null) return
         val composer = promptText to pendingMedia
         pendingMedia = retryMedia
-        send(prompt, toolsOff)
+        send(prompt, toolsOff, retrySkill)
         if (activePrompt == null && !isModerating) {
             promptText = composer.first
             pendingMedia = composer.second
@@ -767,12 +794,13 @@ class AgentViewModel internal constructor(
         canContinue = false
         retryPrompt = null
         retryMedia = emptyList()
+        retrySkill = null
         progress = AgentProgress(SystemClock.elapsedRealtime())
         RunNotifications.begin(app)
         notifyBackground()
         AgentRunService.start(app)
         val pending = scopedWorkspace(base.copy(interruptedTurn = InterruptedTurn(prompt, "", "", null, media,
-            pending = true)))
+            pending = true, skill = activeSkill)))
         workspace = pending
         withContext(NonCancellable) {
             try {
@@ -784,8 +812,14 @@ class AgentViewModel internal constructor(
         }
     }
 
-    fun send(text: String, toolsOff: Boolean = false) {
-        val prompt = text.trim()
+    /**
+     * Sends [text] to the main chat. A message that starts with a skill's command ("/name request") is sent as the
+     * request alone, with the skill's instructions added for this one reply. [skill] does the same for a resend.
+     */
+    fun send(text: String, toolsOff: Boolean = false, skill: String? = null) {
+        val typedSkill = SlashCommands.parse(text, slashCommands)?.takeIf { it.command.action == SlashAction.Skill }
+        val skillName = typedSkill?.command?.skill ?: skill
+        val prompt = typedSkill?.let { SlashCommands.skillPrompt(skillName!!, it.argument) } ?: text.trim()
         val sentMedia = pendingMedia
         if (isLoading || isSavingSettings || isWorkingChat || isModerating || isImporting || activePrompt != null ||
             (prompt.isBlank() && sentMedia.isEmpty())) return
@@ -805,6 +839,12 @@ class AgentViewModel internal constructor(
         val model = selectedModel ?: run {
             turnError = if (catalogLoading) "Loading models…" else "Open Models to choose a model."
             return
+        }
+        val usedSkill = skillName?.let { name ->
+            (listOfNotNull(builtInGuide) + config.savedSkills).firstOrNull { it.enabled && it.name == name } ?: run {
+                turnError = "No skill is named $name. Check Customize → Skills."
+                return
+            }
         }
         val customProvider = try {
             config.customProviderForRun(model.id)
@@ -836,10 +876,16 @@ class AgentViewModel internal constructor(
             projectSandbox = area.projectId?.let { projectSandboxId(it, config) },
             attachments = attachments,
         )
-        val currentConfig = if (noTools) config.withoutTools() else config
+        val currentConfig = (if (noTools) config.withoutTools() else config).let { base ->
+            if (usedSkill == null) base else base.copy(systemInstructions = listOf(base.systemInstructions.trim(),
+                SlashCommands.skillInstructions(usedSkill, typedSkill?.argument
+                    ?: prompt.takeUnless { it == SlashCommands.skillPrompt(usedSkill.name, "") }.orEmpty()))
+                .filter(String::isNotBlank).joinToString("\n\n"))
+        }
         val providerName = customProvider?.name?.redactModelKeys(currentConfig) ?: "OpenRouter"
         val activeModerator = textModerator?.takeIf { currentConfig.enableModeration }
         turnError = null
+        activeSkill = usedSkill?.name
         if (activeModerator != null) isModerating = true else activePrompt = prompt
 
         running = viewModelScope.launch {
@@ -996,7 +1042,7 @@ class AgentViewModel internal constructor(
                     }
                 }
                 val messages = priorWorkspace.messages + listOf(
-                    ChatEntry(isUser = true, text = prompt, media = sentMedia),
+                    ChatEntry(isUser = true, text = prompt, media = sentMedia, skill = usedSkill?.name),
                     assistantEntry,
                 )
                 val finished = scopedWorkspace(priorWorkspace.copy(
@@ -1034,6 +1080,7 @@ class AgentViewModel internal constructor(
             } finally {
                 activePrompt = null
                 activeMedia = emptyList()
+                activeSkill = null
                 progress = null
                 approvals = emptyList()
                 finishBackground(finishedTitle, finishedText)
@@ -1161,7 +1208,7 @@ class AgentViewModel internal constructor(
         val base = workspace.copy(interruptedTurn = null)
         if (!didWork) {
             // Anything typed into the composer since the message was sent stays.
-            if (promptText.isBlank()) promptText = prompt
+            if (promptText.isBlank()) promptText = activeSkill?.let { SlashCommands.commandText(it, prompt) } ?: prompt
             if (pendingMedia.isEmpty()) pendingMedia = media
             workspace = scopedWorkspace(base)
             withContext(NonCancellable) {
@@ -1182,6 +1229,7 @@ class AgentViewModel internal constructor(
         }
         retryPrompt = prompt
         retryMedia = media
+        retrySkill = activeSkill
         interrupted = partial
         canContinue = true
         val turn = InterruptedTurn(
@@ -1552,6 +1600,7 @@ class AgentViewModel internal constructor(
         canContinue = previous != null
         retryPrompt = previous?.prompt
         retryMedia = previous?.media.orEmpty()
+        retrySkill = previous?.skill
     }
 
     fun exportFile(uri: Uri, containerId: String, fileId: String) {

@@ -82,7 +82,18 @@ internal open class AgentSdkRuntime(private val context: Context) {
         fun alive() { lastActivity = SystemClock.elapsedRealtime() }
     }
 
-    private data class DecisionToolRun(val model: String, val chatId: String, val media: List<ChatMedia>)
+    private data class DecisionToolRun(
+        val model: String,
+        val chatId: String,
+        val media: List<ChatMedia>,
+        /** The chat's Max cost, so a decision isn't asked once the run has spent it. Null for no limit. */
+        val maxCost: Double? = null,
+    ) {
+        /** What this run's decisions have cost so far. Read and written on the main thread. */
+        var spent: Double = 0.0
+        /** The run's own cost from its latest usage update. Read and written on the main thread. */
+        var runCost: Double = 0.0
+    }
 
     private val main = Handler(Looper.getMainLooper())
     private val transport = AgentHttpTransport()
@@ -141,6 +152,7 @@ internal open class AgentSdkRuntime(private val context: Context) {
             ) else null,
             decisions = if (provider == null && decisionToolEnabled(settings) && settings.apiKey.isNotBlank()) DecisionToolRun(
                 settings.decisionModel.ifBlank { DEFAULT_DECISION_MODEL }, workspace.id, files.media.map { it.media },
+                settings.maxCost,
             ) else null,
             openRouterKey = settings.apiKey,
             openAi = if (direct) settings.openAiHostedTools() else null,
@@ -231,21 +243,29 @@ internal open class AgentSdkRuntime(private val context: Context) {
             val run = activeRun ?: return@post
             if (runtime !== view || run.id != runId || run.completion.isCompleted) return@post
             val setup = run.decisions
+            val overBudget = setup != null && decisionBudgetSpent(setup.maxCost, setup.runCost, setup.spent)
             run.waitingForUser++
             run.localScope.launch {
+                var cost: Double? = null
                 val reply = try {
                     if (setup == null) throw IOException("The decision tool is turned off in Settings.")
+                    if (overBudget) throw IOException(DECISION_BUDGET_SPENT)
                     val attached = if (args.optBoolean("attached")) decisionReader.fromChat(media, setup.chatId, setup.media)
                         else emptyList()
                     val ask = decisionAskFromTool(args, setup.model, attached)
                     ask.problem()?.let { throw IOException(it) }
-                    decisionToolReply(ask, decisionsClient.decide(run.openRouterKey, ask))
+                    val result = decisionsClient.decide(run.openRouterKey, ask)
+                    cost = result.cost
+                    decisionToolReply(ask, result)
                 } catch (error: CancellationException) {
                     throw error
                 } catch (error: Exception) {
                     decisionToolError(error.userMessage(run.openRouterKey).redact(run.apiKey))
                 }
+                val callCost = cost
                 main.post {
+                    // The cost joins the reply's cost when the run ends, and counts toward Max cost before then.
+                    if (setup != null && callCost != null) setup.spent += callCost
                     run.waitingForUser = (run.waitingForUser - 1).coerceAtLeast(0)
                     run.alive()
                     if (runtime === view && activeRun?.id == run.id) dispatch(runtime, "decide", run.id, decision, true, reply)
@@ -473,7 +493,11 @@ internal open class AgentSdkRuntime(private val context: Context) {
                     }
                     "updates" -> {
                         val updates = parseRunUpdates(event.getJSONArray("value"))
-                        ({ run: ActiveRun -> run.onUpdate(updates) })
+                        ({ run: ActiveRun ->
+                            updates.filterIsInstance<RunUpdate.Usage>().lastOrNull()?.value?.cost
+                                ?.let { cost -> run.decisions?.let { it.runCost = maxOf(it.runCost, cost) } }
+                            run.onUpdate(updates)
+                        })
                     }
                     "approval" -> {
                         val value = event.getJSONObject("value")
@@ -525,7 +549,12 @@ internal open class AgentSdkRuntime(private val context: Context) {
                         val history = value.optJSONArray("history")?.toString()?.takeIf { it.length <= MAX_HISTORY_BYTES }
                         val state = (value.opt("state") as? String)?.takeIf { it.length <= MAX_HISTORY_BYTES }
                         val result = SdkRunResult(parseAgentResult(value.getJSONObject("response").toString()), history, state)
-                        ({ run: ActiveRun -> run.completion.complete(result); Unit })
+                        ({ run: ActiveRun ->
+                            val spent = run.decisions?.spent ?: 0.0
+                            run.completion.complete(if (spent > 0) result.copy(result = result.result.copy(
+                                usage = withDecisionCost(result.result.usage, spent))) else result)
+                            Unit
+                        })
                     }
                     "error" -> {
                         val message = sdkErrorText(event.getString("value"))

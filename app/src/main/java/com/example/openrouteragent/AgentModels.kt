@@ -157,6 +157,8 @@ data class ChatEntry(
     val media: List<ChatMedia> = emptyList(),
     /** Output tokens per second over the reply's generation time, reasoning included. */
     val tokensPerSecond: Double? = null,
+    /** The skill a user message was sent with, from a "/skill-name" command. */
+    val skill: String? = null,
 )
 
 @Serializable
@@ -277,6 +279,8 @@ data class InterruptedTurn(
     val usage: TokenUsage? = null,
     /** True while the run is still going: the app saves the turn as it starts, so closing the app can't lose it. */
     val pending: Boolean = false,
+    /** The skill the message was sent with, from a "/skill-name" command. */
+    val skill: String? = null,
 )
 
 fun AgentConfig.agentToolsEnabled(): Boolean =

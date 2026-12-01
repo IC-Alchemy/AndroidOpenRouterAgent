@@ -245,4 +245,22 @@ class DecisionsTest {
             assertEquals("/api/v1/models?output_modalities=decisions", server.takeRequest().path)
         }
     }
+
+    @Test
+    fun decisionCostJoinsTheReplyCost() {
+        val usage = TokenUsage(100, 20, 120, cost = 0.01)
+        assertEquals(0.015, withDecisionCost(usage, 0.005)!!.cost!!, 1e-9)
+        assertEquals(usage, withDecisionCost(usage, 0.0))
+        assertEquals(0.002, withDecisionCost(null, 0.002)!!.cost!!, 1e-9)
+        // An unknown reply cost stays unknown rather than showing only the decisions.
+        assertNull(withDecisionCost(usage.copy(cost = null), 0.002)!!.cost)
+    }
+
+    @Test
+    fun decisionsStopOnceMaxCostIsSpent() {
+        assertFalse(decisionBudgetSpent(null, 5.0, 5.0))
+        assertFalse(decisionBudgetSpent(0.10, 0.05, 0.04))
+        assertTrue(decisionBudgetSpent(0.10, 0.07, 0.04))
+        assertTrue(decisionBudgetSpent(0.10, 0.12, 0.0))
+    }
 }

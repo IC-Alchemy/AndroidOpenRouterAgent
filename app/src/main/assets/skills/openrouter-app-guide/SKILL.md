@@ -49,11 +49,15 @@ Tap the microphone in the composer to dictate. The Ask agent Quick Settings tile
 
 ## Decisions
 
-Open More options → Decisions to have an OpenRouter decision model pick one of two to four options, answer yes or no, or score something on levels you list. Tap a round window to add text, a photo, a camera photo, a video, or audio; the chosen option moves to the large window on the right with its probabilities. Video and audio need a model that reads them, such as cloudflare/clef-omni. Settings → Tools → Decisions (openrouter_decide) lets the agent call the same decisions as a tool, including photos and recordings attached to the message. Each decision is billed.
+Open More options → Decisions to have an OpenRouter decision model pick one of two to four options, answer yes or no, or score something on levels you list. Tap a round window to add text, a photo, a camera photo, a video, or audio; the chosen option moves to the large window on the right with its probabilities. Video and audio need a model that reads them, such as cloudflare/clef-omni. Settings → Tools → Decisions (openrouter_decide) lets the agent call the same decisions as a tool, including photos and recordings attached to the message. Each decision is billed. When the agent makes decisions, their cost is added to the reply's cost, and no new decision starts once the chat's Max cost is spent.
 
 ## Side conversation
 
 Tap the small side conversation button beside the message box (a panel icon), or type /side or /btw in the message box, to open a panel over the main chat and ask something separately. "/btw your question" or "/side your question" opens the panel and sends the question there straight away; nothing goes to the main chat. These commands also work while the main chat is running; other text typed then waits in the box until the run ends. The main chat keeps running underneath: a side message never waits for, stops or changes a main chat run. "Include main chat context" is on by default and sends a read-only copy of the open main chat (with a message still waiting for its reply) along with each side message; turn it off to ask without it. Side messages use the model chosen for the main chat, without tools, and nothing in the side conversation is added to the main chat. Close the panel by tapping outside it, with the close button or with Back; it keeps its messages until you tap New side conversation, which also turns the context toggle back on. The side conversation isn't saved with your chats. A dot on the button means a side reply is on its way or arrived while the panel was closed.
+
+## Slash commands
+
+Type / at the start of the message box to see the commands; tap one to run it, or to fill it in when it takes text. /side or /btw opens the side conversation, /new starts a new chat, /agent and /chat switch the mode, /model opens Models, /skills opens your skills, /decide (or /decisions) opens Decisions, and /help (or /commands) opens this guide. Every enabled skill is a command too: "/skill-name your request" sends the request with that skill's instructions for that one reply, and "/skill-name" alone asks for the skill. A skill named like a built-in command is reached as /skill:name. The message shows the skill above it, and Resend keeps it.
 
 ## Conversation mode
 
