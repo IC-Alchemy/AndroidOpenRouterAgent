@@ -280,14 +280,13 @@ class AgentViewModel internal constructor(
                 side.open()
                 if (typed.argument.isNotEmpty()) sendSide(typed.argument)
             }
+            SlashAction.Conversation -> {
+                if (activePrompt != null) turnError = BUSY_FOR_COMMAND else openConversation()
+            }
             SlashAction.New, SlashAction.Agent, SlashAction.Chat -> when {
                 activePrompt != null -> turnError = BUSY_FOR_COMMAND
                 action == SlashAction.New -> newConversation()
-                SlashCommands.Conversation -> {
-                promptText = ""
-                openConversation()
-            }
-            else -> setChatMode(action == SlashAction.Chat)
+                else -> setChatMode(action == SlashAction.Chat)
             }
             else -> Unit
         }

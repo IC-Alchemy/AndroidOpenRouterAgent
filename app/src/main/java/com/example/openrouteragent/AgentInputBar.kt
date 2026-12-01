@@ -87,6 +87,7 @@ internal fun AgentInputBar(
      */
     acceptsInputWhileRunning: Boolean = false,
     sendWhileRunning: Boolean = false,
+    stopLabel: String = "Stop reply",
     /** Opens the toolbox: tools, skills, subagents, mini apps and the other places. Null hides the button. */
     onOpenTools: (() -> Unit)? = null,
     /** Opens saved prompts (Text, Image and Video), where the message can be saved or a saved one put back. Null hides it. */
