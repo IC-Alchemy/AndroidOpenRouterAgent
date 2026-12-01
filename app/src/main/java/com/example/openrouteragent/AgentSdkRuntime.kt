@@ -609,8 +609,21 @@ internal open class AgentSdkRuntime(private val context: Context) {
                                 try {
                                     val callback = run.onAppAction ?: throw IOException("App tools are unavailable.")
                                     val result = callback(action, args)
+                                    val bounded = run.toolBudgetMutex.withLock {
+                                        withContext(Dispatchers.Default) {
+                                            run.toolOutputBudget.ingestAppResult(action, run.id + ":" + request, result) { path, text ->
+                                                val saved = withContext(Dispatchers.Main.immediate) {
+                                                    callback("archive_tool_output", JSONObject().put("path", path).put("text", text))
+                                                }
+                                                check(saved.optBoolean("archived")) { "Tool output archive was not confirmed." }
+                                            }
+                                        }
+                                    }
                                     if (activeRun === run && runtime === view) {
-                                        dispatch(runtime, "appResult", run.id, request, true, result)
+                                        if (bounded !== result) run.onUpdate(listOf(RunUpdate.Tool(LiveTool(
+                                            "context-ingest-" + request, "Context budget", "completed",
+                                            "Archived oversized " + action + " output before SDK ingestion."))))
+                                        dispatch(runtime, "appResult", run.id, request, true, bounded)
                                     }
                                 } catch (error: CancellationException) {
                                     throw error
