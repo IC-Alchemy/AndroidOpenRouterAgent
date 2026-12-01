@@ -101,6 +101,21 @@ class AgentStorage internal constructor(context: Context, private val key: () ->
         edit.putString(ivKey, Base64.encodeToString(cipher.iv, Base64.NO_WRAP))
     }
 
+    internal fun loadSwarmServer() = com.example.openrouteragent.data.swarm.SwarmServer(
+        prefs.getString("swarm_base", "").orEmpty(), readSecret("encrypted_swarm_secret", "swarm_secret_iv"))
+    internal fun saveSwarmServer(server: com.example.openrouteragent.data.swarm.SwarmServer) {
+        val edit = prefs.edit().putString("swarm_base", server.baseUrl)
+        if (prefs.getString("swarm_base", "") != server.baseUrl || readSecret("encrypted_swarm_secret", "swarm_secret_iv") != server.secret) {
+            edit.remove("swarm_run")
+        }
+        putSecret(edit, "encrypted_swarm_secret", "swarm_secret_iv", server.secret)
+        if (!edit.commit()) throw IOException("Could not save swarm settings.")
+    }
+    internal fun swarmRunId(): String? = prefs.getString("swarm_run", null)
+    internal fun saveSwarmRunId(id: String) {
+        if (!prefs.edit().putString("swarm_run", id).commit()) throw IOException("Could not save swarm run.")
+    }
+
     internal fun githubCredentials() = object : GitHubCredentials {
         override fun read(id: String): String = readSecret("encrypted_github_$id", "github_iv_$id")
 

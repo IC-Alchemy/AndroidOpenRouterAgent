@@ -57,6 +57,7 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.11.1")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.13.0")
     implementation("com.squareup.okhttp3:okhttp:5.5.1")
+    implementation("com.squareup.okhttp3:okhttp-sse:5.5.1")
     implementation("org.yaml:snakeyaml:2.7")
     implementation("com.google.android.gms:play-services-tflite-java:16.5.0")
     implementation("androidx.webkit:webkit:1.18.0")

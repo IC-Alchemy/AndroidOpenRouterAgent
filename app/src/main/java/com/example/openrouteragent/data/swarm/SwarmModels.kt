@@ -1,0 +1,46 @@
+package com.example.openrouteragent.data.swarm
+
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.*
+
+internal val swarmJson = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+@Serializable enum class NodeKind { LOCAL_AGENT, OR_SUBAGENT, OR_ADVISOR }
+@Serializable enum class NodeState { IDLE, THINKING, TOOL_CALL, SUSPENDED, WAITING_PEER, WAITING_HUMAN, PAUSED, DONE, ERROR }
+@Serializable enum class EventType { SPAWN, STATE_CHANGE, MSG_SENT, TOOL_START, TOOL_END, SUBAGENT_SUSPEND, SUBAGENT_RESUME, TOKEN_DELTA, COST_TICK, BLACKBOARD_UPDATE, HUMAN_INPUT_REQUIRED, RUN_COMPLETE, RUN_ERROR }
+@Serializable data class SwarmNode(val id: String, val name: String = id, val kind: NodeKind = NodeKind.LOCAL_AGENT,
+    val parentId: String? = null, val model: String = "", val state: NodeState = NodeState.IDLE,
+    val contextUtilization: Double? = null, val costUsd: Double = 0.0, val promptTokens: Long = 0,
+    val completionTokens: Long = 0, val unreadCount: Int = 0)
+@Serializable data class AgentMessage(val from: String, val to: String, val subject: String = "", val text: String = "", val timestamp: Long = 0)
+@Serializable data class BlackboardItem(val id: String, val kind: String = "TASK", val title: String = id, val content: String = "")
+@Serializable data class HumanInput(val nodeId: String, val question: String, val options: List<String> = emptyList(), val requestId: String? = null)
+@Serializable data class SwarmRun(val id: String, val status: String = "RUNNING", val goal: String = "", val maxBudget: Double = .5,
+    val spent: Double = 0.0, val totalTokens: Long = 0, val activeCoroutines: Int? = null)
+@Serializable data class SwarmEvent(val eventId: Long, val eventType: EventType, val timestamp: Long = 0,
+    val nodeId: String? = null, val payload: JsonObject = buildJsonObject {})
+@Serializable data class SwarmSnapshot(val run: SwarmRun, val nodes: List<SwarmNode> = emptyList(),
+    val messages: List<AgentMessage> = emptyList(), val blackboard: List<BlackboardItem> = emptyList(),
+    val outputs: Map<String, String> = emptyMap(), val pending: List<HumanInput> = emptyList(),
+    val lastEventId: Long = 0, val events: List<SwarmEvent> = emptyList())
+@Serializable data class SwarmAgentSpec(val id: String, val name: String, val model: String,
+    val kind: NodeKind = NodeKind.LOCAL_AGENT, val entrypoint: Boolean = false, val instructions: String = "",
+    val tools: List<JsonObject> = emptyList(), val enableAdvisor: Boolean = false)
+@Serializable data class SwarmLaunch(val goal: String, val maxBudget: Double = .5, val maxTurns: Int = 12, val agents: List<SwarmAgentSpec>)
+@Serializable data class SwarmInterject(val action: String, val nodeId: String? = null, val text: String? = null,
+    val requestId: String? = null, val model: String? = null)
+@Serializable data class SwarmHealth(val status: String = "ok", val activeRuns: Int = 0)
+data class SwarmServer(val baseUrl: String = "", val secret: String = "") {
+    override fun toString() = "SwarmServer(redacted)"
+}
+data class SwarmUiState(val snapshot: SwarmSnapshot? = null, val baseline: SwarmSnapshot? = null,
+    val events: List<SwarmEvent> = emptyList(), val connected: Boolean = false, val busy: Boolean = false,
+    val error: String? = null, val replayIndex: Int? = null) {
+    val visible: SwarmSnapshot? get() = replayIndex?.let { index ->
+        baseline?.let { start -> events.take(index).fold(start, SwarmReducer::apply) }
+    } ?: snapshot
+    val replayEvents: List<SwarmEvent> get() = replayIndex?.let { events.take(it) } ?: events
+}
+internal fun JsonObject.str(key: String): String? = (get(key) as? JsonPrimitive)?.contentOrNull
+internal fun JsonObject.num(key: String): Double? = (get(key) as? JsonPrimitive)?.doubleOrNull
+internal fun JsonObject.long(key: String): Long? = (get(key) as? JsonPrimitive)?.longOrNull
+internal inline fun <reified T> JsonObject.read(key: String): T? = get(key)?.let { swarmJson.decodeFromJsonElement<T>(it) }
