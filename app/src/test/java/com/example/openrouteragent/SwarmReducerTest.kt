@@ -23,4 +23,12 @@ class SwarmReducerTest {
         assertEquals(NodeState.SUSPENDED, state.copy(replayIndex = 1).visible!!.nodes.single().state)
         assertTrue(state.copy(replayIndex = 0).visible!!.nodes.isEmpty())
     }
+    @Test fun modelSwapUpdatesNodeModelOnly() {
+        val lead = SwarmNode("lead", "Lead", model = "old/model", state = NodeState.WAITING_PEER, costUsd = .25, promptTokens = 10)
+        var state = SwarmReducer.hydrate(SwarmSnapshot(SwarmRun("r"), nodes = listOf(lead), lastEventId = 1))
+        state = SwarmReducer.accept(state, event(2, EventType.STATE_CHANGE, node = "lead",
+            payload = buildJsonObject { put("nodeId","lead"); put("model","new/model"); put("previousModel","old/model") }))
+        assertEquals(lead.copy(model = "new/model"), state.snapshot!!.nodes.single())
+        assertEquals("old/model", state.copy(replayIndex = 0).visible!!.nodes.single().model)
+    }
 }

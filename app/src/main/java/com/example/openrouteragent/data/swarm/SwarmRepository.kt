@@ -47,6 +47,7 @@ internal object SwarmReducer {
             EventType.STATE_CHANGE -> {
                 p.str("state")?.let { state -> change { it.copy(state = NodeState.valueOf(state),
                     contextUtilization = p.num("contextUtilization") ?: it.contextUtilization) } }
+                p.str("model")?.let { model -> change { it.copy(model = model) } } // SWAP_MODEL takes effect on the server
                 p.str("runStatus")?.let { run = run.copy(status = it) }
                 if (p.str("state") != null && p.str("state") != "WAITING_HUMAN") pending = pending.filterNot { it.nodeId == id }
             }
