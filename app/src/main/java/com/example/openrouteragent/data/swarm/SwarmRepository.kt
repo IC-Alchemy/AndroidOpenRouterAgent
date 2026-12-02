@@ -1,0 +1,137 @@
+package com.example.openrouteragent.data.swarm
+
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.*
+import kotlinx.serialization.json.*
+
+internal object SwarmReducer {
+    fun hydrate(snapshot: SwarmSnapshot): SwarmUiState {
+        // A snapshot is authoritative. Only reconstruct pre-snapshot history if it is supplied.
+        val history = snapshot.events.distinctBy { it.eventId }.sortedBy { it.eventId }
+        val initial = if (history.firstOrNull()?.eventId == 1L && history.lastOrNull()?.eventId == snapshot.lastEventId &&
+            history.zipWithNext().all { (a,b) -> b.eventId == a.eventId + 1 }) {
+            SwarmSnapshot(snapshot.run.copy(status = "RUNNING", spent = 0.0, totalTokens = 0, activeCoroutines = null))
+        } else snapshot.copy(events = emptyList())
+        val replay = if (initial.lastEventId == 0L) history else emptyList()
+        return SwarmUiState(snapshot.copy(events = emptyList()), initial, replay)
+    }
+    fun accept(state: SwarmUiState, event: SwarmEvent): SwarmUiState {
+        val current = state.snapshot ?: return state
+        if (event.eventId <= current.lastEventId) return state
+        return state.copy(snapshot = apply(current, event), events = state.events + event)
+    }
+    fun apply(s: SwarmSnapshot, e: SwarmEvent): SwarmSnapshot {
+        val p = e.payload
+        val id = e.nodeId ?: p.str("nodeId") ?: p.str("id")
+        var nodes = s.nodes
+        var run = s.run
+        var messages = s.messages
+        var blackboard = s.blackboard
+        var outputs = s.outputs
+        var pending = s.pending
+        fun change(transform: (SwarmNode) -> SwarmNode) {
+            if (id == null) return
+            val existing = nodes.find { it.id == id } ?: SwarmNode(id, p.str("name") ?: id,
+                if (e.eventType in setOf(EventType.SUBAGENT_SUSPEND,EventType.SUBAGENT_RESUME)) NodeKind.OR_SUBAGENT else NodeKind.LOCAL_AGENT,
+                p.str("parentId"), p.str("model").orEmpty())
+            nodes = nodes.filterNot { it.id == id } + transform(existing)
+        }
+        when (e.eventType) {
+            EventType.SPAWN -> {
+                val node = p.read<SwarmNode>("node") ?: id?.let {
+                    SwarmNode(it, p.str("name") ?: it, p.str("kind")?.let(NodeKind::valueOf) ?: NodeKind.LOCAL_AGENT,
+                        p.str("parentId"), p.str("model").orEmpty())
+                }
+                if (node != null) nodes = nodes.filterNot { it.id == node.id } + node
+            }
+            EventType.STATE_CHANGE -> {
+                p.str("state")?.let { state -> change { it.copy(state = NodeState.valueOf(state),
+                    contextUtilization = p.num("contextUtilization") ?: it.contextUtilization) } }
+                p.str("runStatus")?.let { run = run.copy(status = it) }
+                if (p.str("state") != null && p.str("state") != "WAITING_HUMAN") pending = pending.filterNot { it.nodeId == id }
+            }
+            EventType.MSG_SENT -> {
+                val message = p.read<AgentMessage>("message") ?: AgentMessage(p.str("from") ?: id.orEmpty(),
+                    p.str("to").orEmpty(), p.str("subject").orEmpty(), p.str("text").orEmpty(), e.timestamp)
+                messages = messages + message
+            }
+            EventType.TOOL_START -> change { it.copy(state = NodeState.TOOL_CALL) }
+            EventType.TOOL_END -> change { it.copy(state = NodeState.THINKING) }
+            EventType.SUBAGENT_SUSPEND -> change { it.copy(state = NodeState.SUSPENDED) }
+            EventType.SUBAGENT_RESUME -> change { it.copy(state = NodeState.THINKING) }
+            EventType.TOKEN_DELTA -> if (id != null) {
+                outputs = outputs + (id to (outputs[id].orEmpty() + p.str("delta").orEmpty()))
+            }
+            EventType.COST_TICK -> {
+                if (id != null) change { it.copy(costUsd = p.num("costUsd") ?: it.costUsd,
+                    promptTokens = p.long("promptTokens") ?: it.promptTokens,
+                    completionTokens = p.long("completionTokens") ?: it.completionTokens,
+                    contextUtilization = p.num("contextUtilization") ?: it.contextUtilization) }
+                run = run.copy(spent = p.num("spent") ?: run.spent, totalTokens = p.long("totalTokens") ?: run.totalTokens,
+                    activeCoroutines = p.long("activeCoroutines")?.toInt() ?: run.activeCoroutines)
+            }
+            EventType.BLACKBOARD_UPDATE -> {
+                val item = p.read<BlackboardItem>("item")
+                if (item != null) blackboard = blackboard.filterNot { it.id == item.id } + item
+            }
+            EventType.HUMAN_INPUT_REQUIRED -> if (id != null) {
+                val question = p.read<HumanInput>("input") ?: HumanInput(id, p.str("question").orEmpty(),
+                    p.read<List<String>>("options").orEmpty(), p.str("requestId"))
+                pending = pending.filterNot { it.nodeId == id } + question
+                change { it.copy(state = NodeState.WAITING_HUMAN) }
+            }
+            EventType.RUN_COMPLETE -> { run = run.copy(status = "COMPLETED"); pending = emptyList() }
+            EventType.RUN_ERROR -> { run = run.copy(status = "ERROR"); pending = emptyList() }
+        }
+        return s.copy(run = run, nodes = nodes, messages = messages, blackboard = blackboard,
+            outputs = outputs, pending = pending, lastEventId = e.eventId)
+    }
+}
+internal class SwarmRepository(private val scope: CoroutineScope) {
+    private val mutable = MutableStateFlow(SwarmUiState())
+    val state = mutable.asStateFlow()
+    private var stream: Job? = null
+    private var api: SwarmApiClient? = null
+    private var generation = 0L
+    fun attach(client: SwarmApiClient, id: String, preserve: Boolean = false) {
+        val epoch = ++generation
+        stream?.cancel()
+        api = client
+        if (!preserve || mutable.value.snapshot?.run?.id != id) mutable.value = SwarmUiState()
+        stream = scope.launch {
+            var backoff = 500L
+            while (isActive && epoch == generation) {
+                try {
+                    if (mutable.value.snapshot == null) {
+                        val fresh = client.snapshot(id)
+                        ensureActive()
+                        if (epoch != generation) break
+                        mutable.value = SwarmReducer.hydrate(fresh)
+                    }
+                    if (mutable.value.snapshot?.run?.status in setOf("COMPLETED","ERROR","STOPPED","CANCELLED")) break
+                    SwarmSseClient(client).stream(id, mutable.value.snapshot?.lastEventId ?: 0).collect { update ->
+                        ensureActive()
+                        if (epoch != generation) throw CancellationException("Superseded stream")
+                        when (update) {
+                            SwarmStreamUpdate.Open -> mutable.update { it.copy(connected = true, error = null) }
+                            is SwarmStreamUpdate.Event -> {
+                                mutable.update { SwarmReducer.accept(it, update.value) }
+                                backoff = 500L
+                                if (update.value.eventType in setOf(EventType.RUN_COMPLETE, EventType.RUN_ERROR)) throw Terminal()
+                            }
+                        }
+                    }
+                } catch (_: Terminal) { break }
+                catch (e: CancellationException) { throw e }
+                catch (_: Exception) { if (epoch == generation) mutable.update { it.copy(error = "Connection lost; retrying from last applied event.") } }
+                finally { if (epoch == generation) mutable.update { it.copy(connected = false) } }
+                delay(backoff); backoff = (backoff * 2).coerceAtMost(30_000)
+            }
+        }
+    }
+    fun disconnect() { generation++; stream?.cancel(); stream = null; api = null; mutable.value = SwarmUiState() }
+    fun replay(index: Int?) { mutable.update { it.copy(replayIndex = index?.coerceIn(0, it.events.size)) } }
+    suspend fun interject(action: SwarmInterject) { requireNotNull(api).interject(requireNotNull(state.value.snapshot).run.id, action) }
+    suspend fun stop() { requireNotNull(api).stop(requireNotNull(state.value.snapshot).run.id) }
+    private class Terminal : Exception()
+}

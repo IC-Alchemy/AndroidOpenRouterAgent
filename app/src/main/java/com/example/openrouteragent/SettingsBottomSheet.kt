@@ -63,7 +63,7 @@ import kotlinx.coroutines.launch
  */
 internal val SETTINGS_SECTIONS = listOf(
     "keys" to "Keys", "tools" to "Tools", "routing" to "Routing", "model" to "Model",
-    "followup" to "Follow-up", "limits" to "Limits", "display" to "Display",
+    "followup" to "Follow-up", "limits" to "Limits", "display" to "Display", "swarm" to "Swarm (Dev)",
 )
 
 /** The page Settings opens on: Keys until an OpenRouter key is saved, then Tools. */
@@ -548,6 +548,7 @@ internal fun SettingsBottomSheet(
                     }
                     "followup" -> FollowUpSettings(sdkState, choices)
                     "limits" -> RunLimitSettings(sdkState)
+                    "swarm" -> com.example.openrouteragent.ui.swarm.SwarmSettings()
                     "display" -> {
                         OutlinedSection(title = "Appearance", highlighted = true) {
                             val labels = LocalControlLabels.current

@@ -38,7 +38,7 @@ import androidx.compose.ui.unit.dp
 /** Every place the toolbox opens. Each one is its own window over the chat. */
 internal enum class HubDestination {
     Tools, Skills, Subagents, MiniApps, Decisions, Workspaces, DeviceFiles, AllWorkspaceFiles, Usage, Keys, Settings,
-    Guide,
+    Guide, Swarm,
 }
 
 internal data class HubTile(
@@ -66,6 +66,7 @@ internal fun hubSections(
             enabled = canChangeSettings),
         HubTile(HubDestination.Skills, "Skills", StudioSymbols.Skills, countLabel(skillCount, "skill"),
             enabled = canChangeSettings),
+        HubTile(HubDestination.Swarm, "Cloud swarm", StudioSymbols.Network),
         HubTile(HubDestination.Subagents, "Subagents", StudioSymbols.Agent, enabled = canChangeSettings),
         HubTile(HubDestination.MiniApps, "Mini apps", StudioSymbols.MiniApps),
         HubTile(HubDestination.Decisions, "Decisions", StudioSymbols.Decisions),
