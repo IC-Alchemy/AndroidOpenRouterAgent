@@ -8,8 +8,7 @@ internal object SwarmReducer {
     fun hydrate(snapshot: SwarmSnapshot): SwarmUiState {
         // A snapshot is authoritative. Only reconstruct pre-snapshot history if it is supplied.
         val history = snapshot.events.distinctBy { it.eventId }.sortedBy { it.eventId }
-        val initial = if (history.firstOrNull()?.eventId == 1L && history.lastOrNull()?.eventId == snapshot.lastEventId &&
-            history.zipWithNext().all { (a,b) -> b.eventId == a.eventId + 1 }) {
+        val initial = if (history.firstOrNull()?.eventType == EventType.SPAWN && history.lastOrNull()?.eventId == snapshot.lastEventId) {
             SwarmSnapshot(snapshot.run.copy(status = "RUNNING", spent = 0.0, totalTokens = 0, activeCoroutines = null))
         } else snapshot.copy(events = emptyList())
         val replay = if (initial.lastEventId == 0L) history else emptyList()
@@ -56,7 +55,11 @@ internal object SwarmReducer {
                 messages = messages + message
             }
             EventType.TOOL_START -> change { it.copy(state = NodeState.TOOL_CALL) }
-            EventType.TOOL_END -> change { it.copy(state = NodeState.THINKING) }
+            EventType.TOOL_END -> change { it.copy(state = when (p.str("status")) {
+                "DONE" -> NodeState.DONE
+                "ERROR" -> NodeState.ERROR
+                else -> NodeState.THINKING
+            }) }
             EventType.SUBAGENT_SUSPEND -> change { it.copy(state = NodeState.SUSPENDED) }
             EventType.SUBAGENT_RESUME -> change { it.copy(state = NodeState.THINKING) }
             EventType.TOKEN_DELTA -> if (id != null) {
@@ -80,8 +83,8 @@ internal object SwarmReducer {
                 pending = pending.filterNot { it.nodeId == id } + question
                 change { it.copy(state = NodeState.WAITING_HUMAN) }
             }
-            EventType.RUN_COMPLETE -> { run = run.copy(status = "COMPLETED"); pending = emptyList() }
-            EventType.RUN_ERROR -> { run = run.copy(status = "ERROR"); pending = emptyList() }
+            EventType.RUN_COMPLETE -> { run = run.copy(status = p.str("status") ?: "COMPLETED"); pending = emptyList() }
+            EventType.RUN_ERROR -> { run = run.copy(status = p.str("status") ?: "FAILED"); pending = emptyList() }
         }
         return s.copy(run = run, nodes = nodes, messages = messages, blackboard = blackboard,
             outputs = outputs, pending = pending, lastEventId = e.eventId)
@@ -108,7 +111,7 @@ internal class SwarmRepository(private val scope: CoroutineScope) {
                         if (epoch != generation) break
                         mutable.value = SwarmReducer.hydrate(fresh)
                     }
-                    if (mutable.value.snapshot?.run?.status in setOf("COMPLETED","ERROR","STOPPED","CANCELLED")) break
+                    if (mutable.value.snapshot?.run?.status in setOf("COMPLETED","FAILED","ERROR","STOPPED","CANCELLED")) break
                     SwarmSseClient(client).stream(id, mutable.value.snapshot?.lastEventId ?: 0).collect { update ->
                         ensureActive()
                         if (epoch != generation) throw CancellationException("Superseded stream")
