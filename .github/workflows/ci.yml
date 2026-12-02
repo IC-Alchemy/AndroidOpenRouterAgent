@@ -94,6 +94,9 @@ jobs:
         working-directory: .
         run: |
           if ! git diff --exit-code --stat -- app/src/main/assets/agent; then
+            echo "----- BEGIN STALE BUNDLE PATCH -----"
+            git --no-pager diff --no-color -- app/src/main/assets/agent | head -n 5000
+            echo "----- END STALE BUNDLE PATCH -----"
             echo "::error::app/src/main/assets/agent is stale. Run 'npm run build' in agent-runtime and commit the result, run the Rebuild Agent Runtime workflow, or commit the files from this run's rebuilt-agent-bundle artifact."
             exit 1
           fi
