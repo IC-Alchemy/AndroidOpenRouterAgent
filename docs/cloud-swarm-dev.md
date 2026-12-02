@@ -4,13 +4,13 @@ Open Settings → Swarm (Dev), enter your trusted HTTPS VPS base URL and dev sec
 
 The Android client sends X-OpenRouter-Key only on POST /v1/swarms; the dev secret is scoped to swarm requests and encrypted with the existing Android Keystore. Redirects are disabled. No Firebase, billing, or sign-in changes.
 
-## Contract assumptions to validate against the VPS
-The server source/OpenAPI schema was not available during this change. The models follow the supplied event names; the remaining JSON field names, nesting and control actions are provisional:
+## VPS contract (Cloud Swarm server 0.2 compatibility build)
+The standalone server accepts the Android launch and control DTOs and provides camelCase fields alongside the original v1 fields. Live deployment still needs verification.
 - eventId is a monotonically increasing integer, timestamp is Unix milliseconds, payload is an object; contextUtilization is 0–100.
 - POST returns a SwarmRun; snapshot returns run, nodes, messages, blackboard, outputs, pending, lastEventId, and optionally the complete events list. GET /health returns status and activeRuns.
-- Controls use MESSAGE, ANSWER_HUMAN_INPUT, PAUSE_ALL, RESUME_ALL, PAUSE_NODE, RESUME_NODE, STOP_NODE and SWAP_MODEL through interject. Server must implement/authorize these; no local cancellation of remote coroutines is implied.
+- Controls use MESSAGE, ANSWER_HUMAN_INPUT, PAUSE_ALL, RESUME_ALL, PAUSE_NODE, RESUME_NODE and STOP_NODE through interject. Hosted workers/advisors are read-only; manage their parent local agent. Live model swapping is intentionally unavailable because opaque provider transcripts cannot safely be assumed portable across models. The preset advisor uses the reviewer model unless an explicit advisor model is configured through the canonical server API.
 - COST_TICK is cumulative rather than incremental; tokens/sec is derived from timestamped cumulative totals. Savings cannot be asserted without a counterfactual baseline.
-- Snapshot history is replayable before the snapshot only if the complete contiguous event history is included. Otherwise replay begins at the snapshot.
+- Snapshot history is replayable before the snapshot only if the complete ordered event history (global SQLite IDs may have gaps between runs) is included. Otherwise replay begins at the snapshot.
 - POST launch has no supplied idempotency contract. If the response is lost, inspect server runs before retrying; do not blindly retry paid launches.
 - Private model reasoning is not synthesized. Tool JSON and streamed visible output are shown when actually supplied by the server.
 

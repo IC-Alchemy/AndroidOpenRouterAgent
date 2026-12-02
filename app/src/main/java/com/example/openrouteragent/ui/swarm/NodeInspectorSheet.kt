@@ -18,7 +18,6 @@ import com.example.openrouteragent.data.swarm.*
     val human = snapshot.pending.find { it.nodeId == nodeId }
     var tab by remember(nodeId,edge) { mutableIntStateOf(if (edge == null) 0 else 1) }
     var message by remember(nodeId) { mutableStateOf("") }
-    var pickModel by remember { mutableStateOf(false) }
     var confirmStop by remember { mutableStateOf(false) }
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(Modifier.fillMaxWidth().fillMaxHeight(.85f).padding(16.dp).navigationBarsPadding().imePadding(),
@@ -44,7 +43,7 @@ import com.example.openrouteragent.data.swarm.*
                     HorizontalDivider()
                 }
             }
-            if (node != null && !readOnly) {
+            if (node != null && node.kind == NodeKind.LOCAL_AGENT && !readOnly && node.state != NodeState.ERROR) {
                 if (human != null) {
                     Text(human.question,color = nodeColor(NodeState.WAITING_HUMAN))
                     Row(Modifier.fillMaxWidth()) {
@@ -65,18 +64,10 @@ import com.example.openrouteragent.data.swarm.*
                         TextButton(onClick = { onAction(SwarmInterject(if (node.state == NodeState.PAUSED) "RESUME_NODE" else "PAUSE_NODE",node.id)) }) {
                             Text(if (node.state == NodeState.PAUSED) "Resume" else "Pause")
                         }
-                        TextButton(onClick = { pickModel = true }) { Text("Model") }
                         TextButton(onClick = { confirmStop = true }) { Text("Stop node") }
                     }
                 }
-            } else if (readOnly) Text("Read-only inspection")
-        }
-    }
-    if (pickModel && node != null) {
-        val models = agent.availableModels.filterNot { isOpenAiModel(it.id) || isCustomModel(it.id) }
-        ModelPicker(models,models.find { it.id == node.model },true,agent.catalogLoading,null,
-            { agent.refreshModels() },{pickModel=false},allowManual = true,title = "Swap agent model") {
-            onAction(SwarmInterject("SWAP_MODEL",node.id,model = it.id)); pickModel=false
+            } else if (node != null || readOnly) Text("Read-only inspection")
         }
     }
     if (confirmStop && node != null) AlertDialog(onDismissRequest = { confirmStop=false },title = { Text("Stop ${node.name}?") },

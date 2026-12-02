@@ -23,4 +23,25 @@ class SwarmReducerTest {
         assertEquals(NodeState.SUSPENDED, state.copy(replayIndex = 1).visible!!.nodes.single().state)
         assertTrue(state.copy(replayIndex = 0).visible!!.nodes.isEmpty())
     }
+
+    @Test fun globalEventIdsAndTerminalStatus() {
+        val events = listOf(
+            event(17, EventType.SPAWN, payload = buildJsonObject { put("name","Worker") }),
+            event(23, EventType.TOKEN_DELTA, payload = buildJsonObject { put("delta","hello") }),
+            event(35, EventType.RUN_COMPLETE, payload = buildJsonObject { put("status","STOPPED") })
+        )
+        val snap = SwarmSnapshot(SwarmRun("r", status = "STOPPED"), lastEventId = 35, events = events)
+        val state = SwarmReducer.hydrate(snap)
+        assertEquals(3, state.events.size)
+        assertEquals("hello", state.copy(replayIndex = 2).visible!!.outputs["worker"])
+        assertEquals("STOPPED", state.copy(replayIndex = 3).visible!!.run.status)
+        assertEquals("FAILED", SwarmReducer.apply(snap, event(40, EventType.RUN_ERROR,
+            payload = buildJsonObject { put("status","FAILED") })).run.status)
+    }
+    @Test fun hostedToolCompletionPreservesDoneState() {
+        val snap = SwarmSnapshot(SwarmRun("r"), nodes = listOf(SwarmNode("worker", kind = NodeKind.OR_SUBAGENT)))
+        val ended = SwarmReducer.apply(snap, event(1, EventType.TOOL_END,
+            payload = buildJsonObject { put("status","DONE") }))
+        assertEquals(NodeState.DONE, ended.nodes.single().state)
+    }
 }
