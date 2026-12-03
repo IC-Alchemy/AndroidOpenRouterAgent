@@ -129,5 +129,7 @@ test('dev build embeds fixture', () => {
 test('the player the app ships is the one these sources build', () => {
   const shipped = new URL('../app/src/main/assets/replay/player.html', root);
   assert.ok(existsSync(shipped), 'app/src/main/assets/replay/player.html exists: run npm run build');
-  assert.equal(readFileSync(shipped, 'utf8'), buildPlayer(), 'the shipped player is stale: run npm run build');
+  assert.equal(readFileSync(shipped, 'utf8').replace(/
+/g, '
+'), buildPlayer(), 'the shipped player is stale: run npm run build');   // a checkout may have changed the line endings
 });
