@@ -40,6 +40,14 @@ internal class SwarmApiClient(private val server: SwarmServer, client: OkHttpCli
     internal fun launchRequest(spec: SwarmLaunch, key: String): Request =
         request("v1","swarms").header("X-OpenRouter-Key", key)
             .post(body(swarmJson.encodeToString(spec))).build()
+    suspend fun library(): SwarmLibrary = execute(libraryRequest())
+    internal fun libraryRequest(): Request = request("v1","catalog").build()
+    suspend fun plan(request: PlanRequest, key: String): TeamPlan {
+        require(key.isNotBlank()) { "Connect an OpenRouter key first." }
+        return execute(planRequest(request, key))
+    }
+    internal fun planRequest(plan: PlanRequest, key: String): Request =
+        request("v1","swarms","plan").header("X-OpenRouter-Key", key).post(body(swarmJson.encodeToString(plan))).build()
     suspend fun snapshot(id: String): SwarmSnapshot = execute(request("v1","swarms",id,"snapshot").build())
     private suspend fun command(request: Request) = withContext(Dispatchers.IO) {
         http.newCall(request).execute().use { if (!it.isSuccessful) throw IOException("Swarm server HTTP ${it.code}") }

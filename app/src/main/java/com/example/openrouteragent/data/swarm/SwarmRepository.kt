@@ -81,6 +81,7 @@ internal object SwarmReducer {
                 pending = pending.filterNot { it.nodeId == id } + question
                 change { it.copy(state = NodeState.WAITING_HUMAN) }
             }
+            EventType.HUMAN_INPUT_EXPIRED, EventType.HUMAN_INPUT_ANSWERED -> Unit
             EventType.RUN_COMPLETE -> { run = run.copy(status = "COMPLETED"); pending = emptyList() }
             EventType.RUN_ERROR -> { run = run.copy(status = "ERROR"); pending = emptyList() }
         }
