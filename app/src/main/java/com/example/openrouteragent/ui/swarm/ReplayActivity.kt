@@ -22,6 +22,8 @@ import android.webkit.WebViewClient
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
@@ -338,7 +340,6 @@ class ReplayActivity : ComponentActivity() {
     private var leaving by mutableStateOf(false)
     private var offer by mutableStateOf(false)
     private var viewerProblem by mutableStateOf<String?>(null)
-    private val createFile = registerForActivityResult(ActivityResultContracts.CreateDocument("text/html")) { uri -> if (uri != null) vm.writeTo(uri) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -385,9 +386,10 @@ class ReplayActivity : ComponentActivity() {
         val notices by vm.notices.collectAsState()
         val loader = remember { createReplayAssetLoader(this@ReplayActivity) }
         BackHandler { requestLeave() }
-        val actions = remember(vm) {
+        val createFile = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/html")) { uri -> if (uri != null) vm.writeTo(uri) }
+        val actions = remember(vm, createFile) {
             ReplayActions(onBack = { requestLeave() }, onRetry = { vm.retry() }, onSummary = { vm.summarize() }, onSaveOffline = { vm.saveOffline() },
-                onSaveFile = { saveToPhone() }, onShare = { share() }, onDismissNotice = { vm.dismiss(it) }, onDismissOffer = { offer = false },
+                onSaveFile = { saveToPhone(createFile) }, onShare = { share() }, onDismissNotice = { vm.dismiss(it) }, onDismissOffer = { offer = false },
                 onStay = { leaving = false }, onLeave = { leaving = false; finish() })
         }
         ReplayContent(opened, load, work, notices, actions, offerExport = offer && load is ReplayLoad.Ready, confirmLeave = leaving && ReplayWork.SUMMARY in work,
@@ -416,7 +418,7 @@ class ReplayActivity : ComponentActivity() {
         catch (_: ActivityNotFoundException) { vm.report(ReplayNoticeKind.VIEWER, "No app on this phone can open that link.") }
     }
 
-    private fun saveToPhone() {
+    private fun saveToPhone(createFile: ActivityResultLauncher<String>) {
         offer = false
         val name = (vm.load.value as? ReplayLoad.Ready)?.fileName ?: return
         try { createFile.launch(name) }
