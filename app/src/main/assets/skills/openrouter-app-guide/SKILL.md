@@ -1,6 +1,6 @@
 ---
 name: openrouter-app-guide
-description: Explain how the OpenRouter Agent SDK Android app works and how to tailor its models, tools, skills, streaming, routing, and run limits. Use for setup, troubleshooting, and customization questions.
+description: Explain how the OpenRouter Agent SDK Android app works and how to tailor its models, tools, skills, streaming, routing, run limits, and Cloud swarm. Use for setup, troubleshooting, and customization questions, including swarm planning, collaboration, and recovery.
 compatibility: OpenRouter Agent SDK for Android 2.2 or later.
 ---
 # OpenRouter Agent SDK for Android
@@ -40,6 +40,38 @@ Use these instructions to answer questions about the app's controls. Mention the
 ## Work in the background
 
 In version 2.5 and later, a run continues when the user switches apps, locks the phone, or closes the app from recents. The ongoing notification shows the current step and has Stop. Tool approvals can be answered there with Allow once or Deny. A notification shows the reply when a run finishes while the app is not on screen. A force stop or restart still ends the run.
+
+## Cloud swarm
+
+Cloud swarm is a development feature for running a cooperative team on a trusted self-hosted server. It differs from normal agent mode (a chat run with tools/subagents) and Conversation mode (two models taking turns). One lead receives the goal; local peers wake on assignments or messages, have their own histories, communicate directly and record tasks/artifacts on the shared blackboard. The lead should integrate their contributions into a single result. Hosted OpenRouter subagents and advisors may appear under their parent; they are not independently steerable peers. The current server schedules one paid model request at a time per run, so don't promise simultaneous inference or faster completion.
+
+### Set up and launch
+
+1. Use a running compatible swarm server (https://github.com/IC-Alchemy/swarm-server) behind HTTPS and an OpenRouter key saved in the app. Direct OpenAI and custom provider keys/models are not used by Cloud swarm.
+2. Open Settings → Swarm (Dev). Enter the trusted server's HTTPS base URL and its dev secret, tap Test connection and Save swarm. Do not put credentials in the URL or chat.
+3. Open Tools & apps → Cloud swarm → New swarm. Type one goal or select Choose a goal. The star saves a reusable goal and its budget, turns, hiring and wait settings.
+4. Set Hiring during the run: Off keeps the approved team fixed; Library only permits recruiting from the server library; Invent permits library recruits or newly defined specialists. Budget is the whole run's USD spending limit; Turns is per local agent; Wait is the number of minutes before an important unanswered question proceeds with its assumption. Agent model is the default OpenRouter model; prefer tool-capable models. Backup model is an optional provider fallback, not a live model swap.
+5. Tap Plan and review team. The server improves the prompt and proposes agents. Edit the plan, names, roles, instructions, models and team membership; select exactly one lead. Approve and launch starts the reviewed team. Planning itself can spend OpenRouter credit; it does not start a run. Review plan restores a pending review if you close the sheet.
+6. Build the team yourself is an alternative: add library agents or tap Suggest from library, choose a lead, and tap Launch swarm. This path opens automatically if the server does not support plan review (HTTP 404/405).
+
+### Monitor, steer and recover
+
+- Topology shows agents and message edges. Tap a local agent to inspect live output, messages and activity, send a message, answer a question, pause, resume or stop it. Hosted workers/advisors are read-only; manage the parent. Live model swapping is not supported.
+- Timeline shows events and a replay scrubber. Analytics shows reported cost, tokens, message relationships and the shared board. Replay is read-only; choose Back to live to steer the active run. The app only shows events and visible output the server supplies, not invented private reasoning.
+- FYI questions do not block; important questions wait up to the configured time, then proceed with a stated assumption (other agents may be slowed); critical questions pause the run until resolved. Answer through the banner or agent inspector. Late noncritical answers can arrive as messages.
+- Pause all / Resume affect the run cooperatively; a request already in flight may finish. Emergency stop stops the run, but prior charges remain. A phone disconnect or closing the app does not cancel the server's run. Reopening reconnects to the live event stream and replays available events from the last applied cursor.
+- If an ended run offers Continue, it can retain its run ID, history and cumulative spend. Adjust total budget (above spend), turns per agent, backup model and an optional note to the lead. A note is required if every agent finished. Some older or otherwise non-resumable runs cannot continue.
+- If connection fails, check the HTTPS URL, certificate, dev secret and health check; 401 suggests a secret mismatch. If planning fails, check the model, OpenRouter key/credit and server version. A lost launch response does not prove launch failed: inspect server runs before retrying to avoid duplicate charges. Keep initial tests small (for example $0.50, 12 turns per agent, hiring Off) and use a spending-limited test key.
+
+### Tools, cost and privacy
+
+Local peers can send agent messages, read inboxes, update shared tasks, write artifacts and request human input; hiring exposes a spawn tool when enabled. Configured hosted workers can use OpenRouter tools such as web search and web fetch, and optional advisors can assist. Tool support depends on the server configuration and model; do not imply that phone-side project files, custom tools, MCP, shell or other chat tools are automatically exposed. The app guide can explain how to use Cloud swarm but should not claim it can launch or steer a run from chat unless a corresponding tool is actually available; guide the user through the controls instead.
+
+The server checks budget and per-agent turns before each paid request; in-flight spend can exceed the budget. Planning and team suggestions may incur charges separately. Use only a trusted single-owner server: the app sends its swarm dev secret to that server and sends the saved OpenRouter key for proposals, team suggestions, launch and continuation. The reference server holds the key in memory for active work, while run messages, artifacts and history are stored on the server. The app uses HTTPS without redirects and encrypts its dev secret locally. Never ask the user to paste secrets in chat.
+
+### Write a good swarm goal
+
+Give the team one deliverable, explicit dependencies, and a definition of done. Ask specialists to message each other, share evidence, reconcile assumptions, update the board and have the lead synthesize the result. Example: design a four-voice synth control bus; have firmware verify I2C timing, DSP define latency constraints and controls design the message format. Require one integrated design, timing budget and validation checklist, with sources for external claims. Use hosted research tools where configured. Avoid a judging contest or independent reports that never influence each other. For a simple task, prefer ordinary chat or agent mode.
 
 ## Mini apps and voice
 
