@@ -130,9 +130,12 @@ private fun List<ProposedAgent>.leadFirstFlagged(): List<ProposedAgent> {
                 OutlinedTextField(name, { name = it }, label = { Text("Name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(role, { role = it }, label = { Text("Role") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(description, { description = it }, label = { Text("What it does") }, minLines = 2, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(instructions, { instructions = it }, label = { Text("Instructions (optional)") }, minLines = 3,
-                    modifier = Modifier.fillMaxWidth())
-                Text("Leave instructions empty to build them from the role and description.", style = MaterialTheme.typography.bodySmall)
+                val library = start?.catalogId != null
+                OutlinedTextField(instructions, { instructions = it }, label = { Text(if (library) "Extra instructions (optional)" else "Instructions (optional)") },
+                    minLines = 3, modifier = Modifier.fillMaxWidth())
+                Text(if (library) "This agent keeps its own library prompt. Anything you write here is added to it."
+                    else "Leave instructions empty to build them from the role and description.", style = MaterialTheme.typography.bodySmall)
+                Text("Names can use letters, numbers, spaces, _ and -.", style = MaterialTheme.typography.bodySmall)
             }
         },
         confirmButton = {

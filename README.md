@@ -28,7 +28,7 @@ The [user guide](docs/USER_GUIDE.md) covers every feature, plus streaming, recov
 
 A swarm is several agents working together on one goal: a lead that hands out work, peers that message each other and share a task board, and optional hosted subagents and advisors. The agents run on a swarm server you host, not on the phone, so a run keeps going when the app is closed. The app starts runs, shows them live and lets you step in.
 
-The server's code is in [IC-Alchemy/swarm](https://github.com/IC-Alchemy/swarm). This repository is only the Android client.
+The server's code is in [IC-Alchemy/swarm-server](https://github.com/IC-Alchemy/swarm-server). This repository is only the Android client.
 
 ### Connect the app to your server
 

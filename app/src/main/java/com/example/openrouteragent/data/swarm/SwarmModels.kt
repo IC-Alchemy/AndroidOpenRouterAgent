@@ -32,7 +32,9 @@ internal val swarmJson = Json { ignoreUnknownKeys = true; encodeDefaults = true 
     val tools: List<JsonObject> = emptyList(), val enableAdvisor: Boolean = false,
     @EncodeDefault(EncodeDefault.Mode.NEVER) val role: String? = null,
     @EncodeDefault(EncodeDefault.Mode.NEVER) val description: String? = null,
-    @EncodeDefault(EncodeDefault.Mode.NEVER) val isNew: Boolean? = null)
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val isNew: Boolean? = null,
+    /** A library agent the server picked; the server uses its own prompt and adds [instructions] as extra direction. */
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val catalogId: String? = null)
 @OptIn(ExperimentalSerializationApi::class)
 @Serializable data class SwarmLaunch(val goal: String, val maxBudget: Double = .5, val maxTurns: Int = 12, val agents: List<SwarmAgentSpec>,
     @EncodeDefault(EncodeDefault.Mode.NEVER) val proposalId: String? = null,
@@ -44,7 +46,8 @@ internal val swarmJson = Json { ignoreUnknownKeys = true; encodeDefaults = true 
 /** One agent the server suggests: an existing agent it picked (isNew = false) or one it made for this prompt. */
 @Serializable data class ProposedAgent(val id: String = "", val name: String = id, val role: String = "",
     val description: String = "", val isNew: Boolean = false, val model: String = "", val instructions: String = "",
-    val entrypoint: Boolean = false, val tools: List<JsonObject> = emptyList(), val enableAdvisor: Boolean = false)
+    val entrypoint: Boolean = false, val tools: List<JsonObject> = emptyList(), val enableAdvisor: Boolean = false,
+    val catalogId: String? = null)
 /** Response of POST /v1/swarms/proposals: the improved plan and the proposed team, shown to the user once. */
 @Serializable data class SwarmProposal(val proposalId: String? = null, val originalPrompt: String = "",
     val improvedPlan: String = "", val agents: List<ProposedAgent> = emptyList())
@@ -53,11 +56,15 @@ data class SwarmDraft(val request: SwarmProposalRequest, val proposal: SwarmProp
 
 private val unsafeId = Regex("[^a-z0-9_-]+")
 internal fun agentIdFor(name: String): String = name.trim().lowercase().replace(unsafeId, "_").trim('_').take(40).ifBlank { "agent" }
+/** The swarm server's rule for agent names. */
+private val agentName = Regex("[A-Za-z0-9_ -]+")
 
 /**
  * Turns what the user approved into the launch request. The approved plan becomes the run's goal and the
  * approved agents become the team, in order. Exactly one agent is the entrypoint (the first flagged one,
- * else the first agent), ids are unique, and a blank model falls back to [defaultModel].
+ * else the first agent), ids are unique, and a blank model falls back to [defaultModel]. Names follow the server's
+ * rule (letters, digits, spaces, _ and -) and are unique ignoring case. A library agent ([ProposedAgent.catalogId])
+ * keeps its server-side prompt, so only the user's own instructions are sent and blank means none.
  */
 internal fun SwarmProposal.toLaunch(plan: String, team: List<ProposedAgent>, maxBudget: Double, maxTurns: Int,
     defaultModel: String): SwarmLaunch {
@@ -66,6 +73,7 @@ internal fun SwarmProposal.toLaunch(plan: String, team: List<ProposedAgent>, max
     require(maxBudget.isFinite() && maxBudget > 0 && maxTurns > 0) { "Set a budget and turn limit." }
     val entry = team.indexOfFirst { it.entrypoint }.coerceAtLeast(0)
     val used = mutableSetOf<String>()
+    val names = mutableSetOf<String>()
     val specs = team.mapIndexed { i, agent ->
         val model = agent.model.trim().ifBlank { defaultModel.trim() }
         require(model.isNotBlank()) { "Choose a model for ${agent.name.ifBlank { "every agent" }}." }
@@ -74,15 +82,18 @@ internal fun SwarmProposal.toLaunch(plan: String, team: List<ProposedAgent>, max
         var n = 2
         while (!used.add(id)) id = "$base-${n++}"
         val name = agent.name.trim().ifBlank { id }
+        require(agentName.matches(name)) { "\"$name\" can only use letters, numbers, spaces, _ and -." }
+        require(names.add(name.lowercase())) { "Two agents are named $name. Rename one." }
         val role = agent.role.trim()
         val description = agent.description.trim()
-        val instructions = agent.instructions.trim().ifBlank {
+        val catalogId = agent.catalogId?.trim()?.takeIf { it.isNotEmpty() }
+        val instructions = if (catalogId != null) agent.instructions.trim() else agent.instructions.trim().ifBlank {
             listOf(if (role.isNotEmpty()) "You are $name, the $role." else "You are $name.", description)
                 .filter { it.isNotEmpty() }.joinToString(" ")
         }
         SwarmAgentSpec(id, name, model, entrypoint = i == entry, instructions = instructions, tools = agent.tools,
             enableAdvisor = agent.enableAdvisor, role = role.ifEmpty { null }, description = description.ifEmpty { null },
-            isNew = agent.isNew)
+            isNew = agent.isNew, catalogId = catalogId)
     }
     return SwarmLaunch(plan.trim(), maxBudget, maxTurns, specs, proposalId = proposalId?.takeIf { it.isNotBlank() },
         originalPrompt = originalPrompt.trim().ifEmpty { null })

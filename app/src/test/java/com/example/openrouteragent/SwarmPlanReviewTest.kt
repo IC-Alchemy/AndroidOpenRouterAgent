@@ -52,7 +52,7 @@ class SwarmPlanReviewTest {
     }
 
     @Test fun exactlyOneLeadAndUniqueIds() {
-        val team = listOf(ProposedAgent("", "Helper", isNew = true), ProposedAgent("", "Helper", isNew = true, entrypoint = true),
+        val team = listOf(ProposedAgent("", "Helper", isNew = true), ProposedAgent("", "Helper_", isNew = true, entrypoint = true),
             ProposedAgent("x", "X", entrypoint = true))
         val launch = proposal.toLaunch("plan", team, .5, 12, "m")
         assertEquals(listOf("helper", "helper-2", "x"), launch.agents.map { it.id })
@@ -66,6 +66,30 @@ class SwarmPlanReviewTest {
         assertThrows(IllegalArgumentException::class.java) { proposal.toLaunch("plan", emptyList(), .5, 12, "m") }
         assertThrows(IllegalArgumentException::class.java) { proposal.toLaunch("plan", listOf(ProposedAgent("a", "A")), .5, 12, "") }
         assertThrows(IllegalArgumentException::class.java) { proposal.toLaunch("plan", proposal.agents, 0.0, 12, "m") }
+    }
+
+    @Test fun libraryAgentsKeepTheirServerPrompt() {
+        val workers = listOf(buildJsonObject {
+            put("type", "openrouter:subagent"); put("catalogId", "datasheet_reader"); put("name", "datasheet_reader"); put("model", "m")
+        })
+        val team = listOf(ProposedAgent("producer", "Producer", "Lead", "Splits the work", entrypoint = true, catalogId = "producer", tools = workers),
+            ProposedAgent("filter_designer", "Filter Designer", catalogId = "filter_designer", instructions = " Keep it under 40 lines. "),
+            ProposedAgent("calibrator", "Calibrator", "Tuning", isNew = true))
+        val launch = proposal.toLaunch("plan", team, .5, 12, "m")
+        assertEquals(listOf("producer", "filter_designer", null), launch.agents.map { it.catalogId })
+        assertEquals(listOf("", "Keep it under 40 lines.", "You are Calibrator, the Tuning."), launch.agents.map { it.instructions })
+        assertEquals(workers, launch.agents[0].tools)
+        val json = Json.parseToJsonElement(swarmJson.encodeToString(launch)).jsonObject["agents"]!!.jsonArray
+        assertEquals("producer", json[0].jsonObject["catalogId"]?.jsonPrimitive?.content)
+        assertFalse("catalogId" in json[2].jsonObject)
+    }
+
+    @Test fun namesFollowTheServerRules() {
+        assertThrows(IllegalArgumentException::class.java) {
+            proposal.toLaunch("plan", listOf(ProposedAgent("a", "Panel Tester!")), .5, 12, "m")
+        }
+        val clash = runCatching { proposal.toLaunch("plan", listOf(ProposedAgent("a", "Tester"), ProposedAgent("b", "tester")), .5, 12, "m") }
+        assertEquals("Two agents are named tester. Rename one.", clash.exceptionOrNull()?.message)
     }
 
     @Test fun directLaunchBodyIsUnchanged() {

@@ -19,6 +19,8 @@ Request body:
 }
 ```
 
+The server also accepts an optional `plannerModel` for the planning call; the app doesn't send it, so the server plans with `defaultModel`.
+
 `maxBudget` and `maxTurns` are the limits the user set for the run, so the server can size the team. `defaultModel` is the model the user chose for agents; the server may use it for the agents it proposes.
 
 Response body (`200`):
@@ -30,15 +32,18 @@ Response body (`200`):
   "improvedPlan": "the rewritten, clearer plan",
   "agents": [
     {
-      "id": "lead",
-      "name": "Lead",
-      "role": "Coordinator",
+      "id": "producer",
+      "catalogId": "producer",
+      "name": "Producer",
+      "role": "Leads",
       "description": "One line on what this agent does here",
       "isNew": false,
       "model": "optional; blank means use defaultModel",
-      "instructions": "optional system instructions",
+      "instructions": "",
       "entrypoint": true,
-      "tools": [],
+      "tools": [
+        {"type": "openrouter:subagent", "catalogId": "datasheet_reader", "name": "datasheet_reader", "model": "provider/model-id"}
+      ],
       "enableAdvisor": false
     }
   ]
@@ -47,14 +52,18 @@ Response body (`200`):
 
 - Required per agent: `id`, `name`, `role`, `description`, `isNew`. The rest are optional.
 - `isNew: false` means an existing agent the server picked (keep its stable `id`). `isNew: true` means one the server made for this prompt.
+- A library agent carries `catalogId` and empty `instructions`: its prompt stays on the server. A new agent has no `catalogId` and comes with its own `instructions`.
+- Hosted workers come as `openrouter:subagent` entries in `tools` on the agent that uses them, with `catalogId` and a `model`. The app passes them through unchanged.
+- Names use only letters, digits, spaces, `_` and `-`, and are unique ignoring case, because the launch rejects anything else.
 - Mark one agent `entrypoint: true`. If none is marked, the app makes the first agent the lead.
 - Unknown fields are ignored. A missing `originalPrompt` or `improvedPlan` falls back to the user's prompt.
 - Proposing must not start a run or spend beyond the planning call.
 - If the server answers 404 or 405, the app tells the user this server can't review plans yet and offers the fixed team.
+- A missing key or bad body is 400. A planning failure is 502 `{"error": "proposal_failed", "reason": "..."}`; the app shows it as a failed request.
 
 ## 2. Approve: the existing `POST /v1/swarms`
 
-Approval goes through the launch endpoint that already exists, so no second new route is needed. The approved plan becomes `goal`, and the approved agents, in order, become `agents`. Three optional fields are added, and each agent may carry three more. They are left out entirely on a direct launch, so the fixed-team launch body is byte-for-byte what it was.
+Approval goes through the launch endpoint that already exists, so no second new route is needed. The approved plan becomes `goal`, and the approved agents, in order, become `agents`. Two optional fields are added, and each agent may carry four more. They are left out entirely on a direct launch, so the fixed-team launch body is byte-for-byte what it was.
 
 ```json
 {
@@ -76,6 +85,18 @@ Approval goes through the launch endpoint that already exists, so no second new 
       "role": "Copy writer",
       "description": "Writes the screen text",
       "isNew": true
+    },
+    {
+      "id": "producer",
+      "catalogId": "producer",
+      "name": "Producer",
+      "model": "provider/model-id",
+      "kind": "LOCAL_AGENT",
+      "entrypoint": true,
+      "instructions": "",
+      "tools": [],
+      "enableAdvisor": false,
+      "isNew": false
     }
   ]
 }
@@ -84,7 +105,9 @@ Approval goes through the launch endpoint that already exists, so no second new 
 What the server should do with it:
 
 - Run exactly this `goal` and these `agents`. The user may have edited anything, so don't re-plan or swap agents back from the proposal.
-- `instructions` is always filled in. If the user left it blank, the app builds it from name, role and description.
+- For an agent with `catalogId`, the server uses the library prompt and appends `instructions`, if any, as extra direction from the owner. For any other agent, `instructions` is always filled in; if the user left it blank, the app builds it from name, role and description.
+- `role`, `description`, `isNew`, `proposalId` and `originalPrompt` are informational; the server ignores fields it doesn't use. A missing `role` falls back to the library name or the agent's name.
+- The app checks names against the server's rule before it enables Approve.
 - Exactly one agent has `entrypoint: true`. Ids are unique; the app adds `-2`, `-3` to duplicates. Agents the user added have ids made from their name.
 - An agent with `isNew: false` keeps its library `id`, but its name, role, description, instructions or model may have been edited for this run.
 - Saving approved new agents to the server's library is up to the server; the app doesn't ask for it.
