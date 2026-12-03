@@ -573,8 +573,8 @@ function block(doc, parent, t, opts, depth) {
 }
 
 /**
- * Tokens to a DocumentFragment. Uses createElement, createTextNode, setAttribute and textContent only: no innerHTML, no
- * parsing of strings into markup. opts.copy(text) -> Promise overrides how the code-block copy button writes to the clipboard.
+ * Tokens to a DocumentFragment. Uses createElement, createTextNode, setAttribute and textContent only: no string is ever
+ * parsed into markup. opts.copy(text) -> Promise overrides how the code-block copy button writes to the clipboard.
  */
 export function render(tokens, doc, opts) {
   const d = doc || globalThis.document;
