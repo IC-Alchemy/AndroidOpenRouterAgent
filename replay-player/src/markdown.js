@@ -237,12 +237,11 @@ export function tokenize(text) {
 // ---- inline ---------------------------------------------------------------------------------------------------------------
 
 const NEXT = /[\\`*_~\[!<\n]|https?:\/\//gi;
-const BARE_URL = /https?:\/\/[^\s<>\u0000-\u001f]{1,2000}/iy;
+const BARE_URL = /https?:\/\/[^\s<>\u0000-\u001f\u007f-\u009f]{1,2000}/iy;   // the same characters safeHref allows
 const AUTOLINK = /<((?:https?:\/\/|mailto:)[^\s<>]{1,2000})>/iy;
 const PUNCT = /[!-/:-@[-`{-~]/;
 const isSpace = c => c === undefined || /\s/.test(c);
 const isAlnum = c => c !== undefined && /[\p{L}\p{N}]/u.test(c);
-const count = (s, ch) => { let k = 0; for (let j = 0; j < s.length; j++) if (s[j] === ch) k++; return k; };
 
 /** `[label](dest "title")` starting at the '['. Returns where it ends, or null if this is not that construct. */
 function parseLink(text, i, ctx, lastClose) {
@@ -262,8 +261,15 @@ function parseLink(text, i, ctx, lastClose) {
   while (p < n && /\s/.test(text[p])) p++;
   let dest;
   if (text[p] === '<') {
-    const close = text.indexOf('>', p + 1);
-    if (close < 0 || close - p > 2000 || /[\n<]/.test(text.slice(p + 1, close))) return null;
+    // Look for the closing '>' only inside a window: scanning the whole rest of the text for every '[a](<' is quadratic.
+    const stop = Math.min(n, p + 2001);
+    let close = -1;
+    for (let q = p + 1; q < stop; q++) {
+      const c = text[q];
+      if (c === '>') { close = q; break; }
+      if (c === '\n' || c === '<') break;
+    }
+    if (close < 0) return null;
     dest = text.slice(p + 1, close);
     p = close + 1;
   } else {
@@ -395,13 +401,21 @@ function parseInline(text, depth, inLink, ctx) {
       BARE_URL.lastIndex = i;
       const u = BARE_URL.exec(text);
       let url = u ? u[0] : '';
-      for (;;) {
-        const last = url[url.length - 1];
-        if (last !== undefined && /[.,;:!?'"*_~]/.test(last)) url = url.slice(0, -1);
-        else if (last === ')' && count(url, '(') < count(url, ')')) url = url.slice(0, -1);
-        else if (last === ']' && count(url, '[') < count(url, ']')) url = url.slice(0, -1);
-        else break;
+      // Trim trailing punctuation, and a ) or ] with no opener inside the URL. The bracket counts move as the end moves
+      // back, so trimming a long run of them is linear (re-counting per character was quadratic).
+      let end = url.length, opens = 0, closes = 0, sqOpens = 0, sqCloses = 0;
+      for (let j = 0; j < end; j++) {
+        const c = url[j];
+        if (c === '(') opens++; else if (c === ')') closes++; else if (c === '[') sqOpens++; else if (c === ']') sqCloses++;
       }
+      for (; end > 0; end--) {
+        const last = url[end - 1];
+        if (/[.,;:!?'"*_~]/.test(last)) continue;
+        if (last === ')' && opens < closes) { closes--; continue; }
+        if (last === ']' && sqOpens < sqCloses) { sqCloses--; continue; }
+        break;
+      }
+      url = url.slice(0, end);
       if (url && safeHref(url)) { flush(); out.push({ type: 'link', href: url, children: [{ type: 'text', text: url }] }); i += url.length; }
       else { buf += text[i]; i++; }
     }
