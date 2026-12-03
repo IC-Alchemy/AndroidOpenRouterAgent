@@ -142,7 +142,7 @@ private fun statusLabel(status: String) = when (status) {
     val retrying = live.nodes.count { it.retry != null }
     val connection = if (running && !ui.connected) "reconnecting…" else null
     val detail = if (running) listOfNotNull("$active working", retrying.takeIf { it > 0 }?.let { "$it waiting on the provider" }, connection).joinToString(" · ")
-        else plainReason(run.reason) + if (!run.resumable) " This run can't be continued." else ""
+        else plainReason(run.reason, run.resumable) + if (!run.resumable) " This run can't be continued." else ""
     val color = statusColor(run.status)
     Surface(shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surfaceContainerLow,
         border = BorderStroke(StudioHairlineWidth, MaterialTheme.colorScheme.outlineVariant), modifier = Modifier.testTag("swarm-run-bar")) {

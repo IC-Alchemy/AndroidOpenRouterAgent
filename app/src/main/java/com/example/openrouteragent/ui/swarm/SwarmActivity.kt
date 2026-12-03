@@ -66,6 +66,9 @@ internal fun nodeProgress(node: SwarmNode, events: List<SwarmEvent>): AgentProgr
             else -> Unit
         }
     }
+    // A tool whose agent has ended will never report back: show it as stopped, not as still running.
+    if (node.state == NodeState.DONE || node.state == NodeState.ERROR)
+        tools.replaceAll { _, t -> if (t.status == "in_progress") t.copy(status = "stopped") else t }
     val started = mine.firstOrNull()?.timestamp ?: 0L
     val thinking = node.state == NodeState.THINKING && blocks.lastOrNull() !is LiveBlock.Answer
     return AgentProgress(started = started, lastEvent = mine.lastOrNull()?.timestamp ?: started,

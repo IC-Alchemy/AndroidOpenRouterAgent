@@ -136,7 +136,10 @@ internal class SwarmViewModel(application: Application) : AndroidViewModel(appli
         val client = SwarmSession.client(server)
         try { client.continueRun(id, request, key) } catch (e: CancellationException) { throw e } catch (e: SwarmHttpException) {
             _notice.value = when (e.error) { "run_not_resumable" -> "This run started before runs could be continued, so it can't be."
-                "run_active" -> "The run is already running."; else -> "Couldn't continue the run (server HTTP ${e.code})." }
+                "run_active" -> "The run is already running."
+                "nothing_to_continue" -> "Every agent had finished. Add a note telling the lead what to do next."
+                "budget_not_above_spent" -> "The budget must be above what the run already spent."
+                else -> "Couldn't continue the run (server HTTP ${e.code})." }
             return@work
         }
         SwarmSession.attach(client, server, id, fresh = true)

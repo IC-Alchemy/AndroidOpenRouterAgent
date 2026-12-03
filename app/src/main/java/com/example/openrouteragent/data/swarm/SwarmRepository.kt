@@ -50,6 +50,7 @@ internal object SwarmReducer {
             }
             EventType.STATE_CHANGE -> {
                 p.str("state")?.let { s -> NodeState.entries.firstOrNull { it.name == s } }?.let { state -> change { it.copy(state = state,
+                    retry = if (state == NodeState.PAUSED || state == NodeState.DONE || state == NodeState.ERROR) null else it.retry,
                     contextUtilization = p.num("contextUtilization") ?: it.contextUtilization) } }
                 p.str("model")?.let { model -> change { it.copy(model = model) } } // SWAP_MODEL takes effect on the server
                 p.str("runStatus")?.let { run = run.copy(status = it) }
@@ -65,8 +66,9 @@ internal object SwarmReducer {
             EventType.RETRYING -> change { it.copy(retry = RetryInfo(p.long("attempt")?.toInt() ?: 1, p.long("waitMs") ?: 0,
                 p.long("status")?.toInt(), e.timestamp + (p.long("waitMs") ?: 0))) }
             EventType.MODEL_FALLBACK -> p.str("used")?.let { used -> change { it.copy(answeredBy = used) } }
-            EventType.RUN_RESUMED -> run = run.copy(status = "RUNNING", reason = null, maxBudget = p.num("maxBudget") ?: run.maxBudget,
-                maxTurns = p.long("maxTurns")?.toInt() ?: run.maxTurns)
+            EventType.RUN_RESUMED -> { run = run.copy(status = "RUNNING", reason = null, maxBudget = p.num("maxBudget") ?: run.maxBudget,
+                maxTurns = p.long("maxTurns")?.toInt() ?: run.maxTurns, backupModel = if (p.containsKey("backupModel")) p.str("backupModel") else run.backupModel)
+                nodes = nodes.map { it.copy(retry = null) } }
             EventType.UNKNOWN -> Unit
             EventType.TOOL_END -> change { it.copy(state = NodeState.THINKING) }
             EventType.SUBAGENT_SUSPEND -> change { it.copy(state = NodeState.SUSPENDED) }
@@ -139,7 +141,8 @@ internal class SwarmRepository(private val scope: CoroutineScope) {
                             is SwarmStreamUpdate.Event -> {
                                 mutable.update { SwarmReducer.accept(it, update.value) }
                                 backoff = 500L
-                                if (update.value.eventType in setOf(EventType.RUN_COMPLETE, EventType.RUN_ERROR)) throw Terminal()
+                                // Close only on an ending that was applied live; a continued run replays its old failure as history.
+                                if (update.value.eventType in setOf(EventType.RUN_COMPLETE, EventType.RUN_ERROR) && mutable.value.ended) throw Terminal()
                             }
                         }
                     }

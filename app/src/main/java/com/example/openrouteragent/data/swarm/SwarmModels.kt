@@ -46,7 +46,9 @@ internal object EventTypeSerializer : TolerantEnumSerializer<EventType>("EventTy
     /** Why the run ended (server code, e.g. upstream_http_429); null while it runs. */
     val reason: String? = null,
     /** Whether the server saved enough to continue this run. */
-    val resumable: Boolean = false)
+    val resumable: Boolean = false,
+    /** The run's backup model (null: none). */
+    val backupModel: String? = null)
 @Serializable data class SwarmEvent(val eventId: Long, val eventType: EventType, val timestamp: Long = 0,
     val nodeId: String? = null, val payload: JsonObject = buildJsonObject {})
 @Serializable data class SwarmSnapshot(val run: SwarmRun, val nodes: List<SwarmNode> = emptyList(),
@@ -80,6 +82,8 @@ data class SwarmUiState(val snapshot: SwarmSnapshot? = null, val baseline: Swarm
     val error: String? = null, val replayIndex: Int? = null,
     /** True once events from before the snapshot arrived, so [baseline] is the run's empty start. */
     val history: Boolean = false) {
+    /** The run's ending was applied live: the stream can close. An old ending replayed as history doesn't count. */
+    val ended: Boolean get() = snapshot?.run?.status in setOf("COMPLETED", "ERROR", "STOPPED", "CANCELLED")
     /** The stream resumes after the last event received, history included. */
     val cursor: Long get() = events.lastOrNull()?.eventId ?: 0L
     val visible: SwarmSnapshot? get() = replayIndex?.let { index ->

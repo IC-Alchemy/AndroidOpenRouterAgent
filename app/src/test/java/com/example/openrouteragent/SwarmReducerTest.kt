@@ -136,4 +136,22 @@ class SwarmReducerTest {
         assertEquals(2.0, run.maxBudget, 0.0)
         assertEquals(30, run.maxTurns)
     }
+
+    @Test fun onlyALiveEndingEndsTheStream() {
+        var state = SwarmReducer.hydrate(SwarmSnapshot(SwarmRun("r", "RUNNING"), nodes = listOf(SwarmNode("lead")), lastEventId = 10))
+        state = SwarmReducer.accept(state, event(5, EventType.RUN_ERROR, "lead", buildJsonObject { put("status", "FAILED"); put("reason", "upstream_http_429") }))
+        assertFalse("a continued run's old failure is history, not the end", state.ended)
+        state = SwarmReducer.accept(state, event(11, EventType.RUN_COMPLETE, "lead", buildJsonObject { put("status", "COMPLETED") }))
+        assertTrue(state.ended)
+    }
+    @Test fun retryClearsWhenTheAgentStopsOrTheRunResumes() {
+        val retrying = buildJsonObject { put("nodeId", "lead"); put("attempt", 1); put("waitMs", 60_000); put("status", 429) }
+        var state = SwarmReducer.accept(start("lead"), SwarmEvent(2, EventType.RETRYING, 1_000, "lead", retrying))
+        state = SwarmReducer.accept(state, event(3, EventType.STATE_CHANGE, "lead", buildJsonObject { put("nodeId", "lead"); put("state", "DONE") }))
+        assertNull(state.snapshot!!.nodes.single().retry)
+        state = SwarmReducer.accept(state, SwarmEvent(4, EventType.RETRYING, 1_000, "lead", retrying))
+        state = SwarmReducer.accept(state, event(5, EventType.RUN_RESUMED, "lead", buildJsonObject { put("reason", "x"); put("backupModel", "b/backup") }))
+        assertNull(state.snapshot!!.nodes.single().retry)
+        assertEquals("b/backup", state.snapshot!!.run.backupModel)
+    }
 }

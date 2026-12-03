@@ -141,4 +141,17 @@ class SwarmScreensUiTest {
         assertNull("old events replayed late are not live", liveTraffic(listOf(msg), seenUpTo = 19, now = 30_000, connected = true))
         assertNull("nothing animates while disconnected", liveTraffic(listOf(msg), seenUpTo = 19, now = 10_100, connected = false))
     }
+
+    @Test fun continueSheetKeepsTheRunsBackupAndACompletedRunNeedsANote() {
+        var sent: ContinueRequest? = null
+        val run = SwarmRun("r", "COMPLETED", maxBudget = 2.0, spent = .5, maxTurns = 12, reason = "quiescent", resumable = true, backupModel = null)
+        compose.setContent { OpenRouterAgentTheme { ContinueContent(run, defaultBackup = run.backupModel.orEmpty(), busy = false, onPickBackup = {},
+            onSubmit = { sent = it }) } }
+        compose.onNodeWithText("None").assertExists()
+        compose.onNodeWithText("Continue run").performScrollTo().assertIsNotEnabled()
+        compose.onNode(hasSetTextAction() and hasText("Note to the lead", substring = true)).performScrollTo().performTextInput("Now add tests")
+        compose.onNodeWithText("Continue run").performScrollTo().assertIsEnabled().performClick()
+        assertEquals(ContinueRequest(maxBudget = 2.0, maxTurns = 12, backupModel = "", message = "Now add tests"), sent)
+        assertFalse(plainReason("upstream_http_429", retried = false).contains("retries"))
+    }
 }

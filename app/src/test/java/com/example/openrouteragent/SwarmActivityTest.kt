@@ -52,4 +52,10 @@ class SwarmActivityTest {
         assertEquals("web search", swarmToolName("openrouter:web_search"))
         assertEquals("skeptic · find the hole", swarmToolDetail("spawn_local_agent", """{"catalog_id":"skeptic","initial_task":"find the hole"}"""))
     }
+
+    @Test fun toolsCutOffByAnEndedAgentShowAsStoppedNotSpinning() {
+        val events = listOf(e(EventType.TOOL_START) { put("name", "request_human_input"); put("callId", "q1") })
+        assertEquals("stopped", nodeProgress(SwarmNode("lead", "Lead", state = NodeState.ERROR), events).tool("q1")!!.status)
+        assertEquals("in_progress", nodeProgress(SwarmNode("lead", "Lead", state = NodeState.WAITING_HUMAN), events).tool("q1")!!.status)
+    }
 }

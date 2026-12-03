@@ -21,14 +21,15 @@ import kotlinx.coroutines.delay
 import java.util.Locale
 
 /** Why a run ended, in plain words, from the server's reason code. */
-internal fun plainReason(reason: String?): String {
+/** [retried]: the server retried provider errors before giving up (true for runs that can be continued). */
+internal fun plainReason(reason: String?, retried: Boolean = true): String {
     val r = reason ?: return "The run ended."
     val http = Regex("""upstream_http_(\d+)""").matchEntire(r)?.groupValues?.get(1)?.toIntOrNull()
     return when {
-        http == 429 -> "The provider rate-limited an agent and retries ran out."
-        http != null && http >= 500 -> "The provider kept failing (HTTP $http) and retries ran out."
+        http == 429 -> if (retried) "The provider rate-limited an agent and retries ran out." else "The provider rate-limited an agent."
+        http != null && http >= 500 -> if (retried) "The provider kept failing (HTTP $http) and retries ran out." else "The provider failed (HTTP $http)."
         http != null -> "The provider refused a request (HTTP $http)."
-        r == "upstream_connection_failed" -> "Couldn't reach the provider, and retries ran out."
+        r == "upstream_connection_failed" -> if (retried) "Couldn't reach the provider, and retries ran out." else "Couldn't reach the provider."
         r.startsWith("upstream_") -> "The provider's reply broke off (${r.removePrefix("upstream_").replace('_', ' ')})."
         r == "budget_exhausted" -> "The budget ran out."
         r == "turn_limit" -> "An agent used all its turns."
@@ -59,7 +60,8 @@ internal fun plainReason(reason: String?): String {
 @Composable internal fun ContinueSheet(agent: AgentViewModel, run: SwarmRun, busy: Boolean, onDismiss: () -> Unit, onSubmit: (ContinueRequest) -> Unit) {
     val models = agent.availableModels.filterNot { isOpenAiModel(it.id) || isCustomModel(it.id) }
     val default = models.firstOrNull { it.id == agent.config.model && it.supportsTools }?.id ?: models.firstOrNull { it.supportsTools }?.id.orEmpty()
-    var backup by rememberSaveable { mutableStateOf(default) }
+    // Start from the run's own backup model (none stays none), not the app default.
+    var backup by rememberSaveable { mutableStateOf(run.backupModel.orEmpty()) }
     var picking by remember { mutableStateOf(false) }
     ModalBottomSheet(onDismissRequest = onDismiss) {
         ContinueContent(run, backup, busy, onPickBackup = { picking = true }, onClearBackup = { backup = "" }, onSubmit = onSubmit)
@@ -75,12 +77,15 @@ internal fun plainReason(reason: String?): String {
     var budget by rememberSaveable { mutableStateOf(String.format(Locale.US, "%.2f", if (raiseBudget) run.maxBudget * 2 else run.maxBudget)) }
     var turns by rememberSaveable { mutableStateOf((if (raiseTurns) run.maxTurns * 2 else run.maxTurns).toString()) }
     var note by rememberSaveable { mutableStateOf("") }
+    // A completed run has nothing left to pick up, so the owner says what to do next.
+    val needsNote = run.status == "COMPLETED"
     val amount = budget.toDoubleOrNull()?.takeIf { it.isFinite() && it > run.spent }
     val limit = turns.toIntOrNull()?.takeIf { it > 0 }
     Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 16.dp)
         .navigationBarsPadding().imePadding(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text("Continue this run", style = MaterialTheme.typography.headlineSmall)
-        Text("${plainReason(run.reason)} Agents pick up from their saved history; ${usd(run.spent)} already spent stays counted.",
+        Text("${plainReason(run.reason, run.resumable)} " + (if (run.status == "COMPLETED") "Agents keep their history and act on your note; "
+            else "Agents with unfinished work pick up from their saved history; ") + "${usd(run.spent)} already spent stays counted.",
             style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedTextField(budget, { budget = it }, label = { Text("Budget") }, prefix = { Text("$") }, singleLine = true,
@@ -97,9 +102,10 @@ internal fun plainReason(reason: String?): String {
             if (defaultBackup.isNotBlank()) IconButton(onClick = onClearBackup) { Icon(Icons.Default.Close, "No backup model") }
         }
         OutlinedTextField(note, { note = it }, label = { Text("Note to the lead (optional)") }, minLines = 2, maxLines = 5,
-            supportingText = { Text("With a note, finished agents also wake up and see it.") }, modifier = Modifier.fillMaxWidth())
+            supportingText = { Text(if (needsNote) "Required: every agent finished, so tell the lead what to do next." else "With a note, finished agents also wake up and see it.") },
+            isError = needsNote && note.isBlank(), modifier = Modifier.fillMaxWidth())
         Button(onClick = { onSubmit(ContinueRequest(amount, limit, defaultBackup, note.trim().ifBlank { null })) },
-            enabled = amount != null && limit != null && !busy, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
+            enabled = amount != null && limit != null && !busy && (!needsNote || note.isNotBlank()), modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
             if (busy) { CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp); Spacer(Modifier.width(8.dp)); Text("Continuing…") }
             else Text("Continue run")
         }

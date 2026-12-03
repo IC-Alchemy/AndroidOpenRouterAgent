@@ -74,7 +74,7 @@ internal fun liveTraffic(events: List<SwarmEvent>, seenUpTo: Long, now: Long, co
     var pan by remember { mutableStateOf(Offset.Zero) }
     var phase by remember { mutableFloatStateOf(1f) }
     // Everything already loaded when the graph appears is history: it never animates as if it were happening now.
-    val seenUpTo = remember { maxOf(events.lastOrNull()?.eventId ?: 0L, snapshot.lastEventId) }
+    val seenUpTo = remember(snapshot.run.id) { maxOf(events.lastOrNull()?.eventId ?: 0L, snapshot.lastEventId) }
     val traffic = liveTraffic(events, seenUpTo, System.currentTimeMillis(), live)
     LaunchedEffect(traffic?.eventId, live) {
         phase = 1f
