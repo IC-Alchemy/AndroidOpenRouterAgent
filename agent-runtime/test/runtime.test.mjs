@@ -61,6 +61,37 @@ async function bundledRuntime(AndroidAgent) {
   return browser.AgentRuntime;
 }
 
+test('the SDK sends photo context and the chosen image tool model and returns the generated image', async () => {
+  const photo = 'data:image/jpeg;base64,aW5wdXQ=';
+  const generated = 'data:image/png;base64,b3V0cHV0';
+  const requests = [];
+  const signal = new AbortController().signal;
+  const fetcher = async (request, init) => {
+    requests.push(await new Request(request, init).json());
+    const items = requests.length === 1 ? [
+      { type: 'openrouter:image_generation', id: 'ig_1', status: 'completed', imageUrl: generated, result: generated },
+      answer('msg_image', 'Here is your image.'),
+    ] : [answer('msg_text', 'Here is your reply.')];
+    return new Response(stream(requests.length, items), { headers: { 'Content-Type': 'text/event-stream' } });
+  };
+  const events = { fetcher, text() {} };
+  const result = await runAgent({ ...base, imageInputs: [photo], supportsImageInput: true, generateImage: true,
+    imageModel: 'mock/image-model' }, events, signal);
+  assert.deepEqual(requests[0].input.at(-1).content, [
+    { type: 'input_text', text: base.prompt },
+    { type: 'input_image', detail: 'auto', image_url: photo },
+  ]);
+  assert.deepEqual(requests[0].tools[0], {
+    type: 'openrouter:image_generation', parameters: { model: 'mock/image-model' },
+  });
+  assert.equal(result.response.output.find(item => item.type === 'openrouter:image_generation').image_url, generated);
+  assert.ok(!result.state.includes(generated));
+  await runAgent({ ...base, state: result.state, supportsImageInput: false,
+    extraTools: [{ type: 'openrouter:image_generation' }] }, events, signal);
+  assert.ok(!JSON.stringify(requests[1].input).includes(photo));
+  assert.ok(!requests[1].tools?.length);
+});
+
 test('the bundled SDK handles project files, subagent approval and mini apps together',
   { timeout: 5000 }, async () => {
     const events = [];

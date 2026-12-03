@@ -5,6 +5,7 @@ import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.AtomicFile
 import android.util.Base64
+import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import org.json.JSONObject
 import java.io.File
@@ -34,10 +35,23 @@ class AgentStorage internal constructor(context: Context, private val key: () ->
 
     fun loadConfig(): AgentConfig {
         val raw = prefs.getString("config", null)
-        val saved = raw?.let { json.decodeFromString<AgentConfig>(it) } ?: AgentConfig()
+        val saved = raw?.let {
+            val profile = JSONObject(it)
+            // Earlier versions omitted the default model when persisting their settings.
+            if (!profile.has("model")) profile.put("model", "anthropic/claude-sonnet-4.5")
+            json.decodeFromString<AgentConfig>(profile.toString())
+        } ?: AgentConfig()
         removeLegacyProviderSettings(raw)
         return saved.copy(apiKey = readSecret("encrypted_key", "key_iv"),
             mcpToken = readSecret("encrypted_mcp_token", "mcp_token_iv"))
+    }
+
+    internal fun recentModels(): List<String> = runCatching {
+        json.decodeFromString<List<String>>(prefs.getString("recent_models", null) ?: "[]")
+    }.getOrDefault(emptyList())
+
+    internal fun saveRecentModels(models: List<String>) {
+        prefs.edit().putString("recent_models", json.encodeToString(models)).apply()
     }
 
     private fun removeLegacyProviderSettings(raw: String?) {

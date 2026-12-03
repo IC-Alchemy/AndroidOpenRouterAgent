@@ -123,6 +123,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.platform.LocalUriHandler
@@ -227,6 +228,16 @@ fun OpenRouterAgentScreen(agent: AgentViewModel = viewModel()) {
     }
     var showSettings by rememberSaveable { mutableStateOf(false) }
     var showMiniApps by rememberSaveable { mutableStateOf(false) }
+    var showImages by rememberSaveable { mutableStateOf(false) }
+    var showImageModels by rememberSaveable { mutableStateOf(false) }
+    var pendingImagePrompt by rememberSaveable { mutableStateOf<String?>(null) }
+    var requireImageInput by rememberSaveable { mutableStateOf(false) }
+    val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(MAX_CHAT_IMAGES)) {
+        agent.attachImages(it)
+    }
+    LaunchedEffect(showImages, showImageModels, config.imageModel, agent.providerReady) {
+        if (showImages || showImageModels || config.imageModel != null) agent.refreshImageModels()
+    }
     val speech = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         val heard = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()?.trim()
         if (!heard.isNullOrEmpty()) agent.promptText = listOf(agent.promptText.trim(), heard)
@@ -299,7 +310,14 @@ fun OpenRouterAgentScreen(agent: AgentViewModel = viewModel()) {
     fun send(text: String) {
         when {
             !agent.providerReady -> showSettings = true
-            model == null -> showModels = true
+            model == null || (agent.attachedImages.isNotEmpty() && !model.supportsImageInput) -> {
+                requireImageInput = agent.attachedImages.isNotEmpty()
+                showModels = true
+            }
+            agent.generateInChat && agent.selectedImageModel == null -> {
+                pendingImagePrompt = text
+                showImageModels = true
+            }
             else -> {
                 following = true
                 agent.send(text)
@@ -363,13 +381,21 @@ fun OpenRouterAgentScreen(agent: AgentViewModel = viewModel()) {
                             if (agent.providerReady) {
                                 TextButton(
                                     enabled = !isRunning && !agent.isSavingSettings && !agent.isWorkingChat && !isExporting && !agent.isModerating,
-                                    onClick = { showModels = true },
+                                    onClick = { requireImageInput = false; showModels = true },
                                     shape = RoundedCornerShape(10.dp),
                                     colors = pillColors,
                                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                                 ) { Text("Models", style = MaterialTheme.typography.labelMedium) }
                                 Spacer(Modifier.width(4.dp))
                             }
+                            TextButton(
+                                enabled = !agent.isLoading && !agent.isSavingSettings,
+                                onClick = { showImages = true },
+                                shape = RoundedCornerShape(10.dp),
+                                colors = pillColors,
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                            ) { Text("Images", style = MaterialTheme.typography.labelMedium) }
+                            Spacer(Modifier.width(4.dp))
                             TextButton(
                                 enabled = !isRunning && !agent.isLoading && !agent.isSavingSettings &&
                                     !agent.isWorkingChat && !isExporting && !agent.isModerating,
@@ -379,7 +405,8 @@ fun OpenRouterAgentScreen(agent: AgentViewModel = viewModel()) {
                                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                             ) { Text("Chats", style = MaterialTheme.typography.labelMedium) }
                             Box {
-                                IconButton(enabled = !agent.isLoading && !isRunning && !isExporting && !agent.isSavingSettings && !agent.isWorkingChat && !agent.isModerating,
+                                IconButton(enabled = !agent.isLoading && !isRunning && !isExporting && !agent.isSavingSettings &&
+                                    !agent.isWorkingChat && !agent.isModerating && !agent.isGeneratingImage,
                                     onClick = { showConfigure = true }) {
                                     Icon(Icons.Default.Settings, contentDescription = "Configure")
                                 }
@@ -449,11 +476,23 @@ fun OpenRouterAgentScreen(agent: AgentViewModel = viewModel()) {
                     AgentInputBar(
                         value = agent.promptText, onValueChange = { agent.promptText = it },
                         isRunning = isRunning,
-                        isLoading = agent.isLoading || agent.isSavingSettings || agent.isWorkingChat || agent.isModerating,
+                        isLoading = agent.isLoading || agent.isSavingSettings || agent.isWorkingChat ||
+                            agent.isModerating || agent.isImportingImages || agent.isGeneratingImage,
                         error = agent.turnError, onSend = { send(agent.promptText) }, onStop = agent::cancelTurn,
                         onVoice = listen,
                         chatMode = if (!agent.isLoading) agent.chatMode else null,
                         onChatMode = agent::setChatMode,
+                        attachedImages = agent.attachedImages,
+                        generateImage = agent.generateInChat,
+                        onAttachImage = { photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+                        onRemoveImage = agent::removeImage,
+                        onGenerateImage = {
+                            agent.generateInChat = !agent.generateInChat
+                            if (agent.generateInChat) {
+                                if (!agent.providerReady) showSettings = true
+                                else if (agent.selectedImageModel == null) showImageModels = true
+                            }
+                        },
                     )
                 }
             }
@@ -488,7 +527,7 @@ fun OpenRouterAgentScreen(agent: AgentViewModel = viewModel()) {
                             verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
                             itemsIndexed(messages, key = { _, entry -> entry.id }) { index, entry ->
-                                if (entry.isUser) UserMessageBubble(entry.text)
+                                if (entry.isUser) UserMessageBubble(entry.text, entry.images, agent.images)
                                 else {
                                     val prompt = messages.take(index).lastOrNull { it.isUser }?.text.orEmpty()
                                     AgentResponseCard(
@@ -497,12 +536,13 @@ fun OpenRouterAgentScreen(agent: AgentViewModel = viewModel()) {
                                         onFileClick = ::openFile,
                                         showReasoning = config.sdk.showReasoning,
                                         renderMarkdown = config.sdk.renderMarkdown,
+                                        imageStore = agent.images,
                                         onReport = { reportTarget = ReportTarget(prompt = prompt, response = entry.text) },
                                     )
                                 }
                             }
                             if (activePrompt != null) {
-                                item("active_prompt") { UserMessageBubble(activePrompt) }
+                                item("active_prompt") { UserMessageBubble(activePrompt, agent.attachedImages, agent.images) }
                                 item("running") {
                                     if (runProgress != null) LiveAgentReply(runProgress,
                                         showReasoning = config.sdk.showReasoning, onShowReasoning = agent::setShowReasoning,
@@ -558,14 +598,14 @@ fun OpenRouterAgentScreen(agent: AgentViewModel = viewModel()) {
         SettingsBottomSheet(config, { showSettings = false }, agent::saveSettings, agent.client::validateKey, agent)
     }
     if (showSdkSettings) {
-        SdkSettingsSheet(config, agent.availableModels, { showSdkSettings = false }, agent::saveSettings)
+        SdkSettingsSheet(config, agent.enabledModels, { showSdkSettings = false }, agent::saveSettings)
     }
     customizeTab?.let { tab ->
         CustomizationSheet(
             config = config,
             guide = agent.builtInGuide,
             initialTab = tab,
-            availableModels = agent.availableModels,
+            availableModels = agent.enabledModels,
             selectedModel = model,
             providerReady = agent.providerReady,
             catalogLoading = agent.catalogLoading,
@@ -580,10 +620,44 @@ fun OpenRouterAgentScreen(agent: AgentViewModel = viewModel()) {
         )
     }
     if (showModels) {
-        ModelPicker(agent.availableModels, model, config.agentToolsEnabled(), agent.catalogLoading,
-            agent.catalogError, { agent.refreshModels() }, { showModels = false }) { chosen ->
+        ModelPicker(agent.availableModels.filter { "text" in it.outputModalities }, model,
+            !agent.chatMode && config.agentToolsEnabled(), agent.catalogLoading,
+            agent.catalogError, { agent.refreshModels() }, { showModels = false },
+            requireImage = requireImageInput, recentModels = agent.recentModels, disabledModels = config.disabledModels,
+            onToggleDisabled = agent::setModelDisabled, canEdit = !agent.isSavingSettings && !agent.isGeneratingImage) { chosen ->
             agent.chooseModel(chosen)
             showModels = false
+        }
+    }
+    if (showImages) {
+        ImageStudio(agent,
+            onModelPicker = { showImageModels = true },
+            onFirstGeneration = { pendingImagePrompt = agent.imagePrompt; showImageModels = true },
+            onConnect = { showImages = false; showSettings = true },
+            onDismiss = { showImages = false },
+        )
+    }
+    if (showImageModels) {
+        ModelPicker(agent.imageModels, agent.selectedImageModel, false, agent.imageCatalogLoading,
+            agent.imageCatalogError, { agent.refreshImageModels(force = true) },
+            { showImageModels = false; pendingImagePrompt = null },
+            title = if (agent.selectedImageModel == null) "Choose default image model" else "OpenRouter image models",
+            imagePricing = agent.imagePrices, onLoadImagePrice = agent::loadImagePrice,
+            recentModels = agent.recentModels, disabledModels = config.disabledModels,
+            onToggleDisabled = agent::setModelDisabled, canEdit = !agent.isSavingSettings && !agent.isGeneratingImage) { chosen ->
+            val pending = pendingImagePrompt
+            val fromStudio = showImages
+            pendingImagePrompt = null
+            showImageModels = false
+            agent.chooseImageModel(chosen) {
+                if (pending != null) {
+                    if (fromStudio) agent.generateImage()
+                    else {
+                        following = true
+                        agent.send(pending)
+                    }
+                }
+            }
         }
     }
     agent.approval?.takeIf { agent.githubReview == null }?.let { approval ->
@@ -1007,7 +1081,7 @@ internal fun EmptyAgentState(
 }
 
 @Composable
-internal fun UserMessageBubble(text: String) {
+internal fun UserMessageBubble(text: String, images: List<ChatImage> = emptyList(), imageStore: ChatImageStore? = null) {
     Row(
         modifier = Modifier.fillMaxWidth().padding(start = 32.dp),
         horizontalArrangement = Arrangement.End
@@ -1018,12 +1092,16 @@ internal fun UserMessageBubble(text: String) {
             border = BorderStroke(StudioHairlineWidth, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
             modifier = Modifier.widthIn(max = 560.dp),
         ) {
-            CopyableText(
-                text = text,
-                color = MaterialTheme.colorScheme.onSurface,
-                style = MaterialTheme.typography.bodyMedium,
-                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-            )
+            Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                CopyableText(text, color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.bodyMedium)
+                if (imageStore != null && images.isNotEmpty()) {
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(images, key = { it.id }) { image ->
+                            Box(Modifier.width(112.dp)) { ChatImageTile(image, imageStore, allowExport = false) }
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -1041,6 +1119,7 @@ internal fun AgentResponseCard(
     showReasoning: Boolean = true,
     renderMarkdown: Boolean = true,
     onReport: () -> Unit = {},
+    imageStore: ChatImageStore? = null,
 ) {
     val uriHandler = LocalUriHandler.current
     val isWarningCard = entry.isError || entry.isModerated
@@ -1064,7 +1143,7 @@ internal fun AgentResponseCard(
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             // Main Assistant Text
-            Row(verticalAlignment = Alignment.Top) {
+            if (entry.text.isNotBlank()) Row(verticalAlignment = Alignment.Top) {
                 if (isWarningCard) {
                     Icon(
                         imageVector = Icons.Default.Warning,
@@ -1087,6 +1166,7 @@ internal fun AgentResponseCard(
                     )
                 }
             }
+            if (imageStore != null) entry.images.forEach { ChatImageTile(it, imageStore, allowExport = true) }
 
             entry.notice?.let {
                 CopyableText(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.tertiary)
@@ -1413,6 +1493,11 @@ internal fun AgentInputBar(
     onVoice: () -> Unit,
     chatMode: Boolean? = null,
     onChatMode: (Boolean) -> Unit = {},
+    attachedImages: List<ChatImage> = emptyList(),
+    generateImage: Boolean = false,
+    onAttachImage: (() -> Unit)? = null,
+    onRemoveImage: (ChatImage) -> Unit = {},
+    onGenerateImage: (() -> Unit)? = null,
 ) {
     Surface(color = MaterialTheme.colorScheme.surfaceContainer, modifier = Modifier.fillMaxWidth()) {
         Column(Modifier.navigationBarsPadding().imePadding(), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -1425,7 +1510,11 @@ internal fun AgentInputBar(
                         FilterChip(selected = chatMode == chat, onClick = { onChatMode(chat) },
                             enabled = !isLoading && !isRunning, label = { Text(label) })
                     }
-                    Text(if (chatMode) "No tools · faster, cheaper" else "Tools on",
+                    Text(when {
+                        generateImage -> "Image generation on"
+                        chatMode -> "No tools · faster, cheaper"
+                        else -> "Tools on"
+                    },
                         style = MaterialTheme.typography.labelSmall,
                         fontFamily = FontFamily.Monospace,
                         color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
@@ -1434,6 +1523,24 @@ internal fun AgentInputBar(
             if (error != null) {
                 CopyableText(error, Modifier.padding(start = 16.dp, end = 16.dp, top = 10.dp),
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+            }
+            if (!isRunning && (onAttachImage != null || onGenerateImage != null)) {
+                LazyRow(Modifier.widthIn(max = 840.dp).fillMaxWidth().padding(horizontal = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (onAttachImage != null) item {
+                        AssistChip(onClick = onAttachImage,
+                            enabled = !isLoading && attachedImages.size < MAX_CHAT_IMAGES, label = { Text("Add images") })
+                    }
+                    if (onGenerateImage != null) item {
+                        FilterChip(selected = generateImage, enabled = !isLoading, onClick = onGenerateImage,
+                            label = { Text("Generate image") })
+                    }
+                    items(attachedImages, key = { it.id }) { image ->
+                        AssistChip(onClick = { onRemoveImage(image) }, enabled = !isLoading,
+                            label = { Text(image.name, Modifier.widthIn(max = 130.dp), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                            trailingIcon = { Icon(Icons.Default.Close, "Remove ${image.name}", Modifier.size(16.dp)) })
+                    }
+                }
             }
             Row(
                 modifier = Modifier
@@ -1446,20 +1553,22 @@ internal fun AgentInputBar(
                 CopyableOutlinedTextField(
                     value = value,
                     onValueChange = onValueChange,
-                    placeholder = { Text(if (chatMode == true) "Message" else "Message the agent") },
+                    placeholder = { Text(if (generateImage) "Describe the image" else if (chatMode == true) "Message" else "Message the agent") },
                     modifier = Modifier.weight(1f),
                     maxLines = 4,
                     shape = RoundedCornerShape(16.dp),
                     enabled = !isRunning && !isLoading,
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                    keyboardActions = KeyboardActions(onSend = { onSend() })
+                    keyboardActions = KeyboardActions(onSend = {
+                        if (!isLoading && !isRunning && (value.isNotBlank() || attachedImages.isNotEmpty() && !generateImage)) onSend()
+                    })
                 )
                 if (!isRunning) IconButton(onClick = onVoice, enabled = !isLoading, modifier = Modifier.size(48.dp)) {
                     Icon(painterResource(R.drawable.ic_mic), contentDescription = "Speak a message")
                 }
                 FilledIconButton(
                     onClick = if (isRunning) onStop else onSend,
-                    enabled = isRunning || (!isLoading && value.isNotBlank()),
+                    enabled = isRunning || (!isLoading && (value.isNotBlank() || attachedImages.isNotEmpty() && !generateImage)),
                     shape = RoundedCornerShape(14.dp),
                     modifier = Modifier.size(48.dp)
                 ) {
@@ -1648,7 +1757,7 @@ internal fun SettingsBottomSheet(
                     SubagentsSettings(
                         json = toolsJson,
                         enabled = !working,
-                        availableModels = agent.availableModels,
+                        availableModels = agent.enabledModels,
                         catalogLoading = agent.catalogLoading,
                         catalogError = agent.catalogError,
                         onRefreshModels = { agent.refreshModels() },

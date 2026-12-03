@@ -62,6 +62,7 @@ internal open class AgentSdkRuntime(private val context: Context) {
 
     private val main = Handler(Looper.getMainLooper())
     private val transport = AgentHttpTransport()
+    private val imageStore = ChatImageStore(context.applicationContext)
     private var host: FrameLayout? = null
     private var view: WebView? = null
     private var ready = CompletableDeferred<Unit>()
@@ -104,7 +105,8 @@ internal open class AgentSdkRuntime(private val context: Context) {
             }
             activeRun = run
             val request = withContext(Dispatchers.Default) {
-                runtimeOptions(settings, workspace, prompt, model, catalog, guide, files, onAppAction != null).put("id", run.id)
+                runtimeOptions(settings, workspace, prompt, model, catalog, guide, files,
+                    onAppAction != null, imageStore::dataUrl).put("id", run.id)
             }
             runtime.evaluateJavascript(
                 "typeof globalThis.AgentRuntime?.start === 'function' && " +
@@ -339,7 +341,7 @@ internal open class AgentSdkRuntime(private val context: Context) {
                         val value = event.getJSONObject("value")
                         val history = value.optJSONArray("history")?.toString()?.takeIf { it.length <= MAX_HISTORY_BYTES }
                         val state = (value.opt("state") as? String)?.takeIf { it.length <= MAX_HISTORY_BYTES }
-                        val result = SdkRunResult(parseAgentResult(value.getJSONObject("response").toString()), history, state)
+                        val result = SdkRunResult(parseAgentResult(value.getJSONObject("response")), history, state)
                         ({ run: ActiveRun -> run.completion.complete(result); Unit })
                     }
                     "error" -> {
@@ -371,25 +373,36 @@ internal fun runtimeOptions(
     config: AgentConfig, workspace: Workspace, prompt: String, model: CatalogModel,
     catalog: List<CatalogModel> = listOf(model), guide: SavedAgentSkill? = null,
     files: OpenRouterRunFiles = OpenRouterRunFiles(), appActions: Boolean = false,
+    imageUrl: ((ChatImage) -> String)? = null,
 ): JSONObject {
-    val transcript = JSONArray()
-    workspace.messages.filter { !it.isError && !it.isModerated && it.text.isNotBlank() }.forEach {
-        transcript.put(JSONObject().put("type", "message").put("role", if (it.isUser) "user" else "assistant")
-            .put("content", it.text))
+    val hasImageContext = workspace.messages.any { it.isUser && it.images.isNotEmpty() } || files.images.isNotEmpty()
+    val rebuild = model.supportsImageInput && hasImageContext && !workspace.sdkIncludesImageContext
+    val state = workspace.sdkState.takeUnless { rebuild }
+    val history = when {
+        state != null -> JSONArray()
+        else -> workspace.sdkHistory?.takeUnless { rebuild }?.let { runCatching { JSONArray(it) }.getOrNull() }
+            ?: transcriptHistory(workspace, model, imageUrl)
     }
-    val history = if (workspace.sdkState != null) JSONArray()
-        else workspace.sdkHistory?.let { runCatching { JSONArray(it) }.getOrNull() } ?: transcript
+    val selectedImageModel = config.imageModel?.takeUnless(config::isModelDisabled)
+    val sdk = if (files.generateImage && selectedImageModel != null) config.sdk.copy(toolChoice = "auto") else config.sdk
     val chosen = (listOf(model.id, config.sdk.followUpModel.trim()) +
         config.sdk.fallbackModels.split(',').map(String::trim)).filter(String::isNotBlank).toSet()
     val modelDetails = JSONObject()
-    catalog.filter { it.id in chosen }.forEach {
+    catalog.filter {
+        it.id in chosen && !config.isModelDisabled(it.id) &&
+            (!hasImageContext || !model.supportsImageInput || it.supportsImageInput)
+    }.forEach {
         modelDetails.put(it.id, JSONObject().put("tools", it.supportsTools).put("parameters", JSONArray(it.parameters)))
     }
     val effectiveTools = config.customTools.filter { it.enabled && config.sdk.toolChoice != "none" }
     val skills = (listOfNotNull(guide) + config.savedSkills).filter { it.enabled }
     return JSONObject().put("apiKey", config.apiKey).put("model", model.id).put("history", history)
         .put("prompt", prompt).put("instructions", config.systemInstructions)
-        .put("sessionId", workspace.sessionId ?: workspace.id).put("state", workspace.sdkState)
+        .put("sessionId", workspace.sessionId ?: workspace.id).put("state", state)
+        .put("supportsImageInput", model.supportsImageInput)
+        .put("imageInputs", JSONArray(if (model.supportsImageInput) files.images.map { checkNotNull(imageUrl)(it) } else emptyList()))
+        .put("imageModel", selectedImageModel).put("generateImage", files.generateImage)
+        .put("disabledModels", JSONArray(config.disabledModels))
         .put("shell", config.enableShellSandbox).put("containerId", files.projectSandbox ?: workspace.containerId)
         .put("domains", JSONArray(config.sandboxDomains())).put("webSearch", config.enableWebSearch)
         .put("dateTime", config.enableDateTime).put("webFetch", config.webFetch).put("deviceTools", config.deviceTools)
@@ -403,10 +416,33 @@ internal fun runtimeOptions(
         .put("maxSteps", config.maxSteps).put("maxCost", config.maxCost)
         .put("temperature", config.temperature.takeIf { "temperature" in model.parameters })
         .put("baseTemperature", config.temperature)
-        .put("sdk", JSONObject(Json.encodeToString(SdkSettings.serializer(), config.sdk)))
+        .put("sdk", JSONObject(Json.encodeToString(SdkSettings.serializer(), sdk)))
         .put("modelDetails", modelDetails)
         .put("customTools", JSONArray(effectiveTools.map {
             JSONObject(Json.encodeToString(CustomAgentTool.serializer(), it))
         }))
         .put("skills", JSONArray(skills.map { JSONObject(Json.encodeToString(SavedAgentSkill.serializer(), it)) }))
+}
+
+private fun transcriptHistory(workspace: Workspace, model: CatalogModel, imageUrl: ((ChatImage) -> String)?): JSONArray {
+    val entries = workspace.messages.filter { !it.isError && !it.isModerated && it.text.isNotBlank() }
+    val attachments = if (model.supportsImageInput && imageUrl != null) {
+        var remaining = (MAX_CHAT_IMAGE_BYTES * 4 / 3).toInt()
+        entries.asReversed().asSequence().filter { it.isUser }.flatMap { it.images }
+            .take(MAX_CHAT_IMAGES).mapNotNull { image ->
+                val url = runCatching { imageUrl(image) }.getOrNull()?.takeIf { it.length <= remaining }
+                    ?: return@mapNotNull null
+                remaining -= url.length
+                image.id to url
+            }.toMap()
+    } else emptyMap()
+    return JSONArray(entries.map { entry ->
+        val urls = entry.images.mapNotNull { attachments[it.id] }
+        val message = JSONObject().put("type", "message").put("role", if (entry.isUser) "user" else "assistant")
+        if (urls.isEmpty()) message.put("content", entry.text) else {
+            val parts = JSONArray().put(JSONObject().put("type", "input_text").put("text", entry.text))
+            urls.forEach { parts.put(JSONObject().put("type", "input_image").put("imageUrl", it).put("detail", "auto")) }
+            message.put("content", parts)
+        }
+    })
 }

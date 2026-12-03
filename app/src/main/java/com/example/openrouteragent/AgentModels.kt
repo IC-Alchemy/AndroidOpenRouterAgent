@@ -1,5 +1,7 @@
 package com.example.openrouteragent
 
+import kotlinx.serialization.EncodeDefault
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.Serializable
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.util.UUID
@@ -8,12 +10,13 @@ import java.util.UUID
  * Persisted user configuration for the OpenRouter Managed Agent.
  */
 @Serializable
+@OptIn(ExperimentalSerializationApi::class)
 data class AgentConfig(
     val apiKey: String = "",
     val sdk: SdkSettings = SdkSettings(),
     val customTools: List<CustomAgentTool> = emptyList(),
     val savedSkills: List<SavedAgentSkill> = emptyList(),
-    val model: String = DEFAULT_MODEL,
+    @EncodeDefault val model: String = DEFAULT_MODEL,
     val enableShellSandbox: Boolean = true,
     val enableWebSearch: Boolean = true,
     val enableDateTime: Boolean = true,
@@ -30,7 +33,9 @@ data class AgentConfig(
     val extraToolsJson: String = "",
     val allowSandboxNetwork: Boolean = false,
     val allowedDomainsCsv: String = "pypi.org, files.pythonhosted.org, registry.npmjs.org, github.com",
-    val systemInstructions: String = "Help the user with their task. Use enabled tools when useful. Save requested deliverables under ~/outputs and tell the user their filenames."
+    val systemInstructions: String = "Help the user with their task. Use enabled tools when useful. Save requested deliverables under ~/outputs and tell the user their filenames.",
+    val imageModel: String? = null,
+    val disabledModels: Set<String> = emptySet(),
 )
 
 /**
@@ -104,7 +109,8 @@ data class ChatEntry(
     val isError: Boolean = false,
     val isModerated: Boolean = false,
     val notice: String? = null,
-    val toolActivity: List<ToolActivity> = emptyList()
+    val toolActivity: List<ToolActivity> = emptyList(),
+    val images: List<ChatImage> = emptyList(),
 )
 
 @Serializable
@@ -122,10 +128,11 @@ data class AgentRunResult(
     val discoveredContainerId: String?,
     val usage: TokenUsage?,
     val modelUsed: String?,
-    val notice: String? = null
+    val notice: String? = null,
+    val generatedImages: List<String> = emptyList(),
 )
 
-const val DEFAULT_MODEL = "anthropic/claude-sonnet-4.5"
+const val DEFAULT_MODEL = "deepseek/deepseek-v4.1-flash"
 
 fun AgentConfig.sandboxDomains(): List<String> {
     if (!enableShellSandbox || !allowSandboxNetwork) return emptyList()
@@ -171,6 +178,7 @@ data class Workspace(
     val interruptedTurn: InterruptedTurn? = null,
     /** Chat mode sends messages without tools: cheaper, faster, and fine for models without tool calling. */
     val chatMode: Boolean = false,
+    val sdkIncludesImageContext: Boolean = true,
 )
 
 /** The settings for a message sent in chat mode, or retried without tools: every tool and tool source is off. */
@@ -180,7 +188,14 @@ fun AgentConfig.withoutTools(): AgentConfig = copy(enableShellSandbox = false, e
     sdk = sdk.copy(discoverSkills = false, toolChoice = "none"))
 
 @Serializable
-data class InterruptedTurn(val prompt: String, val reply: String, val reasoningSummary: String, val error: String?)
+data class InterruptedTurn(
+    val prompt: String,
+    val reply: String,
+    val reasoningSummary: String,
+    val error: String?,
+    val images: List<ChatImage> = emptyList(),
+    val generateImage: Boolean = false,
+)
 
 fun AgentConfig.agentToolsEnabled(): Boolean =
     sdk.toolChoice != "none" && (enableShellSandbox || enableWebSearch || enableDateTime || webFetch || deviceTools ||

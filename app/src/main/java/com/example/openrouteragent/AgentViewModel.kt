@@ -44,6 +44,8 @@ class AgentViewModel internal constructor(
     ) : this(application, textModerator, reportClient, OpenRouterAgentClient())
 
     internal val files = OpenRouterFiles(application, client)
+    internal val images = ChatImageStore(application)
+    internal val studioImages = ChatImageStore(application, temporary = true)
     internal val github = GitHubProjects(File(application.noBackupFilesDir, "github"), storage.githubCredentials())
     private var githubDecision: CompletableDeferred<Boolean>? = null
     internal var githubReview by mutableStateOf<GitHubReview?>(null)
@@ -75,6 +77,11 @@ class AgentViewModel internal constructor(
         chatProject?.let { projectSandboxId(it.id, config) } ?: workspace.containerId
     private data class AttachmentSelection(val area: ProjectFileArea, val account: String, val files: List<WorkspaceFileRef>)
     private var attachmentSelection by mutableStateOf<AttachmentSelection?>(null)
+    internal var attachedImages by mutableStateOf<List<ChatImage>>(emptyList())
+        private set
+    internal var isImportingImages by mutableStateOf(false)
+        private set
+    internal var generateInChat by mutableStateOf(false)
     internal val attachedFiles: List<WorkspaceFileRef> get() = attachmentSelection
         ?.takeIf { it.area == fileArea() && it.account == workspaceTag(config) }?.files.orEmpty()
     internal val canAttachWorkspaceFiles: Boolean get() = providerReady && activePrompt == null &&
@@ -106,7 +113,32 @@ class AgentViewModel internal constructor(
     var catalogError by mutableStateOf<String?>(null)
         private set
     val providerReady: Boolean get() = config.apiKey.isNotBlank()
-    val selectedModel: CatalogModel? get() = selectModel(config, availableModels)
+    val selectedModel: CatalogModel? get() = selectModel(if (chatMode) config.withoutTools() else config, availableModels)
+    internal val enabledModels: List<CatalogModel> get() = availableModels.filter {
+        "text" in it.outputModalities && !config.isModelDisabled(it.id)
+    }.recentFirst(recentModels)
+    internal var recentModels by mutableStateOf<List<String>>(emptyList())
+        private set
+    internal var imageModels by mutableStateOf<List<CatalogModel>>(emptyList())
+        private set
+    internal var imageCatalogLoading by mutableStateOf(false)
+        private set
+    internal var imageCatalogError by mutableStateOf<String?>(null)
+        private set
+    internal var imagePrices by mutableStateOf<Map<String, String?>>(emptyMap())
+        private set
+    internal val selectedImageModel: CatalogModel? get() = imageModels.firstOrNull {
+        it.id == config.imageModel && !config.isModelDisabled(it.id)
+    }
+    internal var imagePrompt by mutableStateOf("")
+    internal var generatedImages by mutableStateOf<List<ChatImage>>(emptyList())
+        private set
+    internal var imageGenerationCost by mutableStateOf<Double?>(null)
+        private set
+    internal var imageGenerationError by mutableStateOf<String?>(null)
+        private set
+    internal var isGeneratingImage by mutableStateOf(false)
+        private set
 
     internal var progress by mutableStateOf<AgentProgress?>(null)
         private set
@@ -119,6 +151,9 @@ class AgentViewModel internal constructor(
     val approval: ToolApproval? get() = approvals.firstOrNull()
 
     private var catalogJob: Job? = null
+    private var imageCatalogJob: Job? = null
+    private var imageRun: Job? = null
+    private val imageStudioOwner = UUID.randomUUID().toString()
     private var running: Job? = null
 
     init {
@@ -134,6 +169,7 @@ class AgentViewModel internal constructor(
             builtInGuide = guide
             savedConfig.onSuccess {
                 config = it
+                recentModels = storage.recentModels()
                 if (it.enableModeration && textModerator is ContentModerator) {
                     LiteRtInitializer.initialize(application)
                 }
@@ -174,16 +210,161 @@ class AgentViewModel internal constructor(
 
     fun chooseModel(model: CatalogModel) {
         if (isLoading || isSavingSettings || isWorkingChat || isModerating || activePrompt != null ||
-            model !in availableModels || (config.agentToolsEnabled() && !model.supportsTools)) return
+            model !in availableModels || config.isModelDisabled(model.id) || "text" !in model.outputModalities ||
+            (!chatMode && config.agentToolsEnabled() && !model.supportsTools)) return
+        changeModelSettings { it.copy(model = model.id) }
+    }
+
+    internal fun chooseImageModel(model: CatalogModel, onSaved: () -> Unit) {
+        if (model !in imageModels || config.isModelDisabled(model.id)) return
+        changeModelSettings(onSaved) { it.copy(imageModel = model.id) }
+    }
+
+    internal fun setModelDisabled(id: String, disabled: Boolean) = changeModelSettings {
+        it.copy(disabledModels = if (disabled) it.disabledModels + id else it.disabledModels - id,
+            imageModel = it.imageModel.takeUnless { selected -> disabled && selected == id })
+    }
+
+    private fun changeModelSettings(onSaved: () -> Unit = {}, update: (AgentConfig) -> AgentConfig) {
         viewModelScope.launch {
+            if (isSavingSettings || isLoading || isWorkingChat || isModerating || isGeneratingImage ||
+                activePrompt != null || isExporting) return@launch
             try {
-                if (activePrompt != null) return@launch
-                saveSettings(config.copy(model = model.id))
+                saveSettings(update(config))
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
-                storageError = "Android could not save the selected model."
+                storageError = "Android could not save model preferences."
+                return@launch
             }
+            onSaved()
+        }
+    }
+
+    private fun rememberModel(id: String) {
+        val updated = listOf(id) + recentModels.filterNot { it == id }
+        if (updated == recentModels) return
+        recentModels = updated
+        storage.saveRecentModels(updated)
+    }
+
+    internal fun refreshImageModels(force: Boolean = false) {
+        if (!providerReady || (!force && (imageCatalogLoading || imageModels.isNotEmpty()))) return
+        imageCatalogJob?.cancel()
+        if (force) imagePrices = emptyMap()
+        val key = config.apiKey
+        imageCatalogLoading = true
+        imageCatalogError = null
+        imageCatalogJob = viewModelScope.launch {
+            try {
+                imageModels = client.availableImageModels(key)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                imageCatalogError = e.userMessage(key)
+            } finally {
+                if (kotlin.coroutines.coroutineContext[Job]?.isCancelled != true) imageCatalogLoading = false
+            }
+        }
+    }
+
+    internal suspend fun loadImagePrice(id: String) {
+        if (id in imagePrices || !providerReady) return
+        val key = config.apiKey
+        val rate = try {
+            client.imageModelPrice(key, id)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        }
+        if (key == config.apiKey) imagePrices = imagePrices + (id to rate)
+    }
+
+    internal fun attachImages(uris: List<Uri>) {
+        if (uris.isEmpty() || activePrompt != null || isImportingImages) return
+        val owner = workspace.id
+        val existing = attachedImages
+        val imported = mutableListOf<ChatImage>()
+        isImportingImages = true
+        turnError = null
+        viewModelScope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    var remaining = MAX_CHAT_IMAGE_BYTES - existing.sumOf(images::size)
+                    for (uri in uris.take(MAX_CHAT_IMAGES - existing.size)) {
+                        val image = images.import(owner, uri, remaining)
+                        imported += image
+                        remaining -= images.size(image)
+                    }
+                }
+            } catch (e: CancellationException) {
+                withContext(NonCancellable + Dispatchers.IO) { imported.forEach(images::delete) }
+                throw e
+            } catch (e: Exception) {
+                if (owner == workspace.id) turnError = e.userMessage(config.apiKey)
+            } finally {
+                isImportingImages = false
+            }
+            if (owner == workspace.id) attachedImages = existing + imported
+            else withContext(Dispatchers.IO) { imported.forEach(images::delete) }
+        }
+    }
+
+    internal fun removeImage(image: ChatImage) {
+        if (activePrompt != null || isImportingImages) return
+        attachedImages = attachedImages - image
+        if (image !in workspace.interruptedTurn?.images.orEmpty()) {
+            viewModelScope.launch(Dispatchers.IO) { images.delete(image) }
+        }
+    }
+
+    internal fun generateImage() {
+        val prompt = imagePrompt.trim()
+        val model = selectedImageModel ?: return
+        if (prompt.isBlank() || !providerReady || isGeneratingImage || activePrompt != null ||
+            isSavingSettings || isWorkingChat || isModerating || isLoading) return
+        val settings = config
+        isGeneratingImage = true
+        imageGenerationError = null
+        imageRun = viewModelScope.launch {
+            try {
+                if (settings.enableModeration && textModerator?.isSafe(prompt) == false) {
+                    imageGenerationError = POLICY_PROMPT_BLOCKED
+                    return@launch
+                }
+                rememberModel(model.id)
+                val result = client.generateImages(settings.apiKey, model.id, prompt)
+                val created = saveGeneratedImages(imageStudioOwner, result.generatedImages, studioImages)
+                val previous = generatedImages
+                generatedImages = created
+                imageGenerationCost = result.usage?.cost
+                withContext(Dispatchers.IO) { previous.forEach(studioImages::delete) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                imageGenerationError = e.userMessage(settings.apiKey)
+            } finally {
+                isGeneratingImage = false
+            }
+        }
+    }
+
+    internal fun cancelImageGeneration() { imageRun?.cancel() }
+
+    private suspend fun saveGeneratedImages(
+        owner: String, urls: List<String>, store: ChatImageStore = images,
+    ): List<ChatImage> {
+        if (urls.isEmpty()) return emptyList()
+        val saved = mutableListOf<ChatImage>()
+        try {
+            return withContext(Dispatchers.IO) {
+                urls.forEach { saved += store.generated(owner, it) }
+                saved
+            }
+        } catch (e: Exception) {
+            withContext(Dispatchers.IO + NonCancellable) { saved.forEach(store::delete) }
+            throw e
         }
     }
 
@@ -290,8 +471,13 @@ class AgentViewModel internal constructor(
     }
 
     fun send(text: String, toolsOff: Boolean = false) {
-        val prompt = text.trim()
-        if (isLoading || isSavingSettings || isWorkingChat || isModerating || activePrompt != null || prompt.isBlank()) return
+        val imageAttachments = attachedImages
+        val generate = generateInChat
+        val prompt = text.trim().ifBlank {
+            if (imageAttachments.isNotEmpty() && !generate) "Describe the attached images." else ""
+        }
+        if (isLoading || isSavingSettings || isWorkingChat || isModerating || isImportingImages ||
+            isGeneratingImage || activePrompt != null || prompt.isBlank()) return
         if (!providerReady) {
             turnError = "Add your OpenRouter API key in Settings before sending."
             return
@@ -303,6 +489,19 @@ class AgentViewModel internal constructor(
         }
         val model = selectedModel ?: run {
             turnError = if (catalogLoading) "Loading models…" else "Open Models to choose a model."
+            return
+        }
+        if (imageAttachments.isNotEmpty() && !model.supportsImageInput) {
+            turnError = "Choose an OpenRouter model with image input or remove the image attachments."
+            return
+        }
+        val imageModel = if (generate) selectedImageModel ?: run {
+            turnError = "Choose an image generation model before sending."
+            return
+        } else null
+        val directImage = generate && !model.supportsTools
+        if (directImage && imageAttachments.isNotEmpty() && imageModel?.supportsImageInput != true) {
+            turnError = "Choose an image generation model that accepts reference images or remove the attachments."
             return
         }
         val priorWorkspace = workspace
@@ -317,6 +516,8 @@ class AgentViewModel internal constructor(
             projectFolder = area.relativeRoot.takeIf { area.projectId != null },
             projectSandbox = area.projectId?.let { projectSandboxId(it, config) },
             attachments = attachments,
+            images = imageAttachments,
+            generateImage = generate,
         )
         val currentConfig = if (noTools) config.withoutTools() else config
         val activeModerator = textModerator?.takeIf { currentConfig.enableModeration }
@@ -351,13 +552,23 @@ class AgentViewModel internal constructor(
             try {
                 val gitHubAccess = if (noTools || currentConfig.sdk.toolChoice == "none") null
                     else area.projectId?.let { github.session(it) }
-                val sdkResult = sdk.run(currentConfig, priorWorkspace, prompt, model, availableModels, builtInGuide,
-                    onUpdate = ::updateProgress, onApproval = { approvals = approvals + it; notifyBackground() },
-                    files = runFiles.copy(github = gitHubAccess != null),
-                    onAppAction = if (currentConfig.sdk.toolChoice == "none") null else { name, args ->
-                        executeAppAction(area, gitHubAccess, name, args)
-                    })
+                val sdkResult = if (directImage) {
+                    val imageId = checkNotNull(imageModel).id
+                    rememberModel(imageId)
+                    val references = withContext(Dispatchers.IO) { imageAttachments.map(images::dataUrl) }
+                    SdkRunResult(client.generateImages(currentConfig.apiKey, imageId, prompt, references), null)
+                } else {
+                    rememberModel(model.id)
+                    sdk.run(currentConfig, priorWorkspace, prompt, model, availableModels, builtInGuide,
+                        onUpdate = ::updateProgress, onApproval = { approvals = approvals + it; notifyBackground() },
+                        files = runFiles.copy(github = gitHubAccess != null),
+                        onAppAction = if (currentConfig.sdk.toolChoice == "none") null else { name, args ->
+                            executeAppAction(area, gitHubAccess, name, args)
+                        })
+                }
                 val result = sdkResult.result
+                result.modelUsed?.takeIf { used -> availableModels.any { it.id == used } }?.let(::rememberModel)
+                if (result.generatedImages.isNotEmpty()) currentConfig.imageModel?.let(::rememberModel)
                 val responseSafe = if (activeModerator != null) {
                     try {
                         activeModerator.isSafe(result.assistantText)
@@ -370,7 +581,8 @@ class AgentViewModel internal constructor(
                     true
                 }
                 val assistantEntry = if (responseSafe) {
-                    finishedText = replyPreview(result.assistantText)
+                    val created = saveGeneratedImages(priorWorkspace.id, result.generatedImages)
+                    finishedText = if (created.isNotEmpty()) "Your image is ready." else replyPreview(result.assistantText)
                     ChatEntry(
                         isUser = false, text = result.assistantText,
                         // Keep the reasoning even while it is hidden, so turning it back on shows it.
@@ -378,10 +590,11 @@ class AgentViewModel internal constructor(
                         shellSteps = result.shellSteps, searchQueries = result.searchQueries,
                         citations = (result.citations + progress?.sources.orEmpty()).distinctBy { it.url },
                         usage = result.usage, modelUsed = result.modelUsed,
-                        notice = result.notice,
+                        notice = result.notice ?: if (generate && created.isEmpty()) "OpenRouter did not return an image." else null,
                         toolActivity = progress?.tools.orEmpty().map {
                             ToolActivity(it.name, it.status, it.detail)
-                        }
+                        },
+                        images = created,
                     )
                 } else {
                     finishedText = POLICY_RESPONSE_WARNING
@@ -393,9 +606,12 @@ class AgentViewModel internal constructor(
                         isModerated = true,
                     )
                 }
-                if (attachments.isNotEmpty()) attachmentSelection = null
+                if (!directImage && attachments.isNotEmpty()) attachmentSelection = null
+                attachedImages = emptyList()
+                generateInChat = false
+                val unusedDrafts = priorWorkspace.interruptedTurn?.images.orEmpty() - imageAttachments.toSet()
                 val messages = priorWorkspace.messages + listOf(
-                    ChatEntry(isUser = true, text = prompt),
+                    ChatEntry(isUser = true, text = prompt, images = imageAttachments),
                     assistantEntry,
                 )
                 val finished = scopedWorkspace(priorWorkspace.copy(
@@ -405,11 +621,13 @@ class AgentViewModel internal constructor(
                         else priorWorkspace.containerId,
                     sdkHistory = if (responseSafe) sdkResult.history else priorWorkspace.sdkHistory,
                     sdkState = if (responseSafe) sdkResult.state else priorWorkspace.sdkState,
+                    sdkIncludesImageContext = if (responseSafe) model.supportsImageInput else priorWorkspace.sdkIncludesImageContext,
                     interruptedTurn = null,
                 ))
                 workspace = finished
                 try {
                     saveWorkspace(finished)
+                    if (unusedDrafts.isNotEmpty()) withContext(Dispatchers.IO) { unusedDrafts.forEach(images::delete) }
                     storageError = null
                 } catch (e: CancellationException) {
                     throw e
@@ -504,13 +722,15 @@ class AgentViewModel internal constructor(
         retryPrompt = prompt
         val partial = progress ?: return
         interrupted = partial
+        val unusedDrafts = workspace.interruptedTurn?.images.orEmpty() - attachedImages.toSet()
         val snapshot = scopedWorkspace(workspace.copy(
-            interruptedTurn = InterruptedTurn(prompt, partial.answer, partial.summary, error),
+            interruptedTurn = InterruptedTurn(prompt, partial.answer, partial.summary, error, attachedImages, generateInChat),
         ))
         workspace = snapshot
         withContext(NonCancellable) {
             try {
                 saveWorkspace(snapshot)
+                if (unusedDrafts.isNotEmpty()) withContext(Dispatchers.IO) { unusedDrafts.forEach(images::delete) }
             } catch (_: Exception) {
                 storageError = "Android could not save the interrupted reply."
             }
@@ -556,6 +776,7 @@ class AgentViewModel internal constructor(
         val replaceCurrent = workspace.id == id
         val next = withContext(Dispatchers.IO) {
             chats.deleteChat(scope, id)
+            images.deleteOwner(id)
             if (replaceCurrent) chats.active(scope) else null
         }
         if (replaceCurrent) showWorkspace(next?.let { restoreWorkspace(config, it) } ?: Workspace())
@@ -646,7 +867,7 @@ class AgentViewModel internal constructor(
         skillsDirectory.fetchSkill(skill)
 
     suspend fun saveSettings(updated: AgentConfig) = settingsMutex.withLock {
-        check(activePrompt == null && !isLoading && !isWorkingChat && !isExporting && !isModerating)
+        check(activePrompt == null && !isLoading && !isWorkingChat && !isExporting && !isModerating && !isGeneratingImage)
         updated.settingsError()?.let { throw IllegalArgumentException(it) }
         val clean = updated.copy(apiKey = updated.apiKey.trim(),
             model = updated.model.trim(),
@@ -673,6 +894,17 @@ class AgentViewModel internal constructor(
                     LiteRtInitializer.initialize(app)
                 }
                 next?.let { (saved, index) ->
+                    imageCatalogJob?.cancel()
+                    imageModels = emptyList()
+                    imagePrices = emptyMap()
+                    imageCatalogLoading = false
+                    imageCatalogError = null
+                    imagePrompt = ""
+                    val previousImages = generatedImages
+                    generatedImages = emptyList()
+                    imageGenerationCost = null
+                    imageGenerationError = null
+                    withContext(Dispatchers.IO) { previousImages.forEach(studioImages::delete) }
                     showWorkspace(saved)
                     library = index
                     refreshModels(clear = true)
@@ -701,8 +933,12 @@ class AgentViewModel internal constructor(
     }
 
     private fun showWorkspace(saved: Workspace) {
+        val uncommitted = attachedImages - workspace.interruptedTurn?.images.orEmpty().toSet()
+        if (uncommitted.isNotEmpty()) viewModelScope.launch(Dispatchers.IO) { uncommitted.forEach(images::delete) }
         workspace = saved
         val previous = saved.interruptedTurn
+        attachedImages = previous?.images.orEmpty()
+        generateInChat = previous?.generateImage == true
         promptText = previous?.prompt.orEmpty()
         turnError = previous?.error
         interrupted = previous?.let {
