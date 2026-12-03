@@ -29,7 +29,7 @@ class SwarmTimelineFeedTest {
             "Producer asked you · critical", "You answered Producer · late", "Skeptic · Message failed", "Swarm paused", "Run completed"),
             feed.map { it.title })
         assertEquals(listOf(0, 1, 3, 4, 5, 6, 7, 8, 9), feed.map { it.index })
-        assertEquals("quiescent · $0.012", feed.last().detail)
+        assertEquals("Every agent finished. · $0.012", feed.last().detail)
         assertTrue(feed.first { it.title.endsWith("failed") }.failed)
         assertEquals("version 2", feed[3].detail)
         assertEquals("2:05", elapsed(125_000))

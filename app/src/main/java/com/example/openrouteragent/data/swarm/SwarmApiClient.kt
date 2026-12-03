@@ -60,6 +60,12 @@ internal class SwarmApiClient(private val server: SwarmServer, client: OkHttpCli
     }
     internal fun planRequest(plan: PlanRequest, key: String): Request =
         request("v1","swarms","plan").header("X-OpenRouter-Key", key).post(body(swarmJson.encodeToString(plan))).build()
+    suspend fun continueRun(id: String, request: ContinueRequest, key: String): SwarmRun {
+        require(key.isNotBlank()) { "Connect an OpenRouter key first." }
+        return execute(continueRequest(id, request, key))
+    }
+    internal fun continueRequest(id: String, request: ContinueRequest, key: String): Request =
+        request("v1","swarms",id,"continue").header("X-OpenRouter-Key", key).post(body(swarmJson.encodeToString(request))).build()
     suspend fun snapshot(id: String): SwarmSnapshot = execute(request("v1","swarms",id,"snapshot").build())
     /** Commands cancel their HTTP call when the caller gives up, so a timeout around them really returns on time. */
     private suspend fun command(request: Request) {

@@ -44,8 +44,9 @@ internal object SwarmSession {
 
     fun client(server: SwarmServer) = clientFactory(server)
 
-    fun attach(client: SwarmApiClient, server: SwarmServer, id: String) {
-        val preserve = attachedId == id && attachedServer == server
+    /** [fresh] reloads the snapshot and history, e.g. after the run was continued and its old state is stale. */
+    fun attach(client: SwarmApiClient, server: SwarmServer, id: String, fresh: Boolean = false) {
+        val preserve = !fresh && attachedId == id && attachedServer == server
         attachedClient = client; attachedId = id; attachedServer = server
         repository.attach(client, id, preserve)
     }

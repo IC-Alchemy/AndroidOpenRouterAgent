@@ -98,4 +98,42 @@ class SwarmReducerTest {
         assertEquals(1, state.snapshot!!.pending.size)
         assertEquals(NodeState.THINKING, state.snapshot!!.nodes.single().state)
     }
+
+    @Test fun unknownEventsAndStatesFromANewerServerAreSkipped() {
+        val e = swarmJson.decodeFromString<SwarmEvent>("""{"eventId":9,"eventType":"SOMETHING_NEW","nodeId":"lead","payload":{"x":1}}""")
+        assertEquals(EventType.UNKNOWN, e.eventType)
+        val start = start("lead")
+        val after = SwarmReducer.accept(start, e)
+        assertEquals(start.snapshot!!.nodes, after.snapshot!!.nodes)
+        assertEquals(9L, after.snapshot!!.lastEventId)
+        val node = swarmJson.decodeFromString<SwarmNode>("""{"id":"n","state":"HIBERNATING","kind":"QUANTUM"}""")
+        assertEquals(NodeState.IDLE, node.state)
+        assertEquals(NodeKind.LOCAL_AGENT, node.kind)
+        val change = SwarmReducer.accept(start, event(3, EventType.STATE_CHANGE, "lead", buildJsonObject { put("nodeId", "lead"); put("state", "HIBERNATING") }))
+        assertEquals(NodeState.THINKING, change.snapshot!!.nodes.single().state)
+    }
+    @Test fun retryingMarksTheAgentUntilItsNextTurnStarts() {
+        var state = SwarmReducer.accept(start("lead"), SwarmEvent(2, EventType.RETRYING, 1_000, "lead",
+            buildJsonObject { put("nodeId", "lead"); put("attempt", 2); put("waitMs", 30_000); put("status", 429); put("reason", "upstream_http_429") }))
+        assertEquals(RetryInfo(2, 30_000, 429, 31_000), state.snapshot!!.nodes.single().retry)
+        state = SwarmReducer.accept(state, event(3, EventType.TOOL_START, "lead", buildJsonObject { put("name", "openrouter:responses"); put("turn", 4) }))
+        assertNull(state.snapshot!!.nodes.single().retry)
+    }
+    @Test fun fallbackMarksWhichModelAnsweredThatTurn() {
+        var state = SwarmReducer.accept(start("lead"), event(2, EventType.MODEL_FALLBACK, "lead",
+            buildJsonObject { put("nodeId", "lead"); put("requested", "a/primary"); put("used", "b/backup"); put("turn", 3) }))
+        assertEquals("b/backup", state.snapshot!!.nodes.single().answeredBy)
+        state = SwarmReducer.accept(state, event(3, EventType.TOOL_START, "lead", buildJsonObject { put("name", "openrouter:responses"); put("turn", 4) }))
+        assertNull(state.snapshot!!.nodes.single().answeredBy)
+    }
+    @Test fun runEndRecordsReasonAndResumeReopens() {
+        var state = SwarmReducer.accept(start("lead"), event(2, EventType.RUN_ERROR, "lead", buildJsonObject { put("status", "FAILED"); put("reason", "upstream_http_429") }))
+        assertEquals("ERROR", state.snapshot!!.run.status)
+        assertEquals("upstream_http_429", state.snapshot!!.run.reason)
+        state = SwarmReducer.accept(state, event(3, EventType.RUN_RESUMED, "lead", buildJsonObject { put("reason", "upstream_http_429"); put("maxBudget", 2.0); put("maxTurns", 30) }))
+        val run = state.snapshot!!.run
+        assertEquals(listOf("RUNNING", null), listOf(run.status, run.reason))
+        assertEquals(2.0, run.maxBudget, 0.0)
+        assertEquals(30, run.maxTurns)
+    }
 }

@@ -49,12 +49,22 @@ private fun bezier(a: Offset, b: Offset, t: Float): Offset = a * (1 - t) * (1 - 
 private fun initials(name: String) = name.split(' ', '_', '-').filter { it.isNotBlank() }.take(2).joinToString("") { it.take(1).uppercase() }.ifBlank { "?" }
 
 /** The team: a live graph (who talks to whom, who is working) above a roster with one 48 dp row per agent. */
+/**
+ * The one event the graph may animate: the newest message, hire or board write that arrived live after the graph appeared
+ * (not history loaded or replayed later), happened in the last few seconds, and only while the stream is connected.
+ */
+internal fun liveTraffic(events: List<SwarmEvent>, seenUpTo: Long, now: Long, connected: Boolean): SwarmEvent? {
+    if (!connected) return null
+    val e = events.lastOrNull { it.eventType in setOf(EventType.MSG_SENT, EventType.SPAWN, EventType.BLACKBOARD_UPDATE) } ?: return null
+    return e.takeIf { it.eventId > seenUpTo && now - it.timestamp in -5_000..5_000 }
+}
+
 @Composable internal fun SwarmTopologyCanvas(snapshot: SwarmSnapshot, events: List<SwarmEvent>, live: Boolean,
-    onNode: (String) -> Unit, onEdge: (Pair<String, String>) -> Unit) {
+    onNode: (String) -> Unit, onEdge: (Pair<String, String>) -> Unit, connected: Boolean = true) {
     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (snapshot.nodes.isEmpty()) { SwarmEmptyState("Assembling the team", "Agents appear as the server starts them."); return }
-        TeamGraph(snapshot, events, live, onNode, onEdge, Modifier.weight(1f).fillMaxWidth())
-        TeamRoster(snapshot, onNode, Modifier.weight(1f).fillMaxWidth())
+        TeamGraph(snapshot, events, live && connected, onNode, onEdge, Modifier.weight(1f).fillMaxWidth())
+        TeamRoster(snapshot, live && connected, onNode, Modifier.weight(1f).fillMaxWidth())
     }
 }
 
@@ -63,7 +73,9 @@ private fun initials(name: String) = name.split(' ', '_', '-').filter { it.isNot
     var zoom by remember { mutableFloatStateOf(1f) }
     var pan by remember { mutableStateOf(Offset.Zero) }
     var phase by remember { mutableFloatStateOf(1f) }
-    val traffic = events.lastOrNull { it.eventType in setOf(EventType.MSG_SENT, EventType.SPAWN, EventType.BLACKBOARD_UPDATE) }
+    // Everything already loaded when the graph appears is history: it never animates as if it were happening now.
+    val seenUpTo = remember { maxOf(events.lastOrNull()?.eventId ?: 0L, snapshot.lastEventId) }
+    val traffic = liveTraffic(events, seenUpTo, System.currentTimeMillis(), live)
     LaunchedEffect(traffic?.eventId, live) {
         phase = 1f
         if (live && traffic != null) {
@@ -71,6 +83,7 @@ private fun initials(name: String) = name.split(' ', '_', '-').filter { it.isNot
             do { phase = withFrameNanos { ((it - start) / 700_000_000f).coerceIn(0f, 1f) } } while (phase < 1f)
         }
     }
+    // The halo breathes only around agents that are really working, and only while the stream is live; otherwise it holds still.
     val anyActive = snapshot.nodes.any { it.state.active }
     val halo = if (anyActive && live) rememberInfiniteTransition(label = "halo")
         .animateFloat(.15f, .45f, infiniteRepeatable(tween(900, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "a").value else .25f
@@ -180,8 +193,9 @@ private fun initials(name: String) = name.split(' ', '_', '-').filter { it.isNot
     }
 }
 
-@Composable private fun TeamRoster(snapshot: SwarmSnapshot, onNode: (String) -> Unit, modifier: Modifier) {
-    val waiting = snapshot.pending.map { it.nodeId }.toSet()
+@Composable private fun TeamRoster(snapshot: SwarmSnapshot, live: Boolean, onNode: (String) -> Unit, modifier: Modifier) {
+    // Only questions that hold their agent count as "needs you"; an fyi question doesn't stop it.
+    val blocking = snapshot.pending.filter { it.urgency == "critical" || (it.urgency == "important" && !it.expired) }.map { it.nodeId }.toSet()
     val ordered = remember(snapshot.nodes) {
         val locals = snapshot.nodes.filter { it.kind == NodeKind.LOCAL_AGENT }
         locals.flatMap { l -> listOf(l) + snapshot.nodes.filter { it.parentId == l.id && it.kind != NodeKind.LOCAL_AGENT } } +
@@ -199,10 +213,14 @@ private fun initials(name: String) = name.split(' ', '_', '-').filter { it.isNot
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(n.name, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f, fill = false))
-                        SwarmPill(if (n.id in waiting) "Needs you" else stateLabel(n.state),
-                            if (n.id in waiting) MaterialTheme.colorScheme.tertiary else stateColor(n.state), dot = true, pulse = n.state.active)
+                        val retry = retryLabel(n.retry)
+                        when {
+                            retry != null -> SwarmPill(retry, MaterialTheme.colorScheme.tertiary, dot = true)
+                            n.id in blocking -> SwarmPill("Needs you", MaterialTheme.colorScheme.tertiary, dot = true)
+                            else -> SwarmPill(stateLabel(n.state), stateColor(n.state), dot = true, pulse = live && n.state.active)
+                        }
                     }
-                    Text(last ?: n.model.ifBlank { "—" }, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    Text(n.answeredBy?.let { "answered by $it" } ?: last ?: n.model.ifBlank { "—" }, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 Column(horizontalAlignment = Alignment.End) {

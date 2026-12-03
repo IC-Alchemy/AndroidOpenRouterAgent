@@ -60,7 +60,7 @@ internal fun urgencyLabel(q: HumanInput) = when {
                 horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        SwarmPill(urgencyLabel(top), accent, dot = true, pulse = top.urgency != "fyi" && !top.expired)
+                        SwarmPill(urgencyLabel(top), accent, dot = true)
                         Text(who, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f, fill = false))
                         countdown?.let { Telemetry(it, color = accent) }

@@ -1,16 +1,40 @@
 package com.example.openrouteragent.data.swarm
 
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.KSerializer
+import kotlinx.serialization.descriptors.PrimitiveKind
+import kotlinx.serialization.descriptors.PrimitiveSerialDescriptor
+import kotlinx.serialization.encoding.Decoder
+import kotlinx.serialization.encoding.Encoder
 import kotlinx.serialization.json.*
 
 internal val swarmJson = Json { ignoreUnknownKeys = true; encodeDefaults = true }
-@Serializable enum class NodeKind { LOCAL_AGENT, OR_SUBAGENT, OR_ADVISOR }
-@Serializable enum class NodeState { IDLE, THINKING, TOOL_CALL, SUSPENDED, WAITING_PEER, WAITING_HUMAN, PAUSED, DONE, ERROR }
-@Serializable enum class EventType { SPAWN, STATE_CHANGE, MSG_SENT, TOOL_START, TOOL_END, SUBAGENT_SUSPEND, SUBAGENT_RESUME, TOKEN_DELTA, COST_TICK, BLACKBOARD_UPDATE, HUMAN_INPUT_REQUIRED, HUMAN_INPUT_EXPIRED, HUMAN_INPUT_ANSWERED, RUN_COMPLETE, RUN_ERROR }
+/**
+ * Decodes an enum by name and maps names this build doesn't know to [fallback], so a newer server can add event types,
+ * states or kinds without breaking an older app.
+ */
+internal open class TolerantEnumSerializer<E : Enum<E>>(name: String, private val values: Array<E>, private val fallback: E) : KSerializer<E> {
+    override val descriptor = PrimitiveSerialDescriptor(name, PrimitiveKind.STRING)
+    override fun serialize(encoder: Encoder, value: E) = encoder.encodeString(value.name)
+    override fun deserialize(decoder: Decoder): E { val raw = decoder.decodeString(); return values.firstOrNull { it.name == raw } ?: fallback }
+}
+internal object NodeKindSerializer : TolerantEnumSerializer<NodeKind>("NodeKind", NodeKind.entries.toTypedArray(), NodeKind.LOCAL_AGENT)
+internal object NodeStateSerializer : TolerantEnumSerializer<NodeState>("NodeState", NodeState.entries.toTypedArray(), NodeState.IDLE)
+internal object EventTypeSerializer : TolerantEnumSerializer<EventType>("EventType", EventType.entries.toTypedArray(), EventType.UNKNOWN)
+@Serializable(NodeKindSerializer::class) enum class NodeKind { LOCAL_AGENT, OR_SUBAGENT, OR_ADVISOR }
+@Serializable(NodeStateSerializer::class) enum class NodeState { IDLE, THINKING, TOOL_CALL, SUSPENDED, WAITING_PEER, WAITING_HUMAN, PAUSED, DONE, ERROR }
+/** [UNKNOWN] stands for any event type a newer server sends; the reducer skips it. */
+@Serializable(EventTypeSerializer::class) enum class EventType { SPAWN, STATE_CHANGE, MSG_SENT, TOOL_START, TOOL_END, SUBAGENT_SUSPEND, SUBAGENT_RESUME, TOKEN_DELTA, COST_TICK, BLACKBOARD_UPDATE, HUMAN_INPUT_REQUIRED, HUMAN_INPUT_EXPIRED, HUMAN_INPUT_ANSWERED, RETRYING, MODEL_FALLBACK, RUN_RESUMED, RUN_COMPLETE, RUN_ERROR, UNKNOWN }
+/** A provider error the server is waiting out for this agent: the next attempt is at [retryAt] (server clock, epoch ms). */
+@Serializable data class RetryInfo(val attempt: Int, val waitMs: Long, val status: Int? = null, val retryAt: Long = 0)
 @Serializable data class SwarmNode(val id: String, val name: String = id, val kind: NodeKind = NodeKind.LOCAL_AGENT,
     val parentId: String? = null, val model: String = "", val state: NodeState = NodeState.IDLE,
     val contextUtilization: Double? = null, val costUsd: Double = 0.0, val promptTokens: Long = 0,
-    val completionTokens: Long = 0, val unreadCount: Int = 0)
+    val completionTokens: Long = 0, val unreadCount: Int = 0,
+    /** Set while the server waits out a provider error for this agent. */
+    val retry: RetryInfo? = null,
+    /** The backup model that answered this agent's last turn, when it wasn't its own model. */
+    val answeredBy: String? = null)
 @Serializable data class AgentMessage(val from: String, val to: String, val subject: String = "", val text: String = "", val timestamp: Long = 0)
 @Serializable data class BlackboardItem(val id: String, val kind: String = "TASK", val title: String = id, val content: String = "",
     val status: String? = null, val version: Int = 1, val ownerNodeId: String? = null, val updatedAt: Long = 0)
@@ -18,7 +42,11 @@ internal val swarmJson = Json { ignoreUnknownKeys = true; encodeDefaults = true 
 @Serializable data class HumanInput(val nodeId: String, val question: String, val options: List<String> = emptyList(), val requestId: String? = null,
     val urgency: String = "important", val assumption: String? = null, val expiresAt: Long? = null, val expired: Boolean = false)
 @Serializable data class SwarmRun(val id: String, val status: String = "RUNNING", val goal: String = "", val maxBudget: Double = .5,
-    val spent: Double = 0.0, val totalTokens: Long = 0, val activeCoroutines: Int? = null)
+    val spent: Double = 0.0, val totalTokens: Long = 0, val activeCoroutines: Int? = null, val maxTurns: Int = 12,
+    /** Why the run ended (server code, e.g. upstream_http_429); null while it runs. */
+    val reason: String? = null,
+    /** Whether the server saved enough to continue this run. */
+    val resumable: Boolean = false)
 @Serializable data class SwarmEvent(val eventId: Long, val eventType: EventType, val timestamp: Long = 0,
     val nodeId: String? = null, val payload: JsonObject = buildJsonObject {})
 @Serializable data class SwarmSnapshot(val run: SwarmRun, val nodes: List<SwarmNode> = emptyList(),
@@ -30,7 +58,9 @@ internal val swarmJson = Json { ignoreUnknownKeys = true; encodeDefaults = true 
     val tools: List<JsonObject> = emptyList(), val enableAdvisor: Boolean = false, val catalogId: String? = null)
 @Serializable enum class Hiring { OFF, CATALOG, INVENT }
 @Serializable data class SwarmLaunch(val goal: String, val maxBudget: Double = .5, val maxTurns: Int = 12, val agents: List<SwarmAgentSpec>,
-    val hiring: Hiring = Hiring.OFF, val questionWaitMinutes: Int = 10)
+    val hiring: Hiring = Hiring.OFF, val questionWaitMinutes: Int = 10, val backupModel: String? = null)
+/** Continue an ended run: raise limits, change the backup model, or leave the lead a note. Null fields keep the run's values. */
+@Serializable data class ContinueRequest(val maxBudget: Double? = null, val maxTurns: Int? = null, val backupModel: String? = null, val message: String? = null)
 /** The server's agent library (prompts stay on the server). [kind] is "local" or "worker". */
 @Serializable data class LibraryAgent(val id: String, val name: String, val group: String, val kind: String, val summary: String, val suggestedRole: String)
 @Serializable data class SwarmLibrary(val version: String, val agents: List<LibraryAgent>)

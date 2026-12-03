@@ -52,6 +52,7 @@ private val tabs = listOf("Team", "Timeline", "Stats")
     var selected by remember { mutableStateOf<String?>(null) }
     var edge by remember { mutableStateOf<Pair<String, String>?>(null) }
     var stopConfirm by remember { mutableStateOf(false) }
+    var resuming by remember { mutableStateOf(false) }
     val live = ui.snapshot
     val snap = ui.visible
     val running = live?.run?.status in setOf("RUNNING", "PAUSED")
@@ -81,7 +82,7 @@ private val tabs = listOf("Team", "Timeline", "Stats")
                 live == null -> HeroEmpty(configured != false, busy, onLaunch = { launch = true }, onSettings = onSettings)
                 else -> RunBar(ui, live, running, busy, onPauseToggle = {
                     vm.interject(SwarmInterject(if (live.run.status == "PAUSED") "RESUME_ALL" else "PAUSE_ALL"))
-                }, onStop = { stopConfirm = true }, onNew = { launch = true })
+                }, onStop = { stopConfirm = true }, onNew = { launch = true }, onContinue = { resuming = true })
             }
             if (snap != null && live != null) {
                 if (ui.replayIndex == null) SwarmQuestionsBanner(live.pending, live.nodes.associate { it.id to it.name },
@@ -93,7 +94,8 @@ private val tabs = listOf("Team", "Timeline", "Stats")
                 AnimatedContent(tab, Modifier.weight(1f).fillMaxWidth(), transitionSpec = { fadeIn() togetherWith fadeOut() }, label = "tab") { t ->
                     Box(Modifier.fillMaxSize().padding(bottom = 8.dp)) {
                         when (t) {
-                            0 -> SwarmTopologyCanvas(snap, ui.replayEvents, ui.replayIndex == null, { selected = it; edge = null }, { edge = it; selected = null })
+                            0 -> SwarmTopologyCanvas(snap, ui.replayEvents, ui.replayIndex == null, { selected = it; edge = null }, { edge = it; selected = null },
+                                connected = ui.connected)
                             1 -> SwarmTimelineView(ui, vm::replay)
                             else -> SwarmAnalyticsView(snap)
                         }
@@ -103,6 +105,8 @@ private val tabs = listOf("Team", "Timeline", "Stats")
         }
     }
     if (launch) SwarmLauncherSheet(agent, vm, { launch = false }) { launch = false; vm.launch(it, agent.config.apiKey) }
+    live?.run?.let { run -> if (resuming) ContinueSheet(agent, run, busy, onDismiss = { resuming = false }) {
+        vm.continueRun(it, agent.config.apiKey) { resuming = false } } }
     if (stopConfirm) AlertDialog(onDismissRequest = { stopConfirm = false }, icon = { Icon(Icons.Default.Warning, null) },
         title = { Text("Stop the whole swarm?") },
         text = { Text("Every agent stops now. What the run already spent stays spent; the board and history stay here.") },
@@ -110,7 +114,7 @@ private val tabs = listOf("Team", "Timeline", "Stats")
         dismissButton = { TextButton(onClick = { stopConfirm = false }) { Text("Cancel") } })
     if (snap != null && (selected != null || edge != null)) NodeInspectorSheet(snap, ui.replayEvents, selected, edge,
         readOnly = ui.replayIndex != null || !running, busy = busy, notice = notice, agent = agent,
-        onAction = vm::interject, onDismiss = { selected = null; edge = null })
+        onAction = vm::interject, onDismiss = { selected = null; edge = null }, connected = ui.connected)
 }
 
 @Composable private fun statusColor(status: String) = when (status) {
@@ -125,32 +129,35 @@ private fun statusLabel(status: String) = when (status) {
     else -> status.lowercase().replaceFirstChar { it.uppercase() }
 }
 
-/** The run in one dense row (about 56 dp): status, spend against budget, and icon controls, with a thin budget bar under it. */
+/**
+ * The run in one dense row (about 56 dp): status, spend against budget, and icon controls, with a thin budget bar under it.
+ * Once the run has ended, the row says why in plain words and offers Continue when the server saved enough to resume it.
+ */
 @Composable internal fun RunBar(ui: SwarmUiState, live: SwarmSnapshot, running: Boolean, busy: Boolean, onPauseToggle: () -> Unit,
-    onStop: () -> Unit, onNew: () -> Unit) {
+    onStop: () -> Unit, onNew: () -> Unit, onContinue: () -> Unit = {}) {
     val run = live.run
     val fraction = if (run.maxBudget > 0) (run.spent / run.maxBudget).toFloat().coerceIn(0f, 1f) else 0f
     val progress by animateFloatAsState(fraction, label = "budget")
     val active = live.nodes.count { it.state.active }
-    val ticks = ui.events.filter { it.eventType == EventType.COST_TICK && it.timestamp > 0 }
-    val rate = ticks.firstOrNull()?.let { a -> ticks.lastOrNull()?.let { b ->
-        val seconds = (b.timestamp - a.timestamp) / 1000.0
-        val from = a.payload.long("totalTokens"); val to = b.payload.long("totalTokens")
-        if (seconds > 1 && from != null && to != null && to >= from) "${compactTokens(((to - from) / seconds).toLong())} tok/s" else null
-    } }
-    val connection = when { ui.connected -> null; running -> "reconnecting…"; else -> null }
-    val detail = listOfNotNull(if (running) "$active active" else statusLabel(run.status).lowercase(), rate, connection).joinToString(" · ")
+    val retrying = live.nodes.count { it.retry != null }
+    val connection = if (running && !ui.connected) "reconnecting…" else null
+    val detail = if (running) listOfNotNull("$active working", retrying.takeIf { it > 0 }?.let { "$it waiting on the provider" }, connection).joinToString(" · ")
+        else plainReason(run.reason) + if (!run.resumable) " This run can't be continued." else ""
     val color = statusColor(run.status)
     Surface(shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surfaceContainerLow,
         border = BorderStroke(StudioHairlineWidth, MaterialTheme.colorScheme.outlineVariant), modifier = Modifier.testTag("swarm-run-bar")) {
         Column {
-            Row(Modifier.fillMaxWidth().height(56.dp).padding(start = 12.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(Modifier.fillMaxWidth().then(if (running) Modifier.height(56.dp) else Modifier.heightIn(min = 56.dp).padding(vertical = 4.dp))
+                .padding(start = 12.dp, end = 4.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                // The dot pulses only while an agent is really working and the stream is live.
                 Box(Modifier.semantics { contentDescription = "${statusLabel(run.status)}${if (ui.connected) ", live" else ""}"
-                    liveRegion = LiveRegionMode.Polite }) { PulseDot(color, pulse = run.status == "RUNNING" && ui.connected, size = 10.dp) }
+                    liveRegion = LiveRegionMode.Polite }) { PulseDot(color, pulse = active > 0 && ui.connected && ui.replayIndex == null, size = 10.dp) }
                 Column(Modifier.weight(1f)) {
-                    Text("${usdShort(run.spent)} / ${usdShort(run.maxBudget)}", style = MaterialTheme.typography.titleSmall, maxLines = 1)
-                    Telemetry(detail, color = if (connection != null) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(if (running) "${usdShort(run.spent)} / ${usdShort(run.maxBudget)}" else "${statusLabel(run.status)} · ${usdShort(run.spent)} / ${usdShort(run.maxBudget)}",
+                        style = MaterialTheme.typography.titleSmall, maxLines = 1)
+                    Text(detail, style = MaterialTheme.typography.bodySmall, maxLines = if (running) 1 else 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                        color = if (connection != null || (!running && run.status == "ERROR")) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 if (running) {
                     val paused = run.status == "PAUSED"
@@ -162,6 +169,8 @@ private fun statusLabel(status: String) = when (status) {
                         colors = IconButtonDefaults.iconButtonColors(contentColor = MaterialTheme.colorScheme.error)) {
                         Icon(com.example.openrouteragent.StudioSymbols.Stop, "Stop swarm", Modifier.size(20.dp))
                     }
+                } else if (run.resumable) FilledTonalButton(onClick = onContinue, enabled = !busy, modifier = Modifier.heightIn(min = 48.dp).padding(end = 4.dp)) {
+                    Icon(Icons.Default.PlayArrow, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Continue")
                 } else FilledTonalButton(onClick = onNew, enabled = !busy, modifier = Modifier.heightIn(min = 48.dp).padding(end = 4.dp)) { Text("New swarm") }
             }
             LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth().height(3.dp), drawStopIndicator = {}, gapSize = 0.dp,

@@ -92,9 +92,16 @@ internal fun feedItems(events: List<SwarmEvent>, names: Map<String, String>): Li
                 p.str("model") != null -> FeedItem(i, e.timestamp, FeedKind.Run, e.nodeId, "${who(e.nodeId)} now uses ${p.str("model")}")
                 else -> null
             }
+            EventType.RETRYING -> FeedItem(i, e.timestamp, FeedKind.Run, e.nodeId,
+                "${who(e.nodeId)} · ${if (p.long("status") == 429L) "rate limited" else "provider error"}, retry ${p.str("attempt") ?: ""} in ${((p.long("waitMs") ?: 0) + 999) / 1000}s".trim(),
+                p.str("reason")?.replace('_', ' '), failed = true)
+            EventType.MODEL_FALLBACK -> FeedItem(i, e.timestamp, FeedKind.Run, e.nodeId, "${who(e.nodeId)} · answered by backup ${p.str("used")}",
+                "instead of ${p.str("requested")}")
+            EventType.RUN_RESUMED -> FeedItem(i, e.timestamp, FeedKind.Run, null, "You continued the run",
+                listOfNotNull(p.str("reason")?.let { "after: ${plainReason(it)}" }, p.num("maxBudget")?.let { "budget ${usdShort(it)}" }).joinToString(" · ").ifBlank { null })
             EventType.RUN_COMPLETE, EventType.RUN_ERROR -> FeedItem(i, e.timestamp, FeedKind.Run, null,
                 "Run ${(p.str("status") ?: if (e.eventType == EventType.RUN_ERROR) "failed" else "completed").lowercase()}",
-                listOfNotNull(p.str("reason")?.replace('_', ' '), p.num("spentUsd")?.let(::usd)).joinToString(" · ").ifBlank { null },
+                listOfNotNull(p.str("reason")?.let(::plainReason), p.num("spentUsd")?.let(::usd)).joinToString(" · ").ifBlank { null },
                 failed = e.eventType == EventType.RUN_ERROR)
             else -> null
         }
@@ -120,7 +127,9 @@ internal fun elapsed(ms: Long): String { val s = (ms / 1000).coerceAtLeast(0); r
     val shown = remember(feed, filter) { feed.filter { it.kind in filter.kinds } }
     val start = all.firstOrNull()?.timestamp ?: 0L
     val position = ui.replayIndex ?: all.size
-    val loadingHistory = all.isEmpty() && (ui.snapshot?.lastEventId ?: 0) > 0
+    // History is "loading" only while the stream is connected; otherwise say it isn't coming yet.
+    val missingHistory = all.isEmpty() && (ui.snapshot?.lastEventId ?: 0) > 0
+    val loadingHistory = missingHistory && ui.connected
     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             FeedFilter.entries.forEach { f -> FilterChip(filter == f, { filter = f }, label = { Text(f.label) }) }
@@ -133,6 +142,7 @@ internal fun elapsed(ms: Long): String { val s = (ms / 1000).coerceAtLeast(0); r
                     repeat(6) { Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         SkeletonBlock(Modifier.size(36.dp, 12.dp)); SkeletonBlock(Modifier.fillMaxWidth(.6f + (it % 3) * .1f).height(12.dp)) } }
                 }
+                missingHistory -> SwarmEmptyState("History not loaded", ui.error ?: "Not connected to the swarm server; history loads once it is.")
                 shown.isEmpty() -> SwarmEmptyState(if (all.isEmpty()) "No history yet" else "Nothing here",
                     if (all.isEmpty()) "Events appear as the swarm works." else "No ${filter.label.lowercase()} in this run yet.")
                 else -> LazyColumn(state = list, contentPadding = PaddingValues(vertical = 4.dp)) {
@@ -143,7 +153,7 @@ internal fun elapsed(ms: Long): String { val s = (ms / 1000).coerceAtLeast(0); r
                 }
             }
         }
-        if (all.isNotEmpty()) ReplayBar(all, position, start, ui.replayIndex != null, onReplay)
+        if (all.isNotEmpty()) ReplayBar(all, position, start, ui.replayIndex != null, ui.connected, onReplay)
     }
 }
 
@@ -170,7 +180,7 @@ internal fun elapsed(ms: Long): String { val s = (ms / 1000).coerceAtLeast(0); r
 }
 
 /** Scrub or play the run back; the canvas, stats and inspector all follow the replay position. */
-@Composable private fun ReplayBar(all: List<SwarmEvent>, position: Int, start: Long, replaying: Boolean, onReplay: (Int?) -> Unit) {
+@Composable private fun ReplayBar(all: List<SwarmEvent>, position: Int, start: Long, replaying: Boolean, connected: Boolean, onReplay: (Int?) -> Unit) {
     var playing by remember { mutableStateOf(false) }
     val current by rememberUpdatedState(position)
     LaunchedEffect(playing) {
@@ -191,8 +201,9 @@ internal fun elapsed(ms: Long): String { val s = (ms / 1000).coerceAtLeast(0); r
                     Icon(if (playing) PauseIcon else Icons.Default.PlayArrow, if (playing) "Pause replay" else "Play replay")
                 }
                 Column(Modifier.weight(1f)) {
-                    Text(if (replaying) "Replay" else "Live", style = MaterialTheme.typography.labelLarge,
-                        color = if (replaying) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.secondary)
+                    Text(when { replaying -> "Replay"; connected -> "Live"; else -> "Latest received" }, style = MaterialTheme.typography.labelLarge,
+                        color = when { replaying -> MaterialTheme.colorScheme.tertiary; connected -> MaterialTheme.colorScheme.secondary
+                            else -> MaterialTheme.colorScheme.onSurfaceVariant })
                     Telemetry("${elapsed((all.getOrNull(position - 1)?.timestamp ?: start) - start)} / ${elapsed(all.last().timestamp - start)} · event $position of ${all.size}")
                 }
                 if (replaying) FilledTonalButton(onClick = { playing = false; onReplay(null) }) { Text("Back to live") }

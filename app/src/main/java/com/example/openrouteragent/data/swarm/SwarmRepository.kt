@@ -43,13 +43,13 @@ internal object SwarmReducer {
         when (e.eventType) {
             EventType.SPAWN -> {
                 val node = p.read<SwarmNode>("node") ?: id?.let {
-                    SwarmNode(it, p.str("name") ?: it, p.str("kind")?.let(NodeKind::valueOf) ?: NodeKind.LOCAL_AGENT,
+                    SwarmNode(it, p.str("name") ?: it, p.str("kind")?.let { k -> NodeKind.entries.firstOrNull { it.name == k } } ?: NodeKind.LOCAL_AGENT,
                         p.str("parentId"), p.str("model").orEmpty())
                 }
                 if (node != null) nodes = nodes.filterNot { it.id == node.id } + node
             }
             EventType.STATE_CHANGE -> {
-                p.str("state")?.let { state -> change { it.copy(state = NodeState.valueOf(state),
+                p.str("state")?.let { s -> NodeState.entries.firstOrNull { it.name == s } }?.let { state -> change { it.copy(state = state,
                     contextUtilization = p.num("contextUtilization") ?: it.contextUtilization) } }
                 p.str("model")?.let { model -> change { it.copy(model = model) } } // SWAP_MODEL takes effect on the server
                 p.str("runStatus")?.let { run = run.copy(status = it) }
@@ -59,7 +59,15 @@ internal object SwarmReducer {
                     p.str("to").orEmpty(), p.str("subject").orEmpty(), p.str("text").orEmpty(), e.timestamp)
                 messages = messages + message
             }
-            EventType.TOOL_START -> change { it.copy(state = NodeState.TOOL_CALL) }
+            // A model call starting ends any retry wait and clears the last turn's fallback mark.
+            EventType.TOOL_START -> change { if (p.str("name") == "openrouter:responses") it.copy(state = NodeState.THINKING, retry = null, answeredBy = null)
+                else it.copy(state = NodeState.TOOL_CALL) }
+            EventType.RETRYING -> change { it.copy(retry = RetryInfo(p.long("attempt")?.toInt() ?: 1, p.long("waitMs") ?: 0,
+                p.long("status")?.toInt(), e.timestamp + (p.long("waitMs") ?: 0))) }
+            EventType.MODEL_FALLBACK -> p.str("used")?.let { used -> change { it.copy(answeredBy = used) } }
+            EventType.RUN_RESUMED -> run = run.copy(status = "RUNNING", reason = null, maxBudget = p.num("maxBudget") ?: run.maxBudget,
+                maxTurns = p.long("maxTurns")?.toInt() ?: run.maxTurns)
+            EventType.UNKNOWN -> Unit
             EventType.TOOL_END -> change { it.copy(state = NodeState.THINKING) }
             EventType.SUBAGENT_SUSPEND -> change { it.copy(state = NodeState.SUSPENDED) }
             EventType.SUBAGENT_RESUME -> change { it.copy(state = NodeState.THINKING) }
@@ -90,8 +98,9 @@ internal object SwarmReducer {
                 pending = pending.map { if (it.requestId == request) it.copy(expired = true) else it }
             }
             EventType.HUMAN_INPUT_ANSWERED -> p.str("requestId")?.let { request -> pending = pending.filterNot { it.requestId == request } }
-            EventType.RUN_COMPLETE -> { run = run.copy(status = "COMPLETED"); pending = emptyList() }
-            EventType.RUN_ERROR -> { run = run.copy(status = "ERROR"); pending = emptyList() }
+            EventType.RUN_COMPLETE -> { run = run.copy(status = if (p.str("status") == "STOPPED") "STOPPED" else "COMPLETED", reason = p.str("reason"))
+                pending = emptyList(); nodes = nodes.map { it.copy(retry = null) } }
+            EventType.RUN_ERROR -> { run = run.copy(status = "ERROR", reason = p.str("reason")); pending = emptyList(); nodes = nodes.map { it.copy(retry = null) } }
         }
         return s.copy(run = run, nodes = nodes, messages = messages, blackboard = blackboard,
             outputs = outputs, pending = pending, lastEventId = e.eventId)

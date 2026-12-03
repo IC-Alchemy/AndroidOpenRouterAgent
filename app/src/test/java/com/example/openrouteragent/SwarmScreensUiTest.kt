@@ -89,9 +89,56 @@ class SwarmScreensUiTest {
         val height = compose.onNodeWithTag("swarm-run-bar").getUnclippedBoundsInRoot().height
         assertTrue("run bar is $height tall", height <= 64.dp)
         compose.onNodeWithText("$0.30 / $4.00").assertExists()
-        compose.onNodeWithText("2 active", substring = true).assertExists()
+        compose.onNodeWithText("2 working", substring = true).assertExists()
         compose.onNodeWithContentDescription("Pause all").assertHeightIsAtLeast(48.dp).performClick()
         compose.onNodeWithContentDescription("Stop swarm").assertHeightIsAtLeast(48.dp).performClick()
         assertEquals(1, paused); assertEquals(1, stopped)
+    }
+
+    @Test fun endedRunSaysWhyInPlainWordsAndOffersContinue() {
+        var continued = 0
+        val run = SwarmRun("r", "ERROR", maxBudget = 4.0, spent = .51, reason = "upstream_http_429", resumable = true)
+        val live = SwarmSnapshot(run, lastEventId = 9)
+        compose.setContent { OpenRouterAgentTheme { RunBar(SwarmUiState(live), live, running = false, busy = false,
+            onPauseToggle = {}, onStop = {}, onNew = {}, onContinue = { continued++ }) } }
+        compose.onNodeWithText("rate-limited", substring = true).assertExists()
+        compose.onNodeWithText("Continue").assertHeightIsAtLeast(48.dp).performClick()
+        assertEquals(1, continued)
+    }
+
+    @Test fun runsWithoutSavedHistorySayTheyCantContinue() {
+        val live = SwarmSnapshot(SwarmRun("r", "ERROR", reason = "upstream_http_429", resumable = false), lastEventId = 9)
+        compose.setContent { OpenRouterAgentTheme { RunBar(SwarmUiState(live), live, running = false, busy = false,
+            onPauseToggle = {}, onStop = {}, onNew = {}, onContinue = {}) } }
+        compose.onNodeWithText("Continue").assertDoesNotExist()
+        compose.onNodeWithText("can't be continued", substring = true).assertExists()
+    }
+
+    @Test fun continueSheetPrefillsARaisedBudgetWhenTheBudgetRanOut() {
+        var sent: ContinueRequest? = null
+        val run = SwarmRun("r", "ERROR", maxBudget = 4.0, spent = 4.01, maxTurns = 12, reason = "budget_exhausted", resumable = true)
+        compose.setContent { OpenRouterAgentTheme { ContinueContent(run, defaultBackup = "deepseek/v4", busy = false, onPickBackup = { "" },
+            onSubmit = { sent = it }) } }
+        compose.onNodeWithText("8.00").assertExists()
+        compose.onNodeWithText("Continue run").performScrollTo().performClick()
+        assertEquals(ContinueRequest(maxBudget = 8.0, maxTurns = 12, backupModel = "deepseek/v4", message = null), sent)
+    }
+
+    @Test fun agentRetryShowsARealCountdownAndFallbackShowsWhoAnswered() {
+        val node = SwarmNode("lead", "Producer", state = NodeState.IDLE, retry = RetryInfo(1, 30_000, 429, System.currentTimeMillis() + 30_000),
+            answeredBy = "b/backup")
+        val snap = SwarmSnapshot(SwarmRun("r"), nodes = listOf(node), lastEventId = 3)
+        compose.setContent { OpenRouterAgentTheme { InspectorBody(snap, emptyList(), "lead", null, readOnly = false, busy = false, notice = null,
+            onAction = {}, onPickModel = {}, onStop = {}, onOpenItem = {}) } }
+        compose.onNodeWithText("Rate limited — retrying in", substring = true).assertExists()
+        compose.onNodeWithText("answered by b/backup", substring = true).assertExists()
+    }
+
+    @Test fun trafficAnimatesOnlyRealEventsThatArriveLive() {
+        val msg = SwarmEvent(20, EventType.MSG_SENT, 10_000, "a", buildJsonObject { putJsonObject("message") { put("from", "a"); put("to", "b") } })
+        assertNull("history loaded at mount is not new traffic", liveTraffic(listOf(msg), seenUpTo = 20, now = 10_100, connected = true))
+        assertEquals(msg, liveTraffic(listOf(msg), seenUpTo = 19, now = 10_100, connected = true))
+        assertNull("old events replayed late are not live", liveTraffic(listOf(msg), seenUpTo = 19, now = 30_000, connected = true))
+        assertNull("nothing animates while disconnected", liveTraffic(listOf(msg), seenUpTo = 19, now = 10_100, connected = false))
     }
 }

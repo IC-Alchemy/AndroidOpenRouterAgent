@@ -23,7 +23,8 @@ import java.util.*
 /** One agent (or one conversation between two agents): what it did, what it said, what it made, and how to steer it. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable internal fun NodeInspectorSheet(snapshot: SwarmSnapshot, events: List<SwarmEvent>, nodeId: String?, edge: Pair<String, String>?,
-    readOnly: Boolean, busy: Boolean, notice: String?, agent: AgentViewModel, onAction: (SwarmInterject) -> Unit, onDismiss: () -> Unit) {
+    readOnly: Boolean, busy: Boolean, notice: String?, agent: AgentViewModel, onAction: (SwarmInterject) -> Unit, onDismiss: () -> Unit,
+    connected: Boolean = true) {
     val node = snapshot.nodes.find { it.id == nodeId }
     val names = snapshot.nodes.associate { it.id to it.name }
     var pickModel by remember { mutableStateOf(false) }
@@ -32,7 +33,7 @@ import java.util.*
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Box(Modifier.fillMaxWidth().fillMaxHeight(.92f).navigationBarsPadding().imePadding()) {
             InspectorBody(snapshot, events, nodeId, edge, readOnly, busy, notice, onAction, onPickModel = { pickModel = true },
-                onStop = { confirmStop = true }, onOpenItem = { open = it })
+                onStop = { confirmStop = true }, onOpenItem = { open = it }, connected = connected)
         }
     }
     open?.let { BoardItemSheet(it, names[it.ownerNodeId]) { open = null } }
@@ -53,7 +54,7 @@ import java.util.*
 /** The inspector's content. Controls stay available while a question is open: an fyi question must never block Stop. */
 @Composable internal fun InspectorBody(snapshot: SwarmSnapshot, events: List<SwarmEvent>, nodeId: String?, edge: Pair<String, String>?,
     readOnly: Boolean, busy: Boolean, notice: String?, onAction: (SwarmInterject) -> Unit, onPickModel: () -> Unit, onStop: () -> Unit,
-    onOpenItem: (BlackboardItem) -> Unit) {
+    onOpenItem: (BlackboardItem) -> Unit, connected: Boolean = true) {
     val node = snapshot.nodes.find { it.id == nodeId }
     val names = snapshot.nodes.associate { it.id to it.name }
     val human = sortQuestions(snapshot.pending.filter { it.nodeId == nodeId }).firstOrNull()
@@ -64,7 +65,7 @@ import java.util.*
     val work = snapshot.blackboard.filter { it.ownerNodeId == nodeId }
     var tab by remember(nodeId, edge) { mutableIntStateOf(if (edge == null) 0 else 1) }
     Column(Modifier.fillMaxSize()) {
-        InspectorHeader(node, edge, names, messages.size)
+        InspectorHeader(node, edge, names, messages.size, live = !readOnly && connected)
         val tabs = listOf("Activity", "Messages · ${messages.size}", "Work · ${work.size}")
         if (edge == null) SecondaryTabRow(selectedTabIndex = tab, containerColor = MaterialTheme.colorScheme.surfaceContainerLow) {
             tabs.forEachIndexed { i, label -> Tab(tab == i, { tab = i }, text = { Text(label, maxLines = 1) }) }
@@ -92,7 +93,7 @@ import java.util.*
     }
 }
 
-@Composable private fun InspectorHeader(node: SwarmNode?, edge: Pair<String, String>?, names: Map<String, String>, count: Int) {
+@Composable private fun InspectorHeader(node: SwarmNode?, edge: Pair<String, String>?, names: Map<String, String>, count: Int, live: Boolean) {
     Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 12.dp), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         if (node != null) {
@@ -100,10 +101,12 @@ import java.util.*
             Column(Modifier.weight(1f)) {
                 Text(node.name, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.semantics { heading() })
-                Telemetry(listOf(node.model.ifBlank { "—" }, usd(node.costUsd), "${compactTokens(node.promptTokens + node.completionTokens)} tok")
-                    .joinToString(" · "))
+                Telemetry(listOfNotNull(node.model.ifBlank { "—" }, node.answeredBy?.let { "last turn answered by $it" }, usd(node.costUsd),
+                    "${compactTokens(node.promptTokens + node.completionTokens)} tok").joinToString(" · "))
             }
-            SwarmPill(stateLabel(node.state), stateColor(node.state), dot = true, pulse = node.state.active)
+            val retry = retryLabel(node.retry)
+            if (retry != null) SwarmPill(retry, MaterialTheme.colorScheme.tertiary, dot = true)
+            else SwarmPill(stateLabel(node.state), stateColor(node.state), dot = true, pulse = live && node.state.active)
         } else if (edge != null) {
             Column(Modifier.weight(1f)) {
                 Text("${names[edge.first] ?: edge.first} ⇄ ${names[edge.second] ?: edge.second}", style = MaterialTheme.typography.titleLarge,
@@ -175,7 +178,7 @@ private val clock = SimpleDateFormat("HH:mm", Locale.getDefault())
         border = BorderStroke(com.example.openrouteragent.StudioHairlineWidth, accent.copy(alpha = .5f))) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                SwarmPill(urgencyLabel(q), accent, dot = true, pulse = q.urgency != "fyi" && !q.expired)
+                SwarmPill(urgencyLabel(q), accent, dot = true)
                 Text("${node.name} asks", style = MaterialTheme.typography.labelLarge, modifier = Modifier.weight(1f))
                 countdown?.let { Telemetry("goes ahead in $it", color = accent) }
             }

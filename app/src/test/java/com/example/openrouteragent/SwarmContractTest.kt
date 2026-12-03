@@ -50,4 +50,18 @@ class SwarmContractTest {
         assertEquals("critical", pending.urgency)
         assertEquals("important", swarmJson.decodeFromString<HumanInput>("""{"nodeId":"n","question":"q"}""").urgency)
     }
+
+    @Test fun backupModelAndContinueRequest() {
+        val json = swarmJson.encodeToString(SwarmLaunch("g", agents = emptyList(), backupModel = "deepseek/v4"))
+        assertTrue(json, json.contains("\"backupModel\":\"deepseek/v4\""))
+        val api = SwarmApiClient(SwarmServer("https://example.com/swarm", "test-secret"))
+        val request = api.continueRequest("run-1", ContinueRequest(maxBudget = 8.0, maxTurns = 40, backupModel = null, message = "go on"), "test-router-key")
+        assertTrue(request.url.encodedPath.endsWith("/v1/swarms/run-1/continue"))
+        assertEquals("test-router-key", request.header("X-OpenRouter-Key"))
+        val body = Json.parseToJsonElement(Buffer().also { request.body!!.writeTo(it) }.readUtf8()).jsonObject
+        assertEquals(8.0, body["maxBudget"]!!.jsonPrimitive.double, 0.0)
+        assertEquals("go on", body["message"]!!.jsonPrimitive.content)
+        val run = swarmJson.decodeFromString<SwarmRun>("""{"id":"r","status":"ERROR","reason":"upstream_http_429","maxTurns":12,"resumable":true}""")
+        assertTrue(run.resumable)
+    }
 }

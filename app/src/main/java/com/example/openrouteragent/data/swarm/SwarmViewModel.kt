@@ -17,7 +17,9 @@ internal sealed interface Proposal {
 
 /** What the launcher's fields hold; kept in the view model so closing the sheet keeps them. */
 internal data class LauncherForm(val title: String? = null, val goal: String = "", val budget: String = "2.00", val turns: String = "40",
-    val wait: String = "10", val hiring: Hiring = Hiring.CATALOG)
+    val wait: String = "10", val hiring: Hiring = Hiring.CATALOG,
+    /** Null until chosen: the launcher then offers the swarm's default model. Blank means no backup. */
+    val backupModel: String? = null)
 
 internal class SwarmViewModel(application: Application) : AndroidViewModel(application) {
     private val storage = AgentStorage(application)
@@ -127,6 +129,19 @@ internal class SwarmViewModel(application: Application) : AndroidViewModel(appli
         repository.interject(action)
     }
     fun stop() = work { repository.stop() }
+    /** Continues the attached run after it ended, then reloads it from the start so the stream picks up the resumed run. */
+    fun continueRun(request: ContinueRequest, key: String, onDone: () -> Unit) = work {
+        val id = state.value.snapshot?.run?.id ?: return@work
+        val server = withContext(Dispatchers.IO) { storage.loadSwarmServer() }
+        val client = SwarmSession.client(server)
+        try { client.continueRun(id, request, key) } catch (e: CancellationException) { throw e } catch (e: SwarmHttpException) {
+            _notice.value = when (e.error) { "run_not_resumable" -> "This run started before runs could be continued, so it can't be."
+                "run_active" -> "The run is already running."; else -> "Couldn't continue the run (server HTTP ${e.code})." }
+            return@work
+        }
+        SwarmSession.attach(client, server, id, fresh = true)
+        onDone()
+    }
     private fun work(block: suspend () -> Unit) {
         if (_busy.value) return
         _busy.value = true
