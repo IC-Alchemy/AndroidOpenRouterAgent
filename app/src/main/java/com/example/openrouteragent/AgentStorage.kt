@@ -111,6 +111,13 @@ class AgentStorage internal constructor(context: Context, private val key: () ->
         putSecret(edit, "encrypted_swarm_secret", "swarm_secret_iv", server.secret)
         if (!edit.commit()) throw IOException("Could not save swarm settings.")
     }
+    internal fun loadSwarmGoals(): List<com.example.openrouteragent.data.swarm.SwarmGoal> = prefs.getString("swarm_goals", null)?.let {
+        runCatching { json.decodeFromString(kotlinx.serialization.builtins.ListSerializer(com.example.openrouteragent.data.swarm.SwarmGoal.serializer()), it) }.getOrNull()
+    }.orEmpty()
+    internal fun saveSwarmGoals(goals: List<com.example.openrouteragent.data.swarm.SwarmGoal>) {
+        val text = json.encodeToString(kotlinx.serialization.builtins.ListSerializer(com.example.openrouteragent.data.swarm.SwarmGoal.serializer()), goals)
+        if (!prefs.edit().putString("swarm_goals", text).commit()) throw IOException("Could not save swarm goals.")
+    }
     internal fun swarmRunId(): String? = prefs.getString("swarm_run", null)
     internal fun saveSwarmRunId(id: String) {
         if (!prefs.edit().putString("swarm_run", id).commit()) throw IOException("Could not save swarm run.")
