@@ -5,6 +5,8 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import com.example.openrouteragent.data.swarm.*
 import com.example.openrouteragent.ui.swarm.*
 import kotlinx.serialization.json.*
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.height
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -76,5 +78,20 @@ class SwarmScreensUiTest {
         compose.onNodeWithText("Pause").assertExists().performClick()
         compose.onNodeWithText("Stop").assertExists()
         assertEquals(SwarmInterject("PAUSE_NODE", "lead"), actions.single())
+    }
+
+    @Test fun runBarIsOneDenseRowWithIconControls() {
+        var paused = 0; var stopped = 0
+        val live = SwarmSnapshot(SwarmRun("r", "RUNNING", spent = .304, maxBudget = 4.0, totalTokens = 1_600_000),
+            nodes = listOf(SwarmNode("a", "A", state = NodeState.THINKING), SwarmNode("b", "B", state = NodeState.TOOL_CALL)), lastEventId = 5)
+        compose.setContent { OpenRouterAgentTheme { RunBar(SwarmUiState(live, connected = true), live, running = true, busy = false,
+            onPauseToggle = { paused++ }, onStop = { stopped++ }, onNew = {}) } }
+        val height = compose.onNodeWithTag("swarm-run-bar").getUnclippedBoundsInRoot().height
+        assertTrue("run bar is $height tall", height <= 64.dp)
+        compose.onNodeWithText("$0.30 / $4.00").assertExists()
+        compose.onNodeWithText("2 active", substring = true).assertExists()
+        compose.onNodeWithContentDescription("Pause all").assertHeightIsAtLeast(48.dp).performClick()
+        compose.onNodeWithContentDescription("Stop swarm").assertHeightIsAtLeast(48.dp).performClick()
+        assertEquals(1, paused); assertEquals(1, stopped)
     }
 }

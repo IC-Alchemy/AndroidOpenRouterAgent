@@ -17,7 +17,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
@@ -31,7 +33,6 @@ import com.example.openrouteragent.StudioHairlineWidth
 import com.example.openrouteragent.data.swarm.*
 
 private val tabs = listOf("Team", "Timeline", "Stats")
-private val terminal = setOf("COMPLETED", "ERROR", "STOPPED", "CANCELLED")
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable internal fun SwarmScreen(agent: AgentViewModel, onBack: () -> Unit, onSettings: () -> Unit, vm: SwarmViewModel = viewModel()) {
@@ -58,9 +59,10 @@ private val terminal = setOf("COMPLETED", "ERROR", "STOPPED", "CANCELLED")
     // Questions reach the phone as notifications, so ask for the permission once a run is live.
     com.example.openrouteragent.NotificationPermissionPrompt(running)
     Scaffold(topBar = {
-        TopAppBar(title = {
+        // Compact bar: the run's own status lives in the dense row below, so the toolbar stays at 56 dp.
+        TopAppBar(expandedHeight = 56.dp, title = {
             Column {
-                Text("Swarm", style = MaterialTheme.typography.titleLarge)
+                Text("Swarm", style = MaterialTheme.typography.titleMedium)
                 live?.run?.goal?.takeIf { it.isNotBlank() }?.let {
                     Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1,
                         overflow = TextOverflow.Ellipsis)
@@ -72,12 +74,12 @@ private val terminal = setOf("COMPLETED", "ERROR", "STOPPED", "CANCELLED")
                 IconButton(onClick = onSettings) { Icon(Icons.Default.Settings, "Server") }
             })
     }) { padding ->
-        Column(Modifier.fillMaxSize().padding(padding).padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Column(Modifier.fillMaxSize().padding(padding).padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             notice?.let { NoticeBanner(it) }
             when {
                 live == null && busy && configured == null -> HeaderSkeleton()
                 live == null -> HeroEmpty(configured != false, busy, onLaunch = { launch = true }, onSettings = onSettings)
-                else -> RunHeader(ui, live, running, busy, onPauseToggle = {
+                else -> RunBar(ui, live, running, busy, onPauseToggle = {
                     vm.interject(SwarmInterject(if (live.run.status == "PAUSED") "RESUME_ALL" else "PAUSE_ALL"))
                 }, onStop = { stopConfirm = true }, onNew = { launch = true })
             }
@@ -123,7 +125,8 @@ private fun statusLabel(status: String) = when (status) {
     else -> status.lowercase().replaceFirstChar { it.uppercase() }
 }
 
-@Composable private fun RunHeader(ui: SwarmUiState, live: SwarmSnapshot, running: Boolean, busy: Boolean, onPauseToggle: () -> Unit,
+/** The run in one dense row (about 56 dp): status, spend against budget, and icon controls, with a thin budget bar under it. */
+@Composable internal fun RunBar(ui: SwarmUiState, live: SwarmSnapshot, running: Boolean, busy: Boolean, onPauseToggle: () -> Unit,
     onStop: () -> Unit, onNew: () -> Unit) {
     val run = live.run
     val fraction = if (run.maxBudget > 0) (run.spent / run.maxBudget).toFloat().coerceIn(0f, 1f) else 0f
@@ -133,46 +136,37 @@ private fun statusLabel(status: String) = when (status) {
     val rate = ticks.firstOrNull()?.let { a -> ticks.lastOrNull()?.let { b ->
         val seconds = (b.timestamp - a.timestamp) / 1000.0
         val from = a.payload.long("totalTokens"); val to = b.payload.long("totalTokens")
-        if (seconds > 1 && from != null && to != null && to >= from) "${((to - from) / seconds).toInt()} tok/s" else null
+        if (seconds > 1 && from != null && to != null && to >= from) "${compactTokens(((to - from) / seconds).toLong())} tok/s" else null
     } }
-    Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = BorderStroke(StudioHairlineWidth, MaterialTheme.colorScheme.outlineVariant)) {
-        Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) {
-                SwarmPill(statusLabel(run.status), statusColor(run.status), dot = true, pulse = run.status == "RUNNING")
-                val connection = when { ui.connected -> "live"; running -> "reconnecting…"; else -> "offline" }
-                Telemetry(connection, color = if (ui.connected) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant)
-                Spacer(Modifier.weight(1f))
-                Telemetry("$active active")
-            }
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Row(verticalAlignment = Alignment.Bottom) {
-                    Text(usd(run.spent), style = MaterialTheme.typography.titleLarge)
-                    Text("  of ${usdShort(run.maxBudget)}", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.weight(1f))
-                    Telemetry(listOfNotNull("${compactTokens(run.totalTokens)} tok", rate).joinToString(" · "))
+    val connection = when { ui.connected -> null; running -> "reconnecting…"; else -> null }
+    val detail = listOfNotNull(if (running) "$active active" else statusLabel(run.status).lowercase(), rate, connection).joinToString(" · ")
+    val color = statusColor(run.status)
+    Surface(shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(StudioHairlineWidth, MaterialTheme.colorScheme.outlineVariant), modifier = Modifier.testTag("swarm-run-bar")) {
+        Column {
+            Row(Modifier.fillMaxWidth().height(56.dp).padding(start = 12.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Box(Modifier.semantics { contentDescription = "${statusLabel(run.status)}${if (ui.connected) ", live" else ""}"
+                    liveRegion = LiveRegionMode.Polite }) { PulseDot(color, pulse = run.status == "RUNNING" && ui.connected, size = 10.dp) }
+                Column(Modifier.weight(1f)) {
+                    Text("${usdShort(run.spent)} / ${usdShort(run.maxBudget)}", style = MaterialTheme.typography.titleSmall, maxLines = 1)
+                    Telemetry(detail, color = if (connection != null) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth(), drawStopIndicator = {},
-                    color = when { fraction >= 1f -> MaterialTheme.colorScheme.error; fraction >= .8f -> MaterialTheme.colorScheme.tertiary
-                        else -> MaterialTheme.colorScheme.primary })
+                if (running) {
+                    val paused = run.status == "PAUSED"
+                    FilledTonalIconButton(onClick = onPauseToggle, enabled = !busy && ui.replayIndex == null, modifier = Modifier.size(48.dp)) {
+                        if (busy) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                        else Icon(if (paused) Icons.Default.PlayArrow else PauseIcon, if (paused) "Resume all" else "Pause all")
+                    }
+                    IconButton(onClick = onStop, enabled = !busy, modifier = Modifier.size(48.dp),
+                        colors = IconButtonDefaults.iconButtonColors(contentColor = MaterialTheme.colorScheme.error)) {
+                        Icon(com.example.openrouteragent.StudioSymbols.Stop, "Stop swarm", Modifier.size(20.dp))
+                    }
+                } else FilledTonalButton(onClick = onNew, enabled = !busy, modifier = Modifier.heightIn(min = 48.dp).padding(end = 4.dp)) { Text("New swarm") }
             }
-            if (running) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                val paused = run.status == "PAUSED"
-                FilledTonalButton(onClick = onPauseToggle, enabled = !busy && ui.replayIndex == null, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
-                    if (busy) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
-                    else Icon(if (paused) Icons.Default.PlayArrow else PauseIcon, null, Modifier.size(18.dp))
-                    Spacer(Modifier.width(8.dp)); Text(if (paused) "Resume all" else "Pause all")
-                }
-                OutlinedButton(onClick = onStop, enabled = !busy, modifier = Modifier.heightIn(min = 48.dp),
-                    colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
-                    border = BorderStroke(StudioHairlineWidth * 1.5f, MaterialTheme.colorScheme.error.copy(alpha = .6f))) { Text("Stop") }
-            } else if (run.status in terminal) Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(when (run.status) { "COMPLETED" -> "Finished. The board and history stay here."; "ERROR" -> "The run failed."
-                    else -> "The run was stopped." }, style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
-                Button(onClick = onNew, enabled = !busy) { Text("New swarm") }
-            }
+            LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth().height(3.dp), drawStopIndicator = {}, gapSize = 0.dp,
+                color = when { fraction >= 1f -> MaterialTheme.colorScheme.error; fraction >= .8f -> MaterialTheme.colorScheme.tertiary
+                    else -> color }, trackColor = MaterialTheme.colorScheme.surfaceContainerHigh)
         }
     }
 }
