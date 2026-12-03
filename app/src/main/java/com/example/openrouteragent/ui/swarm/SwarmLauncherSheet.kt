@@ -26,15 +26,14 @@ import com.example.openrouteragent.data.swarm.*
     val goals by swarm.goals.collectAsState()
     val library by swarm.library.collectAsState()
     val proposal by swarm.proposal.collectAsState()
-    var draft by remember { mutableStateOf<TeamDraft?>(null) }
-    LaunchedEffect(proposal) {
-        draft = when (val p = proposal) { is Proposal.Ready -> p.draft; is Proposal.Failed -> p.draft; else -> draft }
-    }
+    // Draft and form live in the view model, so closing the sheet (or rotating) never loses a typed goal or team edits.
+    val draft by swarm.draft.collectAsState()
+    val form by swarm.form.collectAsState()
     LaunchedEffect(Unit) { swarm.loadLibrary() }
     val planner = plannerFor(agent.config, default)
     var picking by remember { mutableStateOf<DraftAgent?>(null) }
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
-        SwarmLauncherContent(goals, proposal, draft, { draft = it }, library, "planner: ${planner.model} (${planner.kind})", default,
+        SwarmLauncherContent(goals, proposal, draft, swarm::setDraft, form, swarm::setForm, library, "planner: ${planner.model} (${planner.kind})", default,
             agent.config.apiKey.isNotBlank(), onPropose = { swarm.propose(it, planner, agent.config.apiKey, default) },
             onPickModel = { picking = it }, onSaveGoal = swarm::saveGoal, onDeleteGoal = swarm::deleteGoal,
             onLoadLibrary = swarm::loadLibrary, onLaunch = onLaunch)
@@ -42,7 +41,7 @@ import com.example.openrouteragent.data.swarm.*
     picking?.let { target ->
         ModelPicker(models, models.find { it.id == target.model }, true, agent.catalogLoading, null, { agent.refreshModels() },
             { picking = null }, allowManual = true, title = "Model for ${target.name}") { model ->
-            draft = draft?.setModel(target.catalogId, model.id); picking = null
+            draft?.let { swarm.setDraft(it.setModel(target.catalogId, model.id)) }; picking = null
         }
     }
 }
@@ -56,15 +55,10 @@ private fun hiringHelp(h: Hiring) = when (h) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable internal fun SwarmLauncherContent(goals: List<SwarmGoal>, proposal: Proposal, draft: TeamDraft?, onDraft: (TeamDraft) -> Unit,
-    library: SwarmLibrary?, plannerLabel: String, defaultModel: String, hasKey: Boolean, onPropose: (String) -> Unit,
+    form: LauncherForm, onForm: (LauncherForm) -> Unit, library: SwarmLibrary?, plannerLabel: String, defaultModel: String, hasKey: Boolean, onPropose: (String) -> Unit,
     onPickModel: (DraftAgent) -> Unit, onSaveGoal: (SwarmGoal) -> Unit, onDeleteGoal: (String) -> Unit, onLoadLibrary: () -> Unit,
     onLaunch: (SwarmLaunch) -> Unit) {
-    var title by rememberSaveable { mutableStateOf<String?>(null) }
-    var goal by rememberSaveable { mutableStateOf("") }
-    var budget by rememberSaveable { mutableStateOf("2.00") }
-    var turns by rememberSaveable { mutableStateOf("40") }
-    var wait by rememberSaveable { mutableStateOf("10") }
-    var hiring by rememberSaveable { mutableStateOf(Hiring.CATALOG) }
+    val title = form.title; val goal = form.goal; val budget = form.budget; val turns = form.turns; val wait = form.wait; val hiring = form.hiring
     var menu by remember { mutableStateOf(false) }
     var naming by remember { mutableStateOf(false) }
     val amount = budget.toDoubleOrNull()?.takeIf { it.isFinite() && it > 0 }
@@ -88,7 +82,7 @@ private fun hiringHelp(h: Hiring) = when (h) {
         }
         SwarmSectionHeader("Goal") {
             if (goal.isNotBlank()) IconButton(onClick = { naming = true }) { Icon(Icons.Outlined.Star, "Save goal") }
-            if (user != null) IconButton(onClick = { onDeleteGoal(user.title); title = null }) { Icon(Icons.Default.Delete, "Delete saved goal") }
+            if (user != null) IconButton(onClick = { onDeleteGoal(user.title); onForm(form.copy(title = null)) }) { Icon(Icons.Default.Delete, "Delete saved goal") }
             Box {
                 TextButton(onClick = { menu = true }, modifier = Modifier.heightIn(min = 48.dp)) {
                     Text(title ?: "Choose a goal"); Icon(Icons.Default.ArrowDropDown, null)
@@ -98,14 +92,15 @@ private fun hiringHelp(h: Hiring) = when (h) {
                         DropdownMenuItem(text = { Text(g.title) },
                             leadingIcon = { Icon(if (g.builtIn) Icons.Default.Star else Icons.Default.Person, null) },
                             onClick = {
-                                menu = false; title = g.title; goal = g.goal; budget = "%.2f".format(java.util.Locale.US, g.budget)
-                                turns = g.turns.toString(); hiring = g.hiring; wait = g.questionWaitMinutes.toString()
+                                menu = false
+                                onForm(form.copy(title = g.title, goal = g.goal, budget = "%.2f".format(java.util.Locale.US, g.budget),
+                                    turns = g.turns.toString(), hiring = g.hiring, wait = g.questionWaitMinutes.toString()))
                             })
                     }
                 }
             }
         }
-        OutlinedTextField(goal, { goal = it }, label = { Text("Goal") }, minLines = 3, maxLines = 8, modifier = Modifier.fillMaxWidth(),
+        OutlinedTextField(goal, { onForm(form.copy(goal = it)) }, label = { Text("Goal") }, minLines = 3, maxLines = 8, modifier = Modifier.fillMaxWidth(),
             shape = MaterialTheme.shapes.medium)
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             val loading = proposal == Proposal.Loading
@@ -122,17 +117,17 @@ private fun hiringHelp(h: Hiring) = when (h) {
         Text("Hiring during the run", style = MaterialTheme.typography.labelLarge)
         SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
             hiringOptions.forEachIndexed { i, (value, label) ->
-                SegmentedButton(hiring == value, { hiring = value }, SegmentedButtonDefaults.itemShape(i, hiringOptions.size)) { Text(label) }
+                SegmentedButton(hiring == value, { onForm(form.copy(hiring = value)) }, SegmentedButtonDefaults.itemShape(i, hiringOptions.size)) { Text(label) }
             }
         }
         Text(hiringHelp(hiring), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             val numbers = KeyboardOptions(keyboardType = KeyboardType.Decimal)
-            OutlinedTextField(budget, { budget = it }, label = { Text("Budget") }, prefix = { Text("$") }, singleLine = true,
+            OutlinedTextField(budget, { onForm(form.copy(budget = it)) }, label = { Text("Budget") }, prefix = { Text("$") }, singleLine = true,
                 keyboardOptions = numbers, modifier = Modifier.weight(1f))
-            OutlinedTextField(turns, { turns = it }, label = { Text("Turns") }, singleLine = true,
+            OutlinedTextField(turns, { onForm(form.copy(turns = it)) }, label = { Text("Turns") }, singleLine = true,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.weight(1f))
-            OutlinedTextField(wait, { wait = it }, label = { Text("Wait") }, suffix = { Text("min") }, singleLine = true,
+            OutlinedTextField(wait, { onForm(form.copy(wait = it)) }, label = { Text("Wait") }, suffix = { Text("min") }, singleLine = true,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.weight(1f))
         }
         Text("Wait is how long an important question holds its agent before it goes ahead with its assumption.",
@@ -149,7 +144,7 @@ private fun hiringHelp(h: Hiring) = when (h) {
         AlertDialog(onDismissRequest = { naming = false }, title = { Text("Save goal") },
             text = { OutlinedTextField(name, { name = it }, label = { Text("Title") }, singleLine = true) },
             confirmButton = { TextButton(enabled = name.isNotBlank(), onClick = {
-                onSaveGoal(SwarmGoal(name.trim(), goal.trim(), amount ?: 2.0, limit ?: 40, hiring, minutes ?: 10)); title = name.trim(); naming = false
+                onSaveGoal(SwarmGoal(name.trim(), goal.trim(), amount ?: 2.0, limit ?: 40, hiring, minutes ?: 10)); onForm(form.copy(title = name.trim())); naming = false
             }) { Text("Save") } },
             dismissButton = { TextButton(onClick = { naming = false }) { Text("Cancel") } })
     }

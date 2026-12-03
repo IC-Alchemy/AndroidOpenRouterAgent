@@ -15,6 +15,10 @@ internal sealed interface Proposal {
     data class Failed(val draft: TeamDraft) : Proposal
 }
 
+/** What the launcher's fields hold; kept in the view model so closing the sheet keeps them. */
+internal data class LauncherForm(val title: String? = null, val goal: String = "", val budget: String = "2.00", val turns: String = "40",
+    val wait: String = "10", val hiring: Hiring = Hiring.CATALOG)
+
 internal class SwarmViewModel(application: Application) : AndroidViewModel(application) {
     private val storage = AgentStorage(application)
     // The connection is app-scoped (SwarmSession), so it keeps running, and notifying, after this screen closes.
@@ -25,6 +29,9 @@ internal class SwarmViewModel(application: Application) : AndroidViewModel(appli
     private val _busy = MutableStateFlow(false)
     val busy = _busy.asStateFlow()
 
+    /** Whether a swarm server is saved: null until first checked. */
+    private val _configured = MutableStateFlow<Boolean?>(null)
+    val configured = _configured.asStateFlow()
     private val _library = MutableStateFlow<SwarmLibrary?>(null)
     val library = _library.asStateFlow()
     private val _proposal = MutableStateFlow<Proposal>(Proposal.Idle)
@@ -32,6 +39,12 @@ internal class SwarmViewModel(application: Application) : AndroidViewModel(appli
     private val saved = MutableStateFlow<List<SwarmGoal>>(emptyList())
     val goals: StateFlow<List<SwarmGoal>> = saved.map(::mergeGoals).stateIn(viewModelScope, SharingStarted.Eagerly, BUILTIN_GOALS)
     private var proposing: Job? = null
+    private val _draft = MutableStateFlow<TeamDraft?>(null)
+    val draft = _draft.asStateFlow()
+    private val _form = MutableStateFlow(LauncherForm())
+    val form = _form.asStateFlow()
+    fun setDraft(draft: TeamDraft) { _draft.value = draft }
+    fun setForm(form: LauncherForm) { _form.value = form }
 
     init {
         viewModelScope.launch {
@@ -43,6 +56,7 @@ internal class SwarmViewModel(application: Application) : AndroidViewModel(appli
         if (_busy.value) return
         work {
             val (server,id) = withContext(Dispatchers.IO) { storage.loadSwarmServer() to storage.swarmRunId() }
+            _configured.value = server.baseUrl.isNotBlank() && server.secret.isNotBlank()
             if (id != null && server.baseUrl.isNotBlank() && server.secret.isNotBlank()) {
                 SwarmSession.attach(SwarmSession.client(server), server, id)
             } else if (SwarmSession.attachedId != null) SwarmSession.detach()
@@ -70,10 +84,14 @@ internal class SwarmViewModel(application: Application) : AndroidViewModel(appli
                 val client = SwarmSession.client(server)
                 val library = _library.value ?: client.library().also { _library.value = it }
                 val plan = client.plan(PlanRequest(goal.trim(), planner), key)
-                _proposal.value = Proposal.Ready(TeamDraft.fromPlan(plan, library, model), plan.costUsd)
+                val draft = TeamDraft.fromPlan(plan, library, model)
+                _draft.value = draft
+                _proposal.value = Proposal.Ready(draft, plan.costUsd)
             } catch (e: CancellationException) { throw e } catch (e: Exception) {
                 val reason = (e.message ?: e.javaClass.simpleName).take(60)
-                _proposal.value = Proposal.Failed(TeamDraft.fallback(_library.value, model, "Couldn't plan ($reason); using the starter team."))
+                val draft = TeamDraft.fallback(_library.value, model, "Couldn't plan ($reason); using the starter team.")
+                _draft.value = draft
+                _proposal.value = Proposal.Failed(draft)
             }
         }
     }
@@ -101,7 +119,7 @@ internal class SwarmViewModel(application: Application) : AndroidViewModel(appli
         }
         SwarmSession.attach(client, server, run.id)
         withContext(Dispatchers.IO) { storage.saveSwarmRunId(run.id) }
-        _proposal.value = Proposal.Idle
+        _proposal.value = Proposal.Idle; _draft.value = null; _form.value = LauncherForm()
     }
     fun replay(index: Int?) = repository.replay(index)
     fun interject(action: SwarmInterject) = work {

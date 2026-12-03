@@ -70,6 +70,8 @@ data class TeamDraft(val agents: List<DraftAgent>, val note: String? = null) {
             val workers = plan.workers.mapNotNull { p -> byId[p.id]?.takeIf { it.kind == "worker" }
                 ?.let { DraftAgent(it.id, it.name, model, p.why, attachTo = p.attachTo?.takeIf(team::contains) ?: lead.catalogId) } }
                 .distinctBy { it.catalogId }
+            // A lead with nobody to delegate to isn't a team (a cautious planner keeps nothing): use the starter team.
+            if (members.isEmpty()) return fallback(library, model, EMPTY_PLAN_NOTE)
             return TeamDraft(listOf(lead) + members + workers)
         }
 

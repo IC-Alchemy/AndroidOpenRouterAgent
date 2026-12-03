@@ -5,7 +5,8 @@ import com.example.openrouteragent.AgentStorage
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.collectLatest
 
-internal enum class AnswerResult { SENT, RUN_FINISHED, NOT_CONFIGURED, FAILED }
+/** [ALREADY_ANSWERED]: the server already has an answer (a double tap); [TIMED_OUT]: no reply in time, it may still land. */
+internal enum class AnswerResult { SENT, ALREADY_ANSWERED, RUN_FINISHED, NOT_CONFIGURED, FAILED, TIMED_OUT }
 
 internal data class QuestionChanges(val post: List<HumanInput>, val update: List<HumanInput>, val clear: List<String>)
 
@@ -32,6 +33,7 @@ internal object SwarmSession {
     private var shownPending: List<HumanInput> = emptyList()
     private var serviceOn = false
     private var lastOngoing: String? = null
+    private var cleanedRun: String? = null
     @Volatile private var attachedClient: SwarmApiClient? = null
     @Volatile var attachedId: String? = null; private set
     @Volatile var attachedServer: SwarmServer? = null; private set
@@ -79,7 +81,10 @@ internal object SwarmSession {
             if (notice.toString() != lastOngoing) { lastOngoing = notice.toString(); SwarmNotifications.showOngoing(context, notice) }
         } else {
             if (serviceOn) { serviceOn = false; SwarmRunService.stop(context) }
-            if (lastOngoing != null) SwarmNotifications.clearAll(context)
+            // Also after a restart: a finished run seen for the first time clears questions left by the old process.
+            val finishedRun = snapshot?.run?.id?.takeIf { snapshot.run.status !in setOf("RUNNING", "PAUSED") }
+            if (lastOngoing != null || (finishedRun != null && finishedRun != cleanedRun)) SwarmNotifications.clearAll(context)
+            if (finishedRun != null) cleanedRun = finishedRun
             lastOngoing = null
         }
     }
@@ -100,7 +105,10 @@ internal object SwarmSession {
             client.interject(runId, SwarmInterject("ANSWER_HUMAN_INPUT", nodeId, text.trim(), requestId))
             AnswerResult.SENT
         } catch (e: CancellationException) { throw e }
-        catch (e: SwarmHttpException) { if (e.code == 409) AnswerResult.RUN_FINISHED else AnswerResult.FAILED }
+        catch (e: SwarmHttpException) { when {
+            e.code == 409 && e.error == "invalid_node_or_state" -> AnswerResult.ALREADY_ANSWERED
+            e.code == 409 -> AnswerResult.RUN_FINISHED
+            else -> AnswerResult.FAILED } }
         catch (_: Exception) { AnswerResult.FAILED }
     }
 
@@ -109,7 +117,7 @@ internal object SwarmSession {
         scope.cancel()
         scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
         repository = SwarmRepository(scope)
-        shownPending = emptyList(); serviceOn = false; lastOngoing = null
+        shownPending = emptyList(); serviceOn = false; lastOngoing = null; cleanedRun = null
         attachedClient = null; attachedId = null; attachedServer = null
         storageFactory = { AgentStorage(it) }; clientFactory = { SwarmApiClient(it) }
     }

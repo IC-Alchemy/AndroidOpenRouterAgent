@@ -12,7 +12,8 @@ internal val swarmJson = Json { ignoreUnknownKeys = true; encodeDefaults = true 
     val contextUtilization: Double? = null, val costUsd: Double = 0.0, val promptTokens: Long = 0,
     val completionTokens: Long = 0, val unreadCount: Int = 0)
 @Serializable data class AgentMessage(val from: String, val to: String, val subject: String = "", val text: String = "", val timestamp: Long = 0)
-@Serializable data class BlackboardItem(val id: String, val kind: String = "TASK", val title: String = id, val content: String = "")
+@Serializable data class BlackboardItem(val id: String, val kind: String = "TASK", val title: String = id, val content: String = "",
+    val status: String? = null, val version: Int = 1, val ownerNodeId: String? = null, val updatedAt: Long = 0)
 /** A question from an agent. [urgency] is "fyi", "important" or "critical"; [expiresAt] is epoch ms (important only). */
 @Serializable data class HumanInput(val nodeId: String, val question: String, val options: List<String> = emptyList(), val requestId: String? = null,
     val urgency: String = "important", val assumption: String? = null, val expiresAt: Long? = null, val expired: Boolean = false)
@@ -46,7 +47,11 @@ data class SwarmServer(val baseUrl: String = "", val secret: String = "") {
 }
 data class SwarmUiState(val snapshot: SwarmSnapshot? = null, val baseline: SwarmSnapshot? = null,
     val events: List<SwarmEvent> = emptyList(), val connected: Boolean = false, val busy: Boolean = false,
-    val error: String? = null, val replayIndex: Int? = null) {
+    val error: String? = null, val replayIndex: Int? = null,
+    /** True once events from before the snapshot arrived, so [baseline] is the run's empty start. */
+    val history: Boolean = false) {
+    /** The stream resumes after the last event received, history included. */
+    val cursor: Long get() = events.lastOrNull()?.eventId ?: 0L
     val visible: SwarmSnapshot? get() = replayIndex?.let { index ->
         baseline?.let { start -> events.take(index).fold(start, SwarmReducer::apply) }
     } ?: snapshot

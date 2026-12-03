@@ -120,3 +120,10 @@ internal val NodeState.active get() = this == NodeState.THINKING || this == Node
         action?.let { Spacer(Modifier.height(4.dp)); it() }
     }
 }
+
+/** Material's pause glyph; material-icons-core doesn't ship it. */
+internal val PauseIcon: androidx.compose.ui.graphics.vector.ImageVector by lazy {
+    androidx.compose.ui.graphics.vector.ImageVector.Builder("Pause", 24.dp, 24.dp, 24f, 24f).addPath(
+        androidx.compose.ui.graphics.vector.PathParser().parsePathString("M6 5h4v14H6z M14 5h4v14h-4z").toNodes(),
+        fill = androidx.compose.ui.graphics.SolidColor(Color.Black)).build()
+}

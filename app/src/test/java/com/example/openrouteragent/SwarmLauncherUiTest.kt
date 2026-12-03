@@ -21,18 +21,32 @@ class SwarmLauncherUiTest {
     private var draft by mutableStateOf<TeamDraft?>(null)
     private var proposed: String? = null
 
+    private var form by mutableStateOf(LauncherForm())
+    private var open by mutableStateOf(true)
+
     private fun show(hasKey: Boolean = true) {
         val plan = TeamPlan(PlanPick("producer", "starter lead"), listOf(PlanPick("filter_designer", "80% match")))
         val ready = TeamDraft.fromPlan(plan, testLibrary, "deepseek/v4")
         draft = ready
         compose.setContent {
             OpenRouterAgentTheme {
-                SwarmLauncherContent(goals = BUILTIN_GOALS, proposal = Proposal.Ready(ready), draft = draft, onDraft = { draft = it },
+                if (open) SwarmLauncherContent(goals = BUILTIN_GOALS, proposal = Proposal.Ready(ready), draft = draft, onDraft = { draft = it },
+                    form = form, onForm = { form = it },
                     library = testLibrary, plannerLabel = "planner: deepseek/v4 (chat)", defaultModel = "deepseek/v4", hasKey = hasKey,
                     onPropose = { proposed = it }, onPickModel = {}, onSaveGoal = {}, onDeleteGoal = {}, onLoadLibrary = {},
                     onLaunch = { launched = it })
             }
         }
+    }
+
+    @Test fun closingAndReopeningKeepsTheGoalAndTeam() {
+        show()
+        compose.onNode(hasSetTextAction() and hasText("Goal")).performScrollTo().performTextInput("Keep me")
+        compose.onNodeWithContentDescription("Remove Filter Designer").performScrollTo().performClick()
+        open = false; compose.waitForIdle()
+        open = true; compose.waitForIdle()
+        compose.onNodeWithText("Keep me").assertExists()
+        compose.onNodeWithText("Filter Designer").assertDoesNotExist()
     }
 
     @Test fun presetFillsGoalAndLaunchEmitsLibraryTeam() {

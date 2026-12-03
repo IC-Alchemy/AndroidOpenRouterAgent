@@ -40,6 +40,9 @@ class SwarmTeamDraftTest {
         assertTrue(leadless.agents.first().lead)
         val workerLead = TeamDraft.fromPlan(TeamPlan(PlanPick("web_researcher")), testLibrary, "m")
         assertEquals(listOf("producer", "coder", "reviewer"), workerLead.agents.map { it.catalogId })
+        val loneLead = TeamDraft.fromPlan(TeamPlan(PlanPick("producer", "starter lead")), testLibrary, "m")
+        assertEquals(TeamDraft.EMPTY_PLAN_NOTE, loneLead.note)
+        assertEquals(listOf("producer", "coder", "reviewer"), loneLead.agents.map { it.catalogId })
         val offline = TeamDraft.fallback(null, "m", null)
         assertEquals(listOf("Producer", "Coder", "Reviewer"), offline.agents.map { it.name })
     }

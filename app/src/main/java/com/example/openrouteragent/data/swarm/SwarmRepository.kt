@@ -5,19 +5,23 @@ import kotlinx.coroutines.flow.*
 import kotlinx.serialization.json.*
 
 internal object SwarmReducer {
+    /**
+     * The snapshot is the live state. The server sends no history with it, so the stream is read from the start:
+     * events up to the snapshot's lastEventId are kept for replay only (never applied twice), and the replay baseline
+     * becomes the run's empty start once the first of them arrives.
+     */
     fun hydrate(snapshot: SwarmSnapshot): SwarmUiState {
-        // A snapshot is authoritative. Only reconstruct pre-snapshot history if it is supplied.
-        val history = snapshot.events.distinctBy { it.eventId }.sortedBy { it.eventId }
-        val initial = if (history.firstOrNull()?.eventId == 1L && history.lastOrNull()?.eventId == snapshot.lastEventId &&
-            history.zipWithNext().all { (a,b) -> b.eventId == a.eventId + 1 }) {
-            SwarmSnapshot(snapshot.run.copy(status = "RUNNING", spent = 0.0, totalTokens = 0, activeCoroutines = null))
-        } else snapshot.copy(events = emptyList())
-        val replay = if (initial.lastEventId == 0L) history else emptyList()
-        return SwarmUiState(snapshot.copy(events = emptyList()), initial, replay)
+        val live = snapshot.copy(events = emptyList())
+        return SwarmUiState(live, live)
     }
     fun accept(state: SwarmUiState, event: SwarmEvent): SwarmUiState {
         val current = state.snapshot ?: return state
-        if (event.eventId <= current.lastEventId) return state
+        if (event.eventId <= state.cursor) return state
+        if (event.eventId <= current.lastEventId) {
+            val baseline = if (state.history) state.baseline else SwarmSnapshot(current.run.copy(status = "RUNNING", spent = 0.0,
+                totalTokens = 0, activeCoroutines = null))
+            return state.copy(baseline = baseline, events = (if (state.history) state.events else emptyList()) + event, history = true)
+        }
         return state.copy(snapshot = apply(current, event), events = state.events + event)
     }
     fun apply(s: SwarmSnapshot, e: SwarmEvent): SwarmSnapshot {
@@ -114,8 +118,11 @@ internal class SwarmRepository(private val scope: CoroutineScope) {
                         if (epoch != generation) break
                         mutable.value = SwarmReducer.hydrate(fresh)
                     }
-                    if (mutable.value.snapshot?.run?.status in setOf("COMPLETED","ERROR","STOPPED","CANCELLED")) break
-                    SwarmSseClient(client).stream(id, mutable.value.snapshot?.lastEventId ?: 0).collect { update ->
+                    val loaded = mutable.value
+                    if (loaded.snapshot?.run?.status in setOf("COMPLETED","ERROR","STOPPED","CANCELLED") &&
+                        loaded.cursor >= (loaded.snapshot?.lastEventId ?: 0)) break
+                    // From the last event received (0 at first), so replay gets the run's full history.
+                    SwarmSseClient(client).stream(id, loaded.cursor).collect { update ->
                         ensureActive()
                         if (epoch != generation) throw CancellationException("Superseded stream")
                         when (update) {

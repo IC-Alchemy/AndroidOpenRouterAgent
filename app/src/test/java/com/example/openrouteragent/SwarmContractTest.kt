@@ -25,6 +25,8 @@ class SwarmContractTest {
         assertEquals("POST", request.method)
         val body = Buffer().also { request.body!!.writeTo(it) }.readUtf8()
         assertEquals("decision", Json.parseToJsonElement(body).jsonObject["planner"]!!.jsonObject["kind"]!!.jsonPrimitive.content)
+        // A reasoning planner can take longer than the default 30 s read timeout; planning must not fall back for that.
+        assertTrue(api.planHttp.readTimeoutMillis >= 90_000)
         val library = api.libraryRequest()
         assertTrue(library.url.encodedPath.endsWith("/v1/catalog"))
         assertNull(library.header("X-OpenRouter-Key"))

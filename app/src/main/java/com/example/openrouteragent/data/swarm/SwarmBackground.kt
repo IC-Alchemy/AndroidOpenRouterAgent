@@ -89,6 +89,8 @@ internal object SwarmNotifications {
     const val EXTRA_NODE = "node"
     const val EXTRA_REQUEST = "request"
     const val EXTRA_TEXT = "text"
+    /** Marks an "Answer not sent" notice, which outlives the run it belongs to. */
+    const val EXTRA_FAILED = "failed"
     private const val RUN = "swarm_run"
     private const val FYI = "swarm_fyi"
     private const val IMPORTANT = "swarm_important"
@@ -174,11 +176,12 @@ internal object SwarmNotifications {
         val reason = when (result) {
             AnswerResult.RUN_FINISHED -> "Run already finished"
             AnswerResult.NOT_CONFIGURED -> "Swarm server not set up"
+            AnswerResult.TIMED_OUT -> "No reply from the swarm server; it may still arrive. Check the swarm screen."
             else -> "Couldn't reach the swarm server"
         }
         val n = Notification.Builder(context, IMPORTANT).setSmallIcon(R.drawable.ic_sandbox).setContentTitle("Answer not sent")
             .setContentText(reason).setContentIntent(openApp(context)).setAutoCancel(true).setOnlyAlertOnce(true)
-            .addExtras(android.os.Bundle().apply { putString(EXTRA_REQUEST, requestId) }).build()
+            .addExtras(android.os.Bundle().apply { putString(EXTRA_REQUEST, requestId); putBoolean(EXTRA_FAILED, true) }).build()
         runCatching { manager(context)?.notify(questionId(requestId), n) }
     }
 
@@ -189,13 +192,16 @@ internal object SwarmNotifications {
         val m = manager(context) ?: return
         runCatching {
             m.cancel(ONGOING_ID)
-            m.activeNotifications.filter { it.notification.channelId in setOf(FYI, IMPORTANT, CRITICAL) }.forEach { m.cancel(it.id) }
+            m.activeNotifications.filter { it.notification.channelId in setOf(FYI, IMPORTANT, CRITICAL) &&
+                !it.notification.extras.getBoolean(EXTRA_FAILED) }.forEach { m.cancel(it.id) }
         }
     }
 }
 
 /** Answers from a notification. Works after the process was restarted: the session builds its own client from storage. */
 class SwarmAnswerReceiver : BroadcastReceiver() {
+    companion object { @Volatile internal var timeoutMs = 8_000L }
+
     override fun onReceive(context: Context, intent: Intent) {
         val node = intent.getStringExtra(SwarmNotifications.EXTRA_NODE) ?: return
         val request = intent.getStringExtra(SwarmNotifications.EXTRA_REQUEST) ?: return
@@ -205,9 +211,10 @@ class SwarmAnswerReceiver : BroadcastReceiver() {
         val pending: PendingResult? = goAsync()
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
             try {
-                val result = SwarmSession.answer(app, node, request, text)
+                // A broadcast gets about 10 s; answer within that so a slow network still ends with a word to the owner.
+                val result = withTimeoutOrNull(timeoutMs) { SwarmSession.answer(app, node, request, text) } ?: AnswerResult.TIMED_OUT
                 // Never lost without a word: a failed answer always replaces the question with the reason.
-                if (result == AnswerResult.SENT) SwarmNotifications.clearQuestion(app, request)
+                if (result == AnswerResult.SENT || result == AnswerResult.ALREADY_ANSWERED) SwarmNotifications.clearQuestion(app, request)
                 else SwarmNotifications.answerFailed(app, request, result)
             } finally { pending?.finish() }
         }

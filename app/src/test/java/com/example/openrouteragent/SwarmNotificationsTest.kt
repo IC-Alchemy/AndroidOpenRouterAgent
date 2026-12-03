@@ -38,7 +38,7 @@ class SwarmNotificationsTest {
         SwarmSession.storageFactory = { testAgentStorage(it as Application) }
         SwarmSession.clientFactory = { SwarmApiClient(it, allowHttpForTests = true) }
     }
-    @After fun tearDown() { server?.shutdown(); SwarmSession.resetForTests() }
+    @After fun tearDown() { server?.shutdown(); SwarmSession.resetForTests(); SwarmAnswerReceiver.timeoutMs = 8_000 }
 
     private fun idleUntil(condition: () -> Boolean) {
         val deadline = System.currentTimeMillis() + 5_000L
@@ -124,6 +124,33 @@ class SwarmNotificationsTest {
         reply("10", "too late")
         idleUntil { notice("10")?.extras?.getString(Notification.EXTRA_TITLE) == "Answer not sent" }
         assertTrue(notice("10")!!.extras.getCharSequence(Notification.EXTRA_TEXT).toString().contains("Run already finished"))
+    }
+
+    @Test fun slowServerStillReportsTheAnswerWasNotSent() {
+        startServer(MockResponse().setBody("""{"ok":true}""").setHeadersDelay(5, TimeUnit.SECONDS))
+        SwarmAnswerReceiver.timeoutMs = 300
+        SwarmNotifications.postQuestion(app, q("13"), "Lead")
+        reply("13", "slow")
+        idleUntil { notice("13")?.extras?.getString(Notification.EXTRA_TITLE) == "Answer not sent" }
+        assertTrue(notice("13")!!.extras.getCharSequence(Notification.EXTRA_TEXT).toString().contains("No reply from the swarm server"))
+    }
+
+    @Test fun answeringAnAlreadyAnsweredQuestionJustClearsIt() {
+        startServer(MockResponse().setResponseCode(409).setBody("""{"error":"invalid_node_or_state"}"""))
+        SwarmNotifications.postQuestion(app, q("14"), "Lead")
+        reply("14", "twice")
+        idleUntil { notice("14") == null }
+        Thread.sleep(200); shadowOf(Looper.getMainLooper()).idle()
+        assertNull(notice("14"))
+    }
+
+    @Test fun finishedRunSeenAfterRestartClearsLeftoverQuestions() {
+        SwarmNotifications.postQuestion(app, q("15", "critical"), "Lead")
+        SwarmNotifications.answerFailed(app, "16", AnswerResult.RUN_FINISHED)
+        val done = SwarmUiState(SwarmSnapshot(SwarmRun("run-1", "COMPLETED"), lastEventId = 9))
+        SwarmSession.render(app, done)
+        assertNull(notice("15"))
+        assertEquals("Answer not sent", notice("16")!!.extras.getString(Notification.EXTRA_TITLE))
     }
 
     @Test fun runEndClearsQuestionNotifications() {

@@ -12,7 +12,27 @@ class SwarmReducerTest {
         val start = SwarmSnapshot(SwarmRun("r"), nodes = listOf(SwarmNode("lead")), lastEventId = 5)
         val state = SwarmReducer.hydrate(start)
         assertEquals(start, state.snapshot)
-        assertEquals(state, SwarmReducer.accept(state, event(5, EventType.SPAWN)))
+        assertEquals(0L, state.cursor)
+        // Event 5 is already in the snapshot: it is kept as history for replay, never applied twice.
+        val history = SwarmReducer.accept(state, event(5, EventType.SPAWN))
+        assertEquals(start, history.snapshot)
+        assertEquals(listOf(5L), history.events.map { it.eventId })
+        assertEquals(5L, history.cursor)
+        assertEquals(history, SwarmReducer.accept(history, event(5, EventType.SPAWN)))
+    }
+    @Test fun historyBeforeSnapshotRebuildsReplayFromTheStart() {
+        val lead = SwarmNode("lead", "Lead", state = NodeState.DONE, costUsd = .5)
+        var state = SwarmReducer.hydrate(SwarmSnapshot(SwarmRun("r", spent = .5), nodes = listOf(lead), lastEventId = 30))
+        state = SwarmReducer.accept(state, event(12, EventType.SPAWN, "lead", buildJsonObject { put("name", "Lead") }))
+        state = SwarmReducer.accept(state, event(17, EventType.STATE_CHANGE, "lead", buildJsonObject { put("nodeId", "lead"); put("state", "THINKING") }))
+        assertEquals(listOf(lead), state.snapshot!!.nodes)
+        state = SwarmReducer.accept(state, event(31, EventType.TOKEN_DELTA, "lead", buildJsonObject { put("delta", "hi") }))
+        assertEquals("hi", state.snapshot!!.outputs["lead"])
+        assertEquals(listOf(12L, 17L, 31L), state.events.map { it.eventId })
+        assertTrue(state.copy(replayIndex = 0).visible!!.nodes.isEmpty())
+        assertEquals(0.0, state.copy(replayIndex = 0).visible!!.run.spent, 0.0)
+        assertEquals(NodeState.THINKING, state.copy(replayIndex = 2).visible!!.nodes.single().state)
+        assertEquals(31L, state.cursor)
     }
     @Test fun suspendResumeAndReplay() {
         var state = SwarmReducer.hydrate(SwarmSnapshot(SwarmRun("r")))
