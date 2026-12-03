@@ -17,7 +17,6 @@ import com.example.openrouteragent.AgentViewModel
 import com.example.openrouteragent.data.swarm.*
 import java.util.Locale
 
-internal fun usd(v: Double) = String.format(Locale.US, "$%.3f", v)
 internal fun nodeColor(state: NodeState) = when (state) {
     NodeState.THINKING -> Color(0xFF81A9FF)
     NodeState.TOOL_CALL -> Color(0xFFB9A0FF)
@@ -100,7 +99,7 @@ internal fun nodeColor(state: NodeState) = when (state) {
                 }
             }
         }
-        if (launch) SwarmLauncherSheet(agent, { launch = false }) {
+        if (launch) SwarmLauncherSheet(agent, vm, { launch = false }) {
             launch = false; vm.launch(it, agent.config.apiKey)
         }
         if (stopConfirm) AlertDialog(onDismissRequest = { stopConfirm = false }, title = { Text("Stop the entire swarm?") },
