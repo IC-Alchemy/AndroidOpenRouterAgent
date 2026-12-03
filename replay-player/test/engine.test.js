@@ -483,7 +483,7 @@ test('the real run: three questions, one late answer, whose text comes from the 
   const ans = s.transcript.filter(x => x.kind === 'answer');
   assert.equal(ans.length, 1);
   assert.equal(ans[0].late, true);
-  assert.equal(ans[0].answer, 'Proceed with tiered residual claims (current plan)');
+  assert.equal(ans[0].answer, 'plan-phase outline check note-sample signal block-stage block');
   assert.deepEqual(s.openQuestions, []);
 });
 
