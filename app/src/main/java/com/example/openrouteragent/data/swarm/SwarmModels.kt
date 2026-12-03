@@ -160,6 +160,12 @@ internal fun SwarmProposal.toLaunch(plan: String, team: List<ProposedAgent>, max
 }
 @Serializable data class SwarmInterject(val action: String, val nodeId: String? = null, val text: String? = null,
     val requestId: String? = null, val model: String? = null)
+/**
+ * One run in the server's library (GET /v1/swarms, newest first) or saved on the phone. [reason] is the server's end code
+ * (null while a run is live or if it ended cleanly); [agents] counts the team's local agents.
+ */
+@Serializable data class RunListItem(val id: String, val goal: String, val status: String, val reason: String? = null,
+    val spent: Double = 0.0, val createdAt: Long = 0, val updatedAt: Long = 0, val agents: Int = 0)
 @Serializable data class SwarmHealth(val status: String = "ok", val activeRuns: Int = 0)
 data class SwarmServer(val baseUrl: String = "", val secret: String = "") {
     override fun toString() = "SwarmServer(redacted)"
