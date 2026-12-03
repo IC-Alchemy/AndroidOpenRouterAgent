@@ -33,7 +33,7 @@ class SwarmLauncherUiTest {
                 if (open) SwarmLauncherContent(goals = BUILTIN_GOALS, proposal = Proposal.Ready(ready), draft = draft, onDraft = { draft = it },
                     form = form, onForm = { form = it },
                     library = testLibrary, plannerLabel = "planner: deepseek/v4 (chat)", defaultModel = "deepseek/v4", hasKey = hasKey,
-                    onPropose = { proposed = it }, onPickModel = {}, onSaveGoal = {}, onDeleteGoal = {}, onLoadLibrary = {},
+                    onSuggest = { proposed = it }, onPickModel = {}, onSaveGoal = {}, onDeleteGoal = {}, onLoadLibrary = {},
                     onLaunch = { launched = it })
             }
         }
@@ -74,7 +74,7 @@ class SwarmLauncherUiTest {
     @Test fun proposeSendsGoal() {
         show()
         compose.onNode(hasSetTextAction() and hasText("Goal")).performScrollTo().performTextInput("Make a drone synth")
-        compose.onNodeWithText("Propose team").performScrollTo().performClick()
+        compose.onNodeWithText("Suggest from library").performScrollTo().performClick()
         assertEquals("Make a drone synth", proposed)
     }
 

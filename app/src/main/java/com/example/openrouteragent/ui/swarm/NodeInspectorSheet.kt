@@ -23,27 +23,19 @@ import java.util.*
 /** One agent (or one conversation between two agents): what it did, what it said, what it made, and how to steer it. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable internal fun NodeInspectorSheet(snapshot: SwarmSnapshot, events: List<SwarmEvent>, nodeId: String?, edge: Pair<String, String>?,
-    readOnly: Boolean, busy: Boolean, notice: String?, agent: AgentViewModel, onAction: (SwarmInterject) -> Unit, onDismiss: () -> Unit,
+    readOnly: Boolean, busy: Boolean, notice: String?, onAction: (SwarmInterject) -> Unit, onDismiss: () -> Unit,
     connected: Boolean = true) {
     val node = snapshot.nodes.find { it.id == nodeId }
     val names = snapshot.nodes.associate { it.id to it.name }
-    var pickModel by remember { mutableStateOf(false) }
     var confirmStop by remember { mutableStateOf(false) }
     var open by remember { mutableStateOf<BlackboardItem?>(null) }
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Box(Modifier.fillMaxWidth().fillMaxHeight(.92f).navigationBarsPadding().imePadding()) {
-            InspectorBody(snapshot, events, nodeId, edge, readOnly, busy, notice, onAction, onPickModel = { pickModel = true },
+            InspectorBody(snapshot, events, nodeId, edge, readOnly, busy, notice, onAction,
                 onStop = { confirmStop = true }, onOpenItem = { open = it }, connected = connected)
         }
     }
     open?.let { BoardItemSheet(it, names[it.ownerNodeId]) { open = null } }
-    if (pickModel && node != null) {
-        val models = agent.availableModels.filterNot { isOpenAiModel(it.id) || isCustomModel(it.id) }
-        ModelPicker(models, models.find { it.id == node.model }, true, agent.catalogLoading, null, { agent.refreshModels() },
-            { pickModel = false }, allowManual = true, title = "Model for ${node.name}") {
-            onAction(SwarmInterject("SWAP_MODEL", node.id, model = it.id)); pickModel = false
-        }
-    }
     if (confirmStop && node != null) AlertDialog(onDismissRequest = { confirmStop = false }, title = { Text("Stop ${node.name}?") },
         text = { Text("It stops for the rest of the run. Peers waiting on it are told it stopped.") },
         confirmButton = { TextButton(onClick = { confirmStop = false; onAction(SwarmInterject("STOP_NODE", node.id)) }) {
@@ -51,9 +43,13 @@ import java.util.*
         dismissButton = { TextButton(onClick = { confirmStop = false }) { Text("Cancel") } })
 }
 
-/** The inspector's content. Controls stay available while a question is open: an fyi question must never block Stop. */
+/**
+ * The inspector's content. Controls stay available while a question is open: an fyi question must never block Stop.
+ * Only a local agent that hasn't failed can be steered; hosted workers belong to their parent, and live model swapping is
+ * not offered (a provider transcript can't safely move between models), so there is no model control here.
+ */
 @Composable internal fun InspectorBody(snapshot: SwarmSnapshot, events: List<SwarmEvent>, nodeId: String?, edge: Pair<String, String>?,
-    readOnly: Boolean, busy: Boolean, notice: String?, onAction: (SwarmInterject) -> Unit, onPickModel: () -> Unit, onStop: () -> Unit,
+    readOnly: Boolean, busy: Boolean, notice: String?, onAction: (SwarmInterject) -> Unit, onStop: () -> Unit,
     onOpenItem: (BlackboardItem) -> Unit, connected: Boolean = true) {
     val node = snapshot.nodes.find { it.id == nodeId }
     val names = snapshot.nodes.associate { it.id to it.name }
@@ -81,11 +77,12 @@ import java.util.*
             }
         }
         if (node != null) {
-            human?.let { QuestionCard(it, node, readOnly, busy, onAction) }
-            if (!readOnly && node.kind == NodeKind.LOCAL_AGENT) Composer(node, busy, notice, showMessage = human == null, onAction,
-                onModel = onPickModel, onStop = onStop)
-            if (readOnly || node.kind != NodeKind.LOCAL_AGENT) Text(
+            val steerable = !readOnly && node.kind == NodeKind.LOCAL_AGENT && node.state != NodeState.ERROR
+            human?.let { QuestionCard(it, node, !steerable, busy, onAction) }
+            if (steerable) Composer(node, busy, notice, showMessage = human == null, onAction, onStop = onStop)
+            else Text(
                 when { node.kind != NodeKind.LOCAL_AGENT -> "Hosted worker · its parent agent manages it."
+                    node.state == NodeState.ERROR && !readOnly -> "This agent stopped with an error, so it can't be steered."
                     else -> "Read-only · replaying or the run has ended." },
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp))
@@ -205,7 +202,7 @@ private val clock = SimpleDateFormat("HH:mm", Locale.getDefault())
 }
 
 @Composable private fun Composer(node: SwarmNode, busy: Boolean, notice: String?, showMessage: Boolean, onAction: (SwarmInterject) -> Unit,
-    onModel: () -> Unit, onStop: () -> Unit) {
+    onStop: () -> Unit) {
     var message by remember(node.id) { mutableStateOf("") }
     var sent by remember(node.id) { mutableStateOf(false) }
     // Clear the draft only once the server took it; a failure keeps the text so nothing typed is lost.
@@ -225,9 +222,6 @@ private val clock = SimpleDateFormat("HH:mm", Locale.getDefault())
                 TextButton(onClick = { onAction(SwarmInterject(if (paused) "RESUME_NODE" else "PAUSE_NODE", node.id)) }, enabled = !busy) {
                     Icon(if (paused) Icons.Default.PlayArrow else PauseIcon, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp))
                     Text(if (paused) "Resume" else "Pause")
-                }
-                TextButton(onClick = onModel, enabled = !busy) {
-                    Icon(Icons.Default.Refresh, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Swap model")
                 }
                 Spacer(Modifier.weight(1f))
                 TextButton(onClick = onStop, enabled = !busy, colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)) {

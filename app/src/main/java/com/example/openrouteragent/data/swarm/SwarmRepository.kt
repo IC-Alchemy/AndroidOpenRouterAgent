@@ -6,13 +6,18 @@ import kotlinx.serialization.json.*
 
 internal object SwarmReducer {
     /**
-     * The snapshot is the live state. The server sends no history with it, so the stream is read from the start:
+     * The snapshot is the live state. The server usually sends no history with it, so the stream is read from the start:
      * events up to the snapshot's lastEventId are kept for replay only (never applied twice), and the replay baseline
      * becomes the run's empty start once the first of them arrives.
+     * A snapshot that does carry the complete ordered history (it starts at the run's SPAWN and ends at lastEventId;
+     * global event ids may have gaps, so contiguity is not required) seeds replay right away.
      */
     fun hydrate(snapshot: SwarmSnapshot): SwarmUiState {
         val live = snapshot.copy(events = emptyList())
-        return SwarmUiState(live, live)
+        val history = snapshot.events.distinctBy { it.eventId }.sortedBy { it.eventId }
+        if (history.firstOrNull()?.eventType != EventType.SPAWN || history.lastOrNull()?.eventId != snapshot.lastEventId) return SwarmUiState(live, live)
+        val start = SwarmSnapshot(snapshot.run.copy(status = "RUNNING", spent = 0.0, totalTokens = 0, activeCoroutines = null))
+        return SwarmUiState(live, start, history, history = true)
     }
     fun accept(state: SwarmUiState, event: SwarmEvent): SwarmUiState {
         val current = state.snapshot ?: return state
@@ -70,7 +75,12 @@ internal object SwarmReducer {
                 maxTurns = p.long("maxTurns")?.toInt() ?: run.maxTurns, backupModel = if (p.containsKey("backupModel")) p.str("backupModel") else run.backupModel)
                 nodes = nodes.map { it.copy(retry = null) } }
             EventType.UNKNOWN -> Unit
-            EventType.TOOL_END -> change { it.copy(state = NodeState.THINKING) }
+            // A hosted worker reports how it ended; a local agent's own model call carries no such status and keeps thinking.
+            EventType.TOOL_END -> change { it.copy(state = when (p.str("status")) {
+                "DONE" -> NodeState.DONE
+                "ERROR" -> NodeState.ERROR
+                else -> NodeState.THINKING
+            }) }
             EventType.SUBAGENT_SUSPEND -> change { it.copy(state = NodeState.SUSPENDED) }
             EventType.SUBAGENT_RESUME -> change { it.copy(state = NodeState.THINKING) }
             EventType.TOKEN_DELTA -> if (id != null) {
@@ -130,7 +140,7 @@ internal class SwarmRepository(private val scope: CoroutineScope) {
                         mutable.value = SwarmReducer.hydrate(fresh)
                     }
                     val loaded = mutable.value
-                    if (loaded.snapshot?.run?.status in setOf("COMPLETED","ERROR","STOPPED","CANCELLED") &&
+                    if (loaded.snapshot?.run?.status in setOf("COMPLETED","FAILED","ERROR","STOPPED","CANCELLED") &&
                         loaded.cursor >= (loaded.snapshot?.lastEventId ?: 0)) break
                     // From the last event received (0 at first), so replay gets the run's full history.
                     SwarmSseClient(client).stream(id, loaded.cursor).collect { update ->

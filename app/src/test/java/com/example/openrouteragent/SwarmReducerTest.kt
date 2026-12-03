@@ -154,4 +154,27 @@ class SwarmReducerTest {
         assertNull(state.snapshot!!.nodes.single().retry)
         assertEquals("b/backup", state.snapshot!!.run.backupModel)
     }
+
+    @Test fun globalEventIdsAndTerminalStatus() {
+        val events = listOf(
+            event(17, EventType.SPAWN, payload = buildJsonObject { put("name","Worker") }),
+            event(23, EventType.TOKEN_DELTA, payload = buildJsonObject { put("delta","hello") }),
+            event(35, EventType.RUN_COMPLETE, payload = buildJsonObject { put("status","STOPPED") })
+        )
+        val snap = SwarmSnapshot(SwarmRun("r", status = "STOPPED"), lastEventId = 35, events = events)
+        val state = SwarmReducer.hydrate(snap)
+        assertEquals(3, state.events.size)
+        assertEquals("hello", state.copy(replayIndex = 2).visible!!.outputs["worker"])
+        assertEquals("STOPPED", state.copy(replayIndex = 3).visible!!.run.status)
+        // The server ends a failed run with RUN_ERROR {status: FAILED}; the app's own status for it is ERROR, the same
+        // word the snapshot uses, so a live failure and a reloaded one read alike.
+        assertEquals("ERROR", SwarmReducer.apply(snap, event(40, EventType.RUN_ERROR,
+            payload = buildJsonObject { put("status","FAILED") })).run.status)
+    }
+    @Test fun hostedToolCompletionPreservesDoneState() {
+        val snap = SwarmSnapshot(SwarmRun("r"), nodes = listOf(SwarmNode("worker", kind = NodeKind.OR_SUBAGENT)))
+        val ended = SwarmReducer.apply(snap, event(1, EventType.TOOL_END,
+            payload = buildJsonObject { put("status","DONE") }))
+        assertEquals(NodeState.DONE, ended.nodes.single().state)
+    }
 }

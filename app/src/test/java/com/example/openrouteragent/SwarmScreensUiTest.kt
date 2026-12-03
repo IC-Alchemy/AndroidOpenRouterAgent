@@ -70,7 +70,7 @@ class SwarmScreensUiTest {
             pending = listOf(HumanInput("lead", "Colour?", requestId = "9", urgency = "fyi", assumption = "blue")))
         val actions = mutableListOf<SwarmInterject>()
         compose.setContent { OpenRouterAgentTheme { InspectorBody(snap, events, "lead", null, readOnly = false, busy = false, notice = null,
-            onAction = { actions += it }, onPickModel = {}, onStop = {}, onOpenItem = {}) } }
+            onAction = { actions += it }, onStop = {}, onOpenItem = {}) } }
         compose.onNodeWithText("Planning the filter.").assertExists()
         compose.onNodeWithText("Write artifact · completed").assertExists()
         compose.onNodeWithText("TOOL_START", substring = true).assertDoesNotExist()
@@ -129,7 +129,7 @@ class SwarmScreensUiTest {
             answeredBy = "b/backup")
         val snap = SwarmSnapshot(SwarmRun("r"), nodes = listOf(node), lastEventId = 3)
         compose.setContent { OpenRouterAgentTheme { InspectorBody(snap, emptyList(), "lead", null, readOnly = false, busy = false, notice = null,
-            onAction = {}, onPickModel = {}, onStop = {}, onOpenItem = {}) } }
+            onAction = {}, onStop = {}, onOpenItem = {}) } }
         compose.onNodeWithText("Rate limited — retrying in", substring = true).assertExists()
         compose.onNodeWithText("answered by b/backup", substring = true).assertExists()
     }

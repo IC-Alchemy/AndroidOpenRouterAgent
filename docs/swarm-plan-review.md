@@ -1,0 +1,124 @@
+# Swarm plan review: app ↔ server contract
+
+Before a swarm run starts, the app asks the swarm server to rewrite the user's prompt as a clearer plan and to propose a team for it: existing agents it picks, plus new agents it makes for this prompt. The app shows the plan and the team together, once. The user can approve as is, or edit the plan and add, remove, rename, re-role or re-model agents. Only an approved plan starts a run, and the run uses exactly what was approved.
+
+This is what the Android client sends and expects. The server side must match it.
+
+## 1. Propose: `POST /v1/swarms/proposals`
+
+Headers: `X-Swarm-Dev-Secret` (as for every swarm call) and `X-OpenRouter-Key` (planning calls a model, so it spends the user's credit). Same HTTPS, no-redirect rules as launch. The client waits up to 120 s for the answer.
+
+Request body:
+
+```json
+{
+  "prompt": "the user's own words",
+  "maxBudget": 0.5,
+  "maxTurns": 12,
+  "defaultModel": "provider/model-id"
+}
+```
+
+The server also accepts an optional `plannerModel` for the planning call; the app doesn't send it, so the server plans with `defaultModel`.
+
+`maxBudget` and `maxTurns` are the limits the user set for the run, so the server can size the team. `defaultModel` is the model the user chose for agents; the server may use it for the agents it proposes.
+
+Response body (`200`):
+
+```json
+{
+  "proposalId": "optional, opaque",
+  "originalPrompt": "the user's own words",
+  "improvedPlan": "the rewritten, clearer plan",
+  "agents": [
+    {
+      "id": "producer",
+      "catalogId": "producer",
+      "name": "Producer",
+      "role": "Leads",
+      "description": "One line on what this agent does here",
+      "isNew": false,
+      "model": "optional; blank means use defaultModel",
+      "instructions": "",
+      "entrypoint": true,
+      "tools": [
+        {"type": "openrouter:subagent", "catalogId": "datasheet_reader", "name": "datasheet_reader", "model": "provider/model-id"}
+      ],
+      "enableAdvisor": false
+    }
+  ]
+}
+```
+
+- Required per agent: `id`, `name`, `role`, `description`, `isNew`. The rest are optional.
+- `isNew: false` means an existing agent the server picked (keep its stable `id`). `isNew: true` means one the server made for this prompt.
+- A library agent carries `catalogId` and empty `instructions`: its prompt stays on the server. A new agent has no `catalogId` and comes with its own `instructions`.
+- Hosted workers come as `openrouter:subagent` entries in `tools` on the agent that uses them, with `catalogId` and a `model`. The app passes them through unchanged.
+- Names use only letters, digits, spaces, `_` and `-`, and are unique ignoring case, because the launch rejects anything else.
+- Mark one agent `entrypoint: true`. If none is marked, the app makes the first agent the lead.
+- Unknown fields are ignored. A missing `originalPrompt` or `improvedPlan` falls back to the user's prompt.
+- Proposing must not start a run or spend beyond the planning call.
+- If the server answers 404 or 405, the app tells the user this server can't review plans yet and offers the fixed team.
+- A missing key or bad body is 400. A planning failure is 502 `{"error": "proposal_failed", "reason": "..."}`; the app shows it as a failed request.
+
+## 2. Approve: the existing `POST /v1/swarms`
+
+Approval goes through the launch endpoint that already exists, so no second new route is needed. The approved plan becomes `goal`, and the approved agents, in order, become `agents`. Two optional fields are added, and each agent may carry four more. They are left out entirely on a direct launch, so the fixed-team launch body is byte-for-byte what it was.
+
+```json
+{
+  "goal": "the approved (possibly edited) plan",
+  "maxBudget": 0.5,
+  "maxTurns": 12,
+  "proposalId": "from step 1, when there was one",
+  "originalPrompt": "the user's own words",
+  "agents": [
+    {
+      "id": "ux_writer",
+      "name": "UX Writer",
+      "model": "provider/model-id",
+      "kind": "LOCAL_AGENT",
+      "entrypoint": false,
+      "instructions": "You are UX Writer, the Copy writer. Writes the screen text",
+      "tools": [],
+      "enableAdvisor": false,
+      "role": "Copy writer",
+      "description": "Writes the screen text",
+      "isNew": true
+    },
+    {
+      "id": "producer",
+      "catalogId": "producer",
+      "name": "Producer",
+      "model": "provider/model-id",
+      "kind": "LOCAL_AGENT",
+      "entrypoint": true,
+      "instructions": "",
+      "tools": [],
+      "enableAdvisor": false,
+      "isNew": false
+    }
+  ]
+}
+```
+
+What the server should do with it:
+
+- Run exactly this `goal` and these `agents`. The user may have edited anything, so don't re-plan or swap agents back from the proposal.
+- For an agent with `catalogId`, the server uses the library prompt and appends `instructions`, if any, as extra direction from the owner. For any other agent, `instructions` is always filled in; if the user left it blank, the app builds it from name, role and description.
+- `role`, `description`, `isNew`, `proposalId` and `originalPrompt` are informational; the server ignores fields it doesn't use. A missing `role` falls back to the library name or the agent's name.
+- The app checks names against the server's rule before it enables Approve.
+- Exactly one agent has `entrypoint: true`. Ids are unique; the app adds `-2`, `-3` to duplicates. Agents the user added have ids made from their name.
+- An agent with `isNew: false` keeps its library `id`, but its name, role, description, instructions or model may have been edited for this run.
+- Saving approved new agents to the server's library is up to the server; the app doesn't ask for it.
+- Response is a `SwarmRun`, as today.
+
+## Where it lives in the app
+
+- `data/swarm/SwarmModels.kt`: `SwarmProposalRequest`, `ProposedAgent`, `SwarmProposal`, `SwarmDraft`, and `SwarmProposal.toLaunch()`, which turns the approved plan and team into the launch body.
+- `data/swarm/SwarmApiClient.kt`: `propose()` / `proposeRequest()`.
+- `data/swarm/SwarmViewModel.kt`: `propose()`, `discardDraft()`, and `launch(spec, key, approved)`. A pending proposal stays in the view model until a run is confirmed, so edits survive closing the sheet or a failed launch.
+- `ui/swarm/SwarmLauncherSheet.kt` and `ui/swarm/SwarmPlanReview.kt`: the prompt, then the one-time review.
+- The launcher's run settings are not part of the review, but every launch, an approved one included, also carries `hiring`, `questionWaitMinutes` and `backupModel` (the server ignores fields it doesn't use). They are edited on the same sheet, before and during the review, and `toLaunch` takes them as optional arguments.
+- If the server answers 404 or 405 to `/proposals`, the launcher opens its by-hand team builder (library agents, optional `POST /v1/swarms/plan` suggestion, direct launch with no `proposalId`).
+- Tests: `app/src/test/.../SwarmPlanReviewTest.kt` (wire and `toLaunch`) and `SwarmPlanReviewFlowTest.kt` (the launcher and review screens, failure states).

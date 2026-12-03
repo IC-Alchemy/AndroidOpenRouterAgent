@@ -40,6 +40,9 @@ private val tabs = listOf("Team", "Timeline", "Stats")
     val busy by vm.busy.collectAsState()
     val notice by vm.notice.collectAsState()
     val configured by vm.configured.collectAsState()
+    // A proposal the server wrote and the user hasn't approved yet; the launcher reopens on it.
+    val draft by vm.draft.collectAsState()
+    val review by vm.review.collectAsState()
     val owner = LocalContext.current as? LifecycleOwner
     DisposableEffect(owner, vm) {
         val observer = LifecycleEventObserver { _, event -> if (event == Lifecycle.Event.ON_RESUME) vm.resume() }
@@ -71,7 +74,7 @@ private val tabs = listOf("Team", "Timeline", "Stats")
             }
         }, navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } },
             actions = {
-                if (live != null && !running) IconButton(onClick = { launch = true }, enabled = !busy) { Icon(Icons.Default.Add, "New swarm") }
+                if (live != null && !running) IconButton(onClick = { launch = true }, enabled = !busy) { Icon(Icons.Default.Add, if (draft != null) "Review plan" else "New swarm") }
                 IconButton(onClick = onSettings) { Icon(Icons.Default.Settings, "Server") }
             })
     }) { padding ->
@@ -79,10 +82,12 @@ private val tabs = listOf("Team", "Timeline", "Stats")
             notice?.let { NoticeBanner(it) }
             when {
                 live == null && busy && configured == null -> HeaderSkeleton()
-                live == null -> HeroEmpty(configured != false, busy, onLaunch = { launch = true }, onSettings = onSettings)
+                live == null -> HeroEmpty(configured != false, busy, planning = review == PlanReview.Planning, reviewPending = draft != null,
+                    onLaunch = { launch = true }, onSettings = onSettings)
                 else -> RunBar(ui, live, running, busy, onPauseToggle = {
                     vm.interject(SwarmInterject(if (live.run.status == "PAUSED") "RESUME_ALL" else "PAUSE_ALL"))
-                }, onStop = { stopConfirm = true }, onNew = { launch = true }, onContinue = { resuming = true })
+                }, onStop = { stopConfirm = true }, onNew = { launch = true }, onContinue = { resuming = true },
+                    reviewPending = draft != null)
             }
             if (snap != null && live != null) {
                 if (ui.replayIndex == null) SwarmQuestionsBanner(live.pending, live.nodes.associate { it.id to it.name },
@@ -104,7 +109,7 @@ private val tabs = listOf("Team", "Timeline", "Stats")
             }
         }
     }
-    if (launch) SwarmLauncherSheet(agent, vm, { launch = false }) { launch = false; vm.launch(it, agent.config.apiKey) }
+    if (launch) SwarmLauncherSheet(agent, vm, { launch = false }) { spec, approved -> launch = false; vm.launch(spec, agent.config.apiKey, approved) }
     live?.run?.let { run -> if (resuming) ContinueSheet(agent, run, busy, onDismiss = { resuming = false }) {
         vm.continueRun(it, agent.config.apiKey) { resuming = false } } }
     if (stopConfirm) AlertDialog(onDismissRequest = { stopConfirm = false }, icon = { Icon(Icons.Default.Warning, null) },
@@ -113,7 +118,7 @@ private val tabs = listOf("Team", "Timeline", "Stats")
         confirmButton = { TextButton(onClick = { stopConfirm = false; vm.stop() }) { Text("Stop run", color = MaterialTheme.colorScheme.error) } },
         dismissButton = { TextButton(onClick = { stopConfirm = false }) { Text("Cancel") } })
     if (snap != null && (selected != null || edge != null)) NodeInspectorSheet(snap, ui.replayEvents, selected, edge,
-        readOnly = ui.replayIndex != null || !running, busy = busy, notice = notice, agent = agent,
+        readOnly = ui.replayIndex != null || !running, busy = busy, notice = notice,
         onAction = vm::interject, onDismiss = { selected = null; edge = null }, connected = ui.connected)
 }
 
@@ -134,7 +139,7 @@ private fun statusLabel(status: String) = when (status) {
  * Once the run has ended, the row says why in plain words and offers Continue when the server saved enough to resume it.
  */
 @Composable internal fun RunBar(ui: SwarmUiState, live: SwarmSnapshot, running: Boolean, busy: Boolean, onPauseToggle: () -> Unit,
-    onStop: () -> Unit, onNew: () -> Unit, onContinue: () -> Unit = {}) {
+    onStop: () -> Unit, onNew: () -> Unit, onContinue: () -> Unit = {}, reviewPending: Boolean = false) {
     val run = live.run
     val fraction = if (run.maxBudget > 0) (run.spent / run.maxBudget).toFloat().coerceIn(0f, 1f) else 0f
     val progress by animateFloatAsState(fraction, label = "budget")
@@ -171,7 +176,9 @@ private fun statusLabel(status: String) = when (status) {
                     }
                 } else if (run.resumable) FilledTonalButton(onClick = onContinue, enabled = !busy, modifier = Modifier.heightIn(min = 48.dp).padding(end = 4.dp)) {
                     Icon(Icons.Default.PlayArrow, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Continue")
-                } else FilledTonalButton(onClick = onNew, enabled = !busy, modifier = Modifier.heightIn(min = 48.dp).padding(end = 4.dp)) { Text("New swarm") }
+                } else FilledTonalButton(onClick = onNew, enabled = !busy, modifier = Modifier.heightIn(min = 48.dp).padding(end = 4.dp)) {
+                    Text(if (reviewPending) "Review plan" else "New swarm")
+                }
             }
             LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth().height(3.dp), drawStopIndicator = {}, gapSize = 0.dp,
                 color = when { fraction >= 1f -> MaterialTheme.colorScheme.error; fraction >= .8f -> MaterialTheme.colorScheme.tertiary
@@ -180,19 +187,27 @@ private fun statusLabel(status: String) = when (status) {
     }
 }
 
-@Composable private fun HeroEmpty(configured: Boolean, busy: Boolean, onLaunch: () -> Unit, onSettings: () -> Unit) {
+@Composable private fun HeroEmpty(configured: Boolean, busy: Boolean, planning: Boolean, reviewPending: Boolean, onLaunch: () -> Unit,
+    onSettings: () -> Unit) {
     Column(Modifier.fillMaxWidth().padding(top = 48.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.primaryContainer,
             border = BorderStroke(StudioHairlineWidth, MaterialTheme.colorScheme.primary.copy(alpha = .4f)), modifier = Modifier.size(64.dp)) {
             Box(contentAlignment = Alignment.Center) { Icon(com.example.openrouteragent.StudioSymbols.Network, null, tint = MaterialTheme.colorScheme.onPrimaryContainer) }
         }
         Text("Run a team of agents", style = MaterialTheme.typography.headlineSmall)
-        Text(if (configured) "Describe a goal. A planner proposes a team from the library; you adjust it and launch. Agents can ask you questions as they work."
-            else "Connect your swarm server first, then describe a goal and launch a team.",
+        Text(when {
+            !configured -> "Connect your swarm server first, then describe a goal and launch a team."
+            planning -> "The swarm server is writing a plan and choosing a team. Nothing runs yet."
+            reviewPending -> "A plan is waiting for your approval. Nothing runs until you approve it."
+            else -> "Describe a goal. The server writes a plan and picks a team; you review and adjust both, then approve. Agents can ask you questions as they work."
+        },
             style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = androidx.compose.ui.text.style.TextAlign.Center)
-        if (configured) Button(onClick = onLaunch, enabled = !busy, modifier = Modifier.heightIn(min = 48.dp)) {
-            Icon(Icons.Default.Add, null); Spacer(Modifier.width(8.dp)); Text("New swarm")
+        // While planning the button stays live: it reopens the launcher, where the request's real state is shown.
+        if (configured) Button(onClick = onLaunch, enabled = !busy || planning, modifier = Modifier.heightIn(min = 48.dp)) {
+            if (planning) { CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary); Spacer(Modifier.width(8.dp)); Text("Planning…") }
+            else if (reviewPending) Text("Review plan")
+            else { Icon(Icons.Default.Add, null); Spacer(Modifier.width(8.dp)); Text("New swarm") }
         } else Button(onClick = onSettings, modifier = Modifier.heightIn(min = 48.dp)) { Text("Set up server") }
     }
 }
