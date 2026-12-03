@@ -74,6 +74,12 @@
         <receiver
             android:name=".data.swarm.SwarmAnswerReceiver"
             android:exported="false" />
+        <!-- A swarm run replayed full screen: opened from the Runs library, or from Export replay on a live run. Rotating keeps the
+             replay where it was instead of reloading it. -->
+        <activity
+            android:name=".ui.swarm.ReplayActivity"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden"
+            android:exported="false" />
         <!-- Each mini app opens as its own document in recents. -->
         <activity
             android:name=".MiniAppActivity"

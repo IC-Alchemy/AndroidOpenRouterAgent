@@ -56,13 +56,18 @@ private val tabs = listOf("Team", "Timeline", "Stats")
     var edge by remember { mutableStateOf<Pair<String, String>?>(null) }
     var stopConfirm by remember { mutableStateOf(false) }
     var resuming by remember { mutableStateOf(false) }
+    // The Runs library replaces the screen; a replay opens in its own activity.
+    var showRuns by rememberSaveable { mutableStateOf(false) }
+    val context = LocalContext.current
+    fun openReplay(source: RunSource, export: Boolean = false) = context.startActivity(ReplayActivity.intent(context, source, export))
     val live = ui.snapshot
     val snap = ui.visible
     val running = live?.run?.status in setOf("RUNNING", "PAUSED")
-    BackHandler(onBack = onBack)
+    BackHandler(enabled = !showRuns, onBack = onBack)
     // Questions reach the phone as notifications, so ask for the permission once a run is live.
     com.example.openrouteragent.NotificationPermissionPrompt(running)
-    Scaffold(topBar = {
+    if (showRuns) SwarmRunsScreen(onOpen = { openReplay(it) }, onBack = { showRuns = false })
+    else Scaffold(topBar = {
         // Compact bar: the run's own status lives in the dense row below, so the toolbar stays at 56 dp.
         TopAppBar(expandedHeight = 56.dp, title = {
             Column {
@@ -76,6 +81,8 @@ private val tabs = listOf("Team", "Timeline", "Stats")
             actions = {
                 if (live != null && !running) IconButton(onClick = { launch = true }, enabled = !busy) { Icon(Icons.Default.Add, if (draft != null) "Review plan" else "New swarm") }
                 IconButton(onClick = onSettings) { Icon(Icons.Default.Settings, "Server") }
+                SwarmReplayEntries(hasRun = live != null, onRuns = { showRuns = true },
+                    onExport = { live?.let { openReplay(RunSource.Server(it.run.id), export = true) } })
             })
     }) { padding ->
         Column(Modifier.fillMaxSize().padding(padding).padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -122,14 +129,29 @@ private val tabs = listOf("Team", "Timeline", "Stats")
         onAction = vm::interject, onDismiss = { selected = null; edge = null }, connected = ui.connected)
 }
 
-@Composable private fun statusColor(status: String) = when (status) {
+/**
+ * The top-bar entries for replays: the Runs library, and an overflow menu whose "Export replay" opens the attached run (live or finished)
+ * in the viewer with Save and Share offered at once. Without an attached run there is nothing to export, so the item is off.
+ */
+@Composable internal fun SwarmReplayEntries(hasRun: Boolean, onRuns: () -> Unit, onExport: () -> Unit) {
+    var menu by remember { mutableStateOf(false) }
+    IconButton(onClick = onRuns) { Icon(HistoryIcon, "Runs") }
+    Box {
+        IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, "More options") }
+        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+            DropdownMenuItem(text = { Text("Export replay") }, enabled = hasRun, onClick = { menu = false; onExport() })
+        }
+    }
+}
+
+@Composable internal fun statusColor(status: String) = when (status) {
     "RUNNING" -> MaterialTheme.colorScheme.primary
     "PAUSED" -> MaterialTheme.colorScheme.tertiary
     "COMPLETED" -> MaterialTheme.colorScheme.secondary
     "ERROR" -> MaterialTheme.colorScheme.error
     else -> MaterialTheme.colorScheme.outline
 }
-private fun statusLabel(status: String) = when (status) {
+internal fun statusLabel(status: String) = when (status) {
     "RUNNING" -> "Running"; "PAUSED" -> "Paused"; "COMPLETED" -> "Completed"; "ERROR" -> "Failed"; "STOPPED" -> "Stopped"
     else -> status.lowercase().replaceFirstChar { it.uppercase() }
 }
