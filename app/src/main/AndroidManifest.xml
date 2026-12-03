@@ -66,6 +66,14 @@
         <receiver
             android:name=".RunActionReceiver"
             android:exported="false" />
+        <!-- Swarm runs: keeps the swarm connection alive so agents' questions reach the phone in the background. -->
+        <service
+            android:name=".data.swarm.SwarmRunService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+        <receiver
+            android:name=".data.swarm.SwarmAnswerReceiver"
+            android:exported="false" />
         <!-- Each mini app opens as its own document in recents. -->
         <activity
             android:name=".MiniAppActivity"

@@ -10,9 +10,13 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 
-internal class SwarmApiClient(private val server: SwarmServer, client: OkHttpClient = OkHttpClient()) {
+/** A non-2xx reply from the swarm server; 409 means the run is no longer active. */
+internal class SwarmHttpException(val code: Int) : IOException("Swarm server HTTP $code")
+
+internal class SwarmApiClient(private val server: SwarmServer, client: OkHttpClient = OkHttpClient(),
+    allowHttpForTests: Boolean = false) {
     private val base = server.baseUrl.trim().toHttpUrl().also {
-        require(it.isHttps && it.username.isEmpty() && it.password.isEmpty() && it.query == null && it.fragment == null) { "Use an HTTPS server URL without credentials or query parameters." }
+        require((it.isHttps || allowHttpForTests) && it.username.isEmpty() && it.password.isEmpty() && it.query == null && it.fragment == null) { "Use an HTTPS server URL without credentials or query parameters." }
     }
     // Never follow redirects with the user's credentials, and never install a logging interceptor.
     internal val http = client.newBuilder().followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(false)
@@ -28,7 +32,7 @@ internal class SwarmApiClient(private val server: SwarmServer, client: OkHttpCli
     private fun body(value: String) = value.toRequestBody("application/json".toMediaType())
     private suspend inline fun <reified T> execute(request: Request): T = withContext(Dispatchers.IO) {
         http.newCall(request).execute().use { response ->
-            if (!response.isSuccessful) throw IOException("Swarm server HTTP ${response.code}")
+            if (!response.isSuccessful) throw SwarmHttpException(response.code)
             swarmJson.decodeFromString<T>(response.body.string())
         }
     }
@@ -50,7 +54,7 @@ internal class SwarmApiClient(private val server: SwarmServer, client: OkHttpCli
         request("v1","swarms","plan").header("X-OpenRouter-Key", key).post(body(swarmJson.encodeToString(plan))).build()
     suspend fun snapshot(id: String): SwarmSnapshot = execute(request("v1","swarms",id,"snapshot").build())
     private suspend fun command(request: Request) = withContext(Dispatchers.IO) {
-        http.newCall(request).execute().use { if (!it.isSuccessful) throw IOException("Swarm server HTTP ${it.code}") }
+        http.newCall(request).execute().use { if (!it.isSuccessful) throw SwarmHttpException(it.code) }
     }
     suspend fun interject(id: String, action: SwarmInterject) = command(request("v1","swarms",id,"interject").post(body(swarmJson.encodeToString(action))).build())
     suspend fun stop(id: String) = command(request("v1","swarms",id,"stop").post(body("{}")).build())

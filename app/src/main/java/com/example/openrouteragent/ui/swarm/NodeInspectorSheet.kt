@@ -15,7 +15,7 @@ import com.example.openrouteragent.data.swarm.*
 @Composable internal fun NodeInspectorSheet(snapshot: SwarmSnapshot, events: List<SwarmEvent>, nodeId: String?,
     edge: Pair<String,String>?, readOnly: Boolean, agent: AgentViewModel, onAction: (SwarmInterject) -> Unit, onDismiss: () -> Unit) {
     val node = snapshot.nodes.find { it.id == nodeId }
-    val human = snapshot.pending.find { it.nodeId == nodeId }
+    val human = sortQuestions(snapshot.pending.filter { it.nodeId == nodeId }).firstOrNull()
     var tab by remember(nodeId,edge) { mutableIntStateOf(if (edge == null) 0 else 1) }
     var message by remember(nodeId) { mutableStateOf("") }
     var pickModel by remember { mutableStateOf(false) }
@@ -46,7 +46,10 @@ import com.example.openrouteragent.data.swarm.*
             }
             if (node != null && !readOnly) {
                 if (human != null) {
+                    SwarmPill(urgencyLabel(human), urgencyColor(human), dot = true)
                     Text(human.question,color = nodeColor(NodeState.WAITING_HUMAN))
+                    human.assumption?.let { Text("If no answer: $it") }
+                    rememberCountdown(human.expiresAt.takeIf { !human.expired })?.let { Text("Goes ahead in $it") }
                     Row(Modifier.fillMaxWidth()) {
                         human.options.take(3).forEach { option ->
                             TextButton(onClick = { onAction(SwarmInterject("ANSWER_HUMAN_INPUT",node.id,option,human.requestId)) },

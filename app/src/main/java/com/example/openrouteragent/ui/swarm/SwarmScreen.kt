@@ -47,6 +47,8 @@ internal fun nodeColor(state: NodeState) = when (state) {
     val snap = ui.visible
     val running = live?.run?.status in setOf("RUNNING","PAUSED")
     BackHandler(onBack = onBack)
+    // Questions reach the phone as notifications, so ask for the permission once a run is live.
+    com.example.openrouteragent.NotificationPermissionPrompt(running)
     MaterialTheme(colorScheme = darkColorScheme(background = Color(0xFF080C12), surface = Color(0xFF111923),
         primary = Color(0xFF54D7E8), onSurface = Color(0xFFE1EAF4))) {
         Surface(Modifier.fillMaxSize()) {
@@ -88,6 +90,8 @@ internal fun nodeColor(state: NodeState) = when (state) {
                             FilterChip(tab == i, { tab = i }, label = { Text(name) }, modifier = Modifier.weight(1f))
                         }
                     }
+                    if (ui.replayIndex == null) SwarmQuestionsBanner(live?.pending.orEmpty(), live?.nodes.orEmpty().associate { it.id to it.name },
+                        onOpen = { selected = it; edge = null })
                     if (ui.replayIndex != null) Text("REPLAY · event ${snap.lastEventId}", color = Color(0xFFF0B65A))
                     Box(Modifier.weight(1f).fillMaxWidth()) {
                         when (tab) {

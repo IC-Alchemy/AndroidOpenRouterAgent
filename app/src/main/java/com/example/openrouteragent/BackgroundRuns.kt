@@ -41,6 +41,9 @@ class AgentApplication : Application(), ViewModelStoreOwner {
         // Saves the error behind an unexpected close, so the next launch can show it.
         CrashLog.install(this)
         RunNotifications.createChannels(this)
+        com.example.openrouteragent.data.swarm.SwarmNotifications.createChannels(this)
+        // Mirrors a live swarm into a foreground service and question notifications, whatever screen is open.
+        com.example.openrouteragent.data.swarm.SwarmSession.watch(this)
         // A new process has no run, so an ongoing notice left behind by a killed process is stale.
         RunNotifications.cancelOngoing(this)
         registerActivityLifecycleCallbacks(AppVisibility.tracker)

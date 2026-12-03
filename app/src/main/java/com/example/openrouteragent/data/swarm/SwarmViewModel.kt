@@ -17,14 +17,13 @@ internal sealed interface Proposal {
 
 internal class SwarmViewModel(application: Application) : AndroidViewModel(application) {
     private val storage = AgentStorage(application)
-    private val repository = SwarmRepository(viewModelScope)
-    val state = repository.state
+    // The connection is app-scoped (SwarmSession), so it keeps running, and notifying, after this screen closes.
+    private val repository get() = SwarmSession.repository
+    val state = SwarmSession.repository.state
     private val _notice = MutableStateFlow<String?>(null)
     val notice = _notice.asStateFlow()
     private val _busy = MutableStateFlow(false)
     val busy = _busy.asStateFlow()
-    private var attachedId: String? = null
-    private var attachedServer: SwarmServer? = null
 
     private val _library = MutableStateFlow<SwarmLibrary?>(null)
     val library = _library.asStateFlow()
@@ -45,12 +44,8 @@ internal class SwarmViewModel(application: Application) : AndroidViewModel(appli
         work {
             val (server,id) = withContext(Dispatchers.IO) { storage.loadSwarmServer() to storage.swarmRunId() }
             if (id != null && server.baseUrl.isNotBlank() && server.secret.isNotBlank()) {
-                val preserve = attachedId == id && attachedServer == server
-                repository.attach(SwarmApiClient(server), id, preserve)
-                attachedId = id; attachedServer = server
-            } else if (attachedId != null) {
-                repository.disconnect(); attachedId = null; attachedServer = null
-            }
+                SwarmSession.attach(SwarmSession.client(server), server, id)
+            } else if (SwarmSession.attachedId != null) SwarmSession.detach()
         }
     }
 
@@ -60,7 +55,7 @@ internal class SwarmViewModel(application: Application) : AndroidViewModel(appli
         viewModelScope.launch {
             try {
                 val server = withContext(Dispatchers.IO) { storage.loadSwarmServer() }
-                _library.value = SwarmApiClient(server).library()
+                _library.value = SwarmSession.client(server).library()
             } catch (e: CancellationException) { throw e } catch (_: Exception) { }
         }
     }
@@ -72,7 +67,7 @@ internal class SwarmViewModel(application: Application) : AndroidViewModel(appli
         proposing = viewModelScope.launch {
             try {
                 val server = withContext(Dispatchers.IO) { storage.loadSwarmServer() }
-                val client = SwarmApiClient(server)
+                val client = SwarmSession.client(server)
                 val library = _library.value ?: client.library().also { _library.value = it }
                 val plan = client.plan(PlanRequest(goal.trim(), planner), key)
                 _proposal.value = Proposal.Ready(TeamDraft.fromPlan(plan, library, model), plan.costUsd)
@@ -96,16 +91,15 @@ internal class SwarmViewModel(application: Application) : AndroidViewModel(appli
     }
 
     fun launch(spec: SwarmLaunch, key: String) = work {
-        require(state.value.snapshot?.run?.status !in setOf("RUNNING","PAUSED") || attachedId == null)
+        require(state.value.snapshot?.run?.status !in setOf("RUNNING","PAUSED") || SwarmSession.attachedId == null)
         val server = withContext(Dispatchers.IO) { storage.loadSwarmServer() }
-        val client = SwarmApiClient(server)
+        val client = SwarmSession.client(server)
         val run = try { client.launch(spec, key) } catch (e: CancellationException) { throw e }
         catch (_: Exception) {
             _notice.value = "Launch was not confirmed. Check server runs before retrying to avoid a duplicate paid run."
             return@work
         }
-        attachedId = run.id; attachedServer = server
-        repository.attach(client, run.id)
+        SwarmSession.attach(client, server, run.id)
         withContext(Dispatchers.IO) { storage.saveSwarmRunId(run.id) }
         _proposal.value = Proposal.Idle
     }
