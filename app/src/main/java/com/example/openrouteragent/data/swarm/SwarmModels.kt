@@ -1,5 +1,7 @@
 package com.example.openrouteragent.data.swarm
 
+import kotlinx.serialization.EncodeDefault
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.*
 
@@ -22,10 +24,69 @@ internal val swarmJson = Json { ignoreUnknownKeys = true; encodeDefaults = true 
     val messages: List<AgentMessage> = emptyList(), val blackboard: List<BlackboardItem> = emptyList(),
     val outputs: Map<String, String> = emptyMap(), val pending: List<HumanInput> = emptyList(),
     val lastEventId: Long = 0, val events: List<SwarmEvent> = emptyList())
+// The plan-review fields (role, description, isNew, proposalId, originalPrompt) are left out of the JSON
+// when unset, so a direct launch sends exactly the same body as before plan review existed.
+@OptIn(ExperimentalSerializationApi::class)
 @Serializable data class SwarmAgentSpec(val id: String, val name: String, val model: String,
     val kind: NodeKind = NodeKind.LOCAL_AGENT, val entrypoint: Boolean = false, val instructions: String = "",
-    val tools: List<JsonObject> = emptyList(), val enableAdvisor: Boolean = false)
-@Serializable data class SwarmLaunch(val goal: String, val maxBudget: Double = .5, val maxTurns: Int = 12, val agents: List<SwarmAgentSpec>)
+    val tools: List<JsonObject> = emptyList(), val enableAdvisor: Boolean = false,
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val role: String? = null,
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val description: String? = null,
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val isNew: Boolean? = null)
+@OptIn(ExperimentalSerializationApi::class)
+@Serializable data class SwarmLaunch(val goal: String, val maxBudget: Double = .5, val maxTurns: Int = 12, val agents: List<SwarmAgentSpec>,
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val proposalId: String? = null,
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val originalPrompt: String? = null)
+
+/** Body of POST /v1/swarms/proposals. See docs/swarm-plan-review.md. */
+@Serializable data class SwarmProposalRequest(val prompt: String, val maxBudget: Double = .5, val maxTurns: Int = 12,
+    val defaultModel: String = "")
+/** One agent the server suggests: an existing agent it picked (isNew = false) or one it made for this prompt. */
+@Serializable data class ProposedAgent(val id: String = "", val name: String = id, val role: String = "",
+    val description: String = "", val isNew: Boolean = false, val model: String = "", val instructions: String = "",
+    val entrypoint: Boolean = false, val tools: List<JsonObject> = emptyList(), val enableAdvisor: Boolean = false)
+/** Response of POST /v1/swarms/proposals: the improved plan and the proposed team, shown to the user once. */
+@Serializable data class SwarmProposal(val proposalId: String? = null, val originalPrompt: String = "",
+    val improvedPlan: String = "", val agents: List<ProposedAgent> = emptyList())
+/** A proposal plus the request that produced it, kept so the review survives the sheet being closed. */
+data class SwarmDraft(val request: SwarmProposalRequest, val proposal: SwarmProposal)
+
+private val unsafeId = Regex("[^a-z0-9_-]+")
+internal fun agentIdFor(name: String): String = name.trim().lowercase().replace(unsafeId, "_").trim('_').take(40).ifBlank { "agent" }
+
+/**
+ * Turns what the user approved into the launch request. The approved plan becomes the run's goal and the
+ * approved agents become the team, in order. Exactly one agent is the entrypoint (the first flagged one,
+ * else the first agent), ids are unique, and a blank model falls back to [defaultModel].
+ */
+internal fun SwarmProposal.toLaunch(plan: String, team: List<ProposedAgent>, maxBudget: Double, maxTurns: Int,
+    defaultModel: String): SwarmLaunch {
+    require(plan.isNotBlank()) { "The plan is empty." }
+    require(team.isNotEmpty()) { "Add at least one agent." }
+    require(maxBudget.isFinite() && maxBudget > 0 && maxTurns > 0) { "Set a budget and turn limit." }
+    val entry = team.indexOfFirst { it.entrypoint }.coerceAtLeast(0)
+    val used = mutableSetOf<String>()
+    val specs = team.mapIndexed { i, agent ->
+        val model = agent.model.trim().ifBlank { defaultModel.trim() }
+        require(model.isNotBlank()) { "Choose a model for ${agent.name.ifBlank { "every agent" }}." }
+        val base = agent.id.trim().ifBlank { agentIdFor(agent.name) }
+        var id = base
+        var n = 2
+        while (!used.add(id)) id = "$base-${n++}"
+        val name = agent.name.trim().ifBlank { id }
+        val role = agent.role.trim()
+        val description = agent.description.trim()
+        val instructions = agent.instructions.trim().ifBlank {
+            listOf(if (role.isNotEmpty()) "You are $name, the $role." else "You are $name.", description)
+                .filter { it.isNotEmpty() }.joinToString(" ")
+        }
+        SwarmAgentSpec(id, name, model, entrypoint = i == entry, instructions = instructions, tools = agent.tools,
+            enableAdvisor = agent.enableAdvisor, role = role.ifEmpty { null }, description = description.ifEmpty { null },
+            isNew = agent.isNew)
+    }
+    return SwarmLaunch(plan.trim(), maxBudget, maxTurns, specs, proposalId = proposalId?.takeIf { it.isNotBlank() },
+        originalPrompt = originalPrompt.trim().ifEmpty { null })
+}
 @Serializable data class SwarmInterject(val action: String, val nodeId: String? = null, val text: String? = null,
     val requestId: String? = null, val model: String? = null)
 @Serializable data class SwarmHealth(val status: String = "ok", val activeRuns: Int = 0)

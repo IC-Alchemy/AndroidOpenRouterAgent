@@ -32,6 +32,7 @@ internal fun nodeColor(state: NodeState) = when (state) {
     val ui by vm.state.collectAsState()
     val busy by vm.busy.collectAsState()
     val notice by vm.notice.collectAsState()
+    val draft by vm.draft.collectAsState()
     val owner = LocalContext.current as? LifecycleOwner
     DisposableEffect(owner, vm) {
         val observer = LifecycleEventObserver { _, event -> if (event == Lifecycle.Event.ON_RESUME) vm.resume() }
@@ -76,11 +77,11 @@ internal fun nodeColor(state: NodeState) = when (state) {
                             vm.interject(SwarmInterject(if (run.status == "PAUSED") "RESUME_ALL" else "PAUSE_ALL"))
                         }) { Text(if (run.status == "PAUSED") "Resume" else "Pause all") }
                         TextButton(enabled = running && !busy, onClick = { stopConfirm = true }) { Text("Emergency stop", color = MaterialTheme.colorScheme.error) }
-                        TextButton(enabled = !running && !busy, onClick = { launch = true }) { Text("New") }
+                        TextButton(enabled = !running && !busy, onClick = { launch = true }) { Text(if (draft != null) "Review plan" else "New") }
                     }
                 } else {
-                    Button(enabled = !busy, onClick = { launch = true }) { Text("Launch swarm") }
-                    Text("Configure your server, then launch a test team.")
+                    Button(enabled = !busy, onClick = { launch = true }) { Text(if (draft != null) "Review plan" else "Launch swarm") }
+                    Text(if (draft != null) "A plan is waiting for your approval." else "Configure your server, then launch a test team.")
                 }
                 (notice ?: ui.error)?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 if (snap != null) {
@@ -100,8 +101,9 @@ internal fun nodeColor(state: NodeState) = when (state) {
                 }
             }
         }
-        if (launch) SwarmLauncherSheet(agent, { launch = false }) {
-            launch = false; vm.launch(it, agent.config.apiKey)
+        if (launch) SwarmLauncherSheet(agent, busy, notice, draft, onDismiss = { launch = false },
+            onPropose = { vm.propose(it, agent.config.apiKey) }, onDiscardDraft = vm::discardDraft) { spec, approved ->
+            launch = false; vm.launch(spec, agent.config.apiKey, approved)
         }
         if (stopConfirm) AlertDialog(onDismissRequest = { stopConfirm = false }, title = { Text("Stop the entire swarm?") },
             text = { Text("Requests cancellation on the server. Already incurred costs remain.") },

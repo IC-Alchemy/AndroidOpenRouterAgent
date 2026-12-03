@@ -1,0 +1,78 @@
+package com.example.openrouteragent
+
+import com.example.openrouteragent.data.swarm.*
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.*
+import okio.Buffer
+import org.junit.Assert.*
+import org.junit.Test
+
+class SwarmPlanReviewTest {
+    private val proposal = SwarmProposal("p-1", "make me an app", "1. Research. 2. Build. 3. Review.", listOf(
+        ProposedAgent("lead", "Lead", "Coordinator", "Splits the work", isNew = false, model = "a/model", entrypoint = true),
+        ProposedAgent("ux_writer", "UX Writer", "Copy", "Writes the screen text", isNew = true)))
+
+    @Test fun proposeSendsKeyAndSecretToProposalsPath() {
+        val api = SwarmApiClient(SwarmServer("https://example.com/swarm", "test-secret"))
+        val request = api.proposeRequest(SwarmProposalRequest("make me an app", .5, 12, "a/model"), "test-router-key")
+        assertEquals("/swarm/v1/swarms/proposals", request.url.encodedPath)
+        assertEquals("POST", request.method)
+        assertEquals("test-router-key", request.header("X-OpenRouter-Key"))
+        assertEquals("test-secret", request.header("X-Swarm-Dev-Secret"))
+        val body = Buffer().also { requireNotNull(request.body).writeTo(it) }.readUtf8()
+        val json = Json.parseToJsonElement(body).jsonObject
+        assertEquals("make me an app", json["prompt"]?.jsonPrimitive?.content)
+        assertEquals("a/model", json["defaultModel"]?.jsonPrimitive?.content)
+        assertFalse(api.planningHttp.followRedirects)
+    }
+
+    @Test fun decodesProposalWithUnknownAndMissingFields() {
+        val decoded = swarmJson.decodeFromString<SwarmProposal>("""
+            {"proposalId":"p-9","originalPrompt":"x","improvedPlan":"y","extra":1,
+             "agents":[{"id":"a","name":"A","role":"r","description":"d","isNew":true,"score":0.9},{"id":"b"}]}
+        """.trimIndent())
+        assertEquals("p-9", decoded.proposalId)
+        assertTrue(decoded.agents[0].isNew)
+        assertEquals("b", decoded.agents[1].name)
+        assertFalse(decoded.agents[1].isNew)
+    }
+
+    @Test fun approvedPlanAndTeamBecomeTheLaunch() {
+        val launch = proposal.toLaunch(" Edited plan ", proposal.agents, .75, 8, "default/model")
+        assertEquals("Edited plan", launch.goal)
+        assertEquals(.75, launch.maxBudget, 0.0)
+        assertEquals(8, launch.maxTurns)
+        assertEquals("p-1", launch.proposalId)
+        assertEquals("make me an app", launch.originalPrompt)
+        assertEquals(listOf("lead", "ux_writer"), launch.agents.map { it.id })
+        assertEquals(listOf("a/model", "default/model"), launch.agents.map { it.model })
+        assertEquals(listOf(true, false), launch.agents.map { it.entrypoint })
+        assertEquals(true, launch.agents[1].isNew)
+        assertEquals("You are UX Writer, the Copy. Writes the screen text", launch.agents[1].instructions)
+    }
+
+    @Test fun exactlyOneLeadAndUniqueIds() {
+        val team = listOf(ProposedAgent("", "Helper", isNew = true), ProposedAgent("", "Helper", isNew = true, entrypoint = true),
+            ProposedAgent("x", "X", entrypoint = true))
+        val launch = proposal.toLaunch("plan", team, .5, 12, "m")
+        assertEquals(listOf("helper", "helper-2", "x"), launch.agents.map { it.id })
+        assertEquals(listOf(false, true, false), launch.agents.map { it.entrypoint })
+        val noLead = proposal.toLaunch("plan", team.map { it.copy(entrypoint = false) }, .5, 12, "m")
+        assertEquals(listOf(true, false, false), noLead.agents.map { it.entrypoint })
+    }
+
+    @Test fun refusesWhatCannotRun() {
+        assertThrows(IllegalArgumentException::class.java) { proposal.toLaunch(" ", proposal.agents, .5, 12, "m") }
+        assertThrows(IllegalArgumentException::class.java) { proposal.toLaunch("plan", emptyList(), .5, 12, "m") }
+        assertThrows(IllegalArgumentException::class.java) { proposal.toLaunch("plan", listOf(ProposedAgent("a", "A")), .5, 12, "") }
+        assertThrows(IllegalArgumentException::class.java) { proposal.toLaunch("plan", proposal.agents, 0.0, 12, "m") }
+    }
+
+    @Test fun directLaunchBodyIsUnchanged() {
+        val body = swarmJson.encodeToString(SwarmLaunch("goal", agents = listOf(SwarmAgentSpec("lead", "Lead", "m", entrypoint = true))))
+        val json = Json.parseToJsonElement(body).jsonObject
+        assertEquals(setOf("goal", "maxBudget", "maxTurns", "agents"), json.keys)
+        assertEquals(setOf("id", "name", "model", "kind", "entrypoint", "instructions", "tools", "enableAdvisor"),
+            json["agents"]!!.jsonArray[0].jsonObject.keys)
+    }
+}

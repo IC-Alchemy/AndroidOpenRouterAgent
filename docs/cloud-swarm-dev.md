@@ -1,8 +1,8 @@
 # Cloud Swarm (development build)
 
-Open Settings → Swarm (Dev), enter your trusted HTTPS VPS base URL and dev secret, test the connection, and select Save swarm. In Tools & apps, open Cloud swarm and launch the Research + Code + Review Team preset. Select OpenRouter models for the three peers and research worker.
+Open Settings → Swarm (Dev), enter your trusted HTTPS VPS base URL and dev secret, test the connection, and select Save swarm. In Tools & apps, open Cloud swarm. **Plan and review team** sends your prompt to the server, which returns an improved plan and a proposed team for you to approve or edit before anything runs (contract: [swarm-plan-review.md](swarm-plan-review.md)). **Fixed team, no review** launches the Research + Code + Review Team preset directly. Select OpenRouter models for the three peers and research worker.
 
-The Android client sends X-OpenRouter-Key only on POST /v1/swarms; the dev secret is scoped to swarm requests and encrypted with the existing Android Keystore. Redirects are disabled. No Firebase, billing, or sign-in changes.
+The Android client sends X-OpenRouter-Key only on POST /v1/swarms and POST /v1/swarms/proposals; the dev secret is scoped to swarm requests and encrypted with the existing Android Keystore. Redirects are disabled. No Firebase, billing, or sign-in changes.
 
 ## VPS contract (Cloud Swarm server 0.2 compatibility build)
 The standalone server accepts the Android launch and control DTOs and provides camelCase fields alongside the original v1 fields. Live deployment still needs verification.
