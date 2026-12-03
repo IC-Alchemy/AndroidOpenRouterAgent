@@ -873,7 +873,7 @@ private fun speechIntent() = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
 
 /** Asks once, when the first run starts, so background progress and replies can be shown. */
 @Composable
-private fun NotificationPermissionPrompt(running: Boolean) {
+internal fun NotificationPermissionPrompt(running: Boolean) {
     if (android.os.Build.VERSION.SDK_INT < 33) return
     val context = LocalContext.current
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }

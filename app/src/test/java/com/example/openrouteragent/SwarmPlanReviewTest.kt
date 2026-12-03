@@ -92,11 +92,26 @@ class SwarmPlanReviewTest {
         assertEquals("Two agents are named tester. Rename one.", clash.exceptionOrNull()?.message)
     }
 
-    @Test fun directLaunchBodyIsUnchanged() {
+    @Test fun directLaunchCarriesNoPlanReviewFields() {
         val body = swarmJson.encodeToString(SwarmLaunch("goal", agents = listOf(SwarmAgentSpec("lead", "Lead", "m", entrypoint = true))))
         val json = Json.parseToJsonElement(body).jsonObject
-        assertEquals(setOf("goal", "maxBudget", "maxTurns", "agents"), json.keys)
+        // Besides the run settings this app always sends (hiring, question wait, backup), a launch that skipped plan review
+        // has exactly the fields it had before plan review existed: no proposalId, originalPrompt, role, description, isNew or catalogId.
+        assertEquals(setOf("goal", "maxBudget", "maxTurns", "agents", "hiring", "questionWaitMinutes", "backupModel"), json.keys)
         assertEquals(setOf("id", "name", "model", "kind", "entrypoint", "instructions", "tools", "enableAdvisor"),
             json["agents"]!!.jsonArray[0].jsonObject.keys)
+    }
+
+    @Test fun approvedLaunchCarriesTheRunSettingsAndTheReviewFields() {
+        val launch = proposal.toLaunch("plan", proposal.agents, .75, 8, "default/model", Hiring.INVENT, 20, "b/backup")
+        assertEquals(listOf(Hiring.INVENT, 20, "b/backup"), listOf(launch.hiring, launch.questionWaitMinutes, launch.backupModel))
+        val json = Json.parseToJsonElement(swarmJson.encodeToString(launch)).jsonObject
+        assertEquals("p-1", json["proposalId"]?.jsonPrimitive?.content)
+        assertEquals("make me an app", json["originalPrompt"]?.jsonPrimitive?.content)
+        assertEquals("INVENT", json["hiring"]?.jsonPrimitive?.content)
+        val agent = json["agents"]!!.jsonArray[1].jsonObject
+        assertEquals(true, agent["isNew"]?.jsonPrimitive?.boolean)
+        assertEquals("Copy", agent["role"]?.jsonPrimitive?.content)
+        assertEquals("Writes the screen text", agent["description"]?.jsonPrimitive?.content)
     }
 }

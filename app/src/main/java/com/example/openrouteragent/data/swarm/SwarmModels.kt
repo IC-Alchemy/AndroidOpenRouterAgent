@@ -3,29 +3,62 @@ package com.example.openrouteragent.data.swarm
 import kotlinx.serialization.EncodeDefault
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.KSerializer
+import kotlinx.serialization.descriptors.PrimitiveKind
+import kotlinx.serialization.descriptors.PrimitiveSerialDescriptor
+import kotlinx.serialization.encoding.Decoder
+import kotlinx.serialization.encoding.Encoder
 import kotlinx.serialization.json.*
 
 internal val swarmJson = Json { ignoreUnknownKeys = true; encodeDefaults = true }
-@Serializable enum class NodeKind { LOCAL_AGENT, OR_SUBAGENT, OR_ADVISOR }
-@Serializable enum class NodeState { IDLE, THINKING, TOOL_CALL, SUSPENDED, WAITING_PEER, WAITING_HUMAN, PAUSED, DONE, ERROR }
-@Serializable enum class EventType { SPAWN, STATE_CHANGE, MSG_SENT, TOOL_START, TOOL_END, SUBAGENT_SUSPEND, SUBAGENT_RESUME, TOKEN_DELTA, COST_TICK, BLACKBOARD_UPDATE, HUMAN_INPUT_REQUIRED, RUN_COMPLETE, RUN_ERROR }
+/**
+ * Decodes an enum by name and maps names this build doesn't know to [fallback], so a newer server can add event types,
+ * states or kinds without breaking an older app.
+ */
+internal open class TolerantEnumSerializer<E : Enum<E>>(name: String, private val values: Array<E>, private val fallback: E) : KSerializer<E> {
+    override val descriptor = PrimitiveSerialDescriptor(name, PrimitiveKind.STRING)
+    override fun serialize(encoder: Encoder, value: E) = encoder.encodeString(value.name)
+    override fun deserialize(decoder: Decoder): E { val raw = decoder.decodeString(); return values.firstOrNull { it.name == raw } ?: fallback }
+}
+internal object NodeKindSerializer : TolerantEnumSerializer<NodeKind>("NodeKind", NodeKind.entries.toTypedArray(), NodeKind.LOCAL_AGENT)
+internal object NodeStateSerializer : TolerantEnumSerializer<NodeState>("NodeState", NodeState.entries.toTypedArray(), NodeState.IDLE)
+internal object EventTypeSerializer : TolerantEnumSerializer<EventType>("EventType", EventType.entries.toTypedArray(), EventType.UNKNOWN)
+@Serializable(NodeKindSerializer::class) enum class NodeKind { LOCAL_AGENT, OR_SUBAGENT, OR_ADVISOR }
+@Serializable(NodeStateSerializer::class) enum class NodeState { IDLE, THINKING, TOOL_CALL, SUSPENDED, WAITING_PEER, WAITING_HUMAN, PAUSED, DONE, ERROR }
+/** [UNKNOWN] stands for any event type a newer server sends; the reducer skips it. */
+@Serializable(EventTypeSerializer::class) enum class EventType { SPAWN, STATE_CHANGE, MSG_SENT, TOOL_START, TOOL_END, SUBAGENT_SUSPEND, SUBAGENT_RESUME, TOKEN_DELTA, COST_TICK, BLACKBOARD_UPDATE, HUMAN_INPUT_REQUIRED, HUMAN_INPUT_EXPIRED, HUMAN_INPUT_ANSWERED, RETRYING, MODEL_FALLBACK, RUN_RESUMED, RUN_COMPLETE, RUN_ERROR, UNKNOWN }
+/** A provider error the server is waiting out for this agent: the next attempt is at [retryAt] (server clock, epoch ms). */
+@Serializable data class RetryInfo(val attempt: Int, val waitMs: Long, val status: Int? = null, val retryAt: Long = 0)
 @Serializable data class SwarmNode(val id: String, val name: String = id, val kind: NodeKind = NodeKind.LOCAL_AGENT,
     val parentId: String? = null, val model: String = "", val state: NodeState = NodeState.IDLE,
     val contextUtilization: Double? = null, val costUsd: Double = 0.0, val promptTokens: Long = 0,
-    val completionTokens: Long = 0, val unreadCount: Int = 0)
+    val completionTokens: Long = 0, val unreadCount: Int = 0,
+    /** Set while the server waits out a provider error for this agent. */
+    val retry: RetryInfo? = null,
+    /** The backup model that answered this agent's last turn, when it wasn't its own model. */
+    val answeredBy: String? = null)
 @Serializable data class AgentMessage(val from: String, val to: String, val subject: String = "", val text: String = "", val timestamp: Long = 0)
-@Serializable data class BlackboardItem(val id: String, val kind: String = "TASK", val title: String = id, val content: String = "")
-@Serializable data class HumanInput(val nodeId: String, val question: String, val options: List<String> = emptyList(), val requestId: String? = null)
+@Serializable data class BlackboardItem(val id: String, val kind: String = "TASK", val title: String = id, val content: String = "",
+    val status: String? = null, val version: Int = 1, val ownerNodeId: String? = null, val updatedAt: Long = 0)
+/** A question from an agent. [urgency] is "fyi", "important" or "critical"; [expiresAt] is epoch ms (important only). */
+@Serializable data class HumanInput(val nodeId: String, val question: String, val options: List<String> = emptyList(), val requestId: String? = null,
+    val urgency: String = "important", val assumption: String? = null, val expiresAt: Long? = null, val expired: Boolean = false)
 @Serializable data class SwarmRun(val id: String, val status: String = "RUNNING", val goal: String = "", val maxBudget: Double = .5,
-    val spent: Double = 0.0, val totalTokens: Long = 0, val activeCoroutines: Int? = null)
+    val spent: Double = 0.0, val totalTokens: Long = 0, val activeCoroutines: Int? = null, val maxTurns: Int = 12,
+    /** Why the run ended (server code, e.g. upstream_http_429); null while it runs. */
+    val reason: String? = null,
+    /** Whether the server saved enough to continue this run. */
+    val resumable: Boolean = false,
+    /** The run's backup model (null: none). */
+    val backupModel: String? = null)
 @Serializable data class SwarmEvent(val eventId: Long, val eventType: EventType, val timestamp: Long = 0,
     val nodeId: String? = null, val payload: JsonObject = buildJsonObject {})
 @Serializable data class SwarmSnapshot(val run: SwarmRun, val nodes: List<SwarmNode> = emptyList(),
     val messages: List<AgentMessage> = emptyList(), val blackboard: List<BlackboardItem> = emptyList(),
     val outputs: Map<String, String> = emptyMap(), val pending: List<HumanInput> = emptyList(),
     val lastEventId: Long = 0, val events: List<SwarmEvent> = emptyList())
-// The plan-review fields (role, description, isNew, proposalId, originalPrompt) are left out of the JSON
-// when unset, so a direct launch sends exactly the same body as before plan review existed.
+// The plan-review fields (role, description, isNew, catalogId, and the launch's proposalId and originalPrompt) are left out
+// of the JSON when unset, so a launch that didn't come from plan review carries none of them.
 @OptIn(ExperimentalSerializationApi::class)
 @Serializable data class SwarmAgentSpec(val id: String, val name: String, val model: String,
     val kind: NodeKind = NodeKind.LOCAL_AGENT, val entrypoint: Boolean = false, val instructions: String = "",
@@ -35,10 +68,26 @@ internal val swarmJson = Json { ignoreUnknownKeys = true; encodeDefaults = true 
     @EncodeDefault(EncodeDefault.Mode.NEVER) val isNew: Boolean? = null,
     /** A library agent the server picked; the server uses its own prompt and adds [instructions] as extra direction. */
     @EncodeDefault(EncodeDefault.Mode.NEVER) val catalogId: String? = null)
+@Serializable enum class Hiring { OFF, CATALOG, INVENT }
+/**
+ * The run's goal, team and limits. [hiring], [questionWaitMinutes] and [backupModel] are run settings of this app.
+ * [proposalId] and [originalPrompt] are only set by an approved plan review and are left out of the JSON otherwise.
+ */
 @OptIn(ExperimentalSerializationApi::class)
 @Serializable data class SwarmLaunch(val goal: String, val maxBudget: Double = .5, val maxTurns: Int = 12, val agents: List<SwarmAgentSpec>,
+    val hiring: Hiring = Hiring.OFF, val questionWaitMinutes: Int = 10, val backupModel: String? = null,
     @EncodeDefault(EncodeDefault.Mode.NEVER) val proposalId: String? = null,
     @EncodeDefault(EncodeDefault.Mode.NEVER) val originalPrompt: String? = null)
+/** Continue an ended run: raise limits, change the backup model, or leave the lead a note. Null fields keep the run's values. */
+@Serializable data class ContinueRequest(val maxBudget: Double? = null, val maxTurns: Int? = null, val backupModel: String? = null, val message: String? = null)
+/** The server's agent library (prompts stay on the server). [kind] is "local" or "worker". */
+@Serializable data class LibraryAgent(val id: String, val name: String, val group: String, val kind: String, val summary: String, val suggestedRole: String)
+@Serializable data class SwarmLibrary(val version: String, val agents: List<LibraryAgent>)
+/** [kind] is "decision" (OpenRouter Decisions model) or "chat". */
+@Serializable data class PlannerChoice(val kind: String, val model: String)
+@Serializable data class PlanRequest(val goal: String, val planner: PlannerChoice)
+@Serializable data class PlanPick(val id: String, val why: String = "", val attachTo: String? = null)
+@Serializable data class TeamPlan(val lead: PlanPick, val members: List<PlanPick> = emptyList(), val workers: List<PlanPick> = emptyList(), val costUsd: Double = 0.0)
 
 /** Body of POST /v1/swarms/proposals. See docs/swarm-plan-review.md. */
 @Serializable data class SwarmProposalRequest(val prompt: String, val maxBudget: Double = .5, val maxTurns: Int = 12,
@@ -58,6 +107,15 @@ private val unsafeId = Regex("[^a-z0-9_-]+")
 internal fun agentIdFor(name: String): String = name.trim().lowercase().replace(unsafeId, "_").trim('_').take(40).ifBlank { "agent" }
 /** The swarm server's rule for agent names. */
 private val agentName = Regex("[A-Za-z0-9_ -]+")
+internal fun isValidAgentName(name: String) = agentName.matches(name.trim())
+
+/** The lead is the first agent flagged as entrypoint, else the first agent; the same rule [toLaunch] applies. */
+internal fun List<ProposedAgent>.leadIndex() = indexOfFirst { it.entrypoint }.coerceAtLeast(0)
+/** Leaves at most one agent flagged, so the "Lead" label and the launch agree. */
+internal fun List<ProposedAgent>.withOneLead(): List<ProposedAgent> {
+    val lead = leadIndex()
+    return mapIndexed { i, a -> a.copy(entrypoint = i == lead) }
+}
 
 /**
  * Turns what the user approved into the launch request. The approved plan becomes the run's goal and the
@@ -65,13 +123,15 @@ private val agentName = Regex("[A-Za-z0-9_ -]+")
  * else the first agent), ids are unique, and a blank model falls back to [defaultModel]. Names follow the server's
  * rule (letters, digits, spaces, _ and -) and are unique ignoring case. A library agent ([ProposedAgent.catalogId])
  * keeps its server-side prompt, so only the user's own instructions are sent and blank means none.
+ * [hiring], [questionWaitMinutes] and [backupModel] are the run settings from the launcher; they aren't part of the review.
  */
 internal fun SwarmProposal.toLaunch(plan: String, team: List<ProposedAgent>, maxBudget: Double, maxTurns: Int,
-    defaultModel: String): SwarmLaunch {
+    defaultModel: String, hiring: Hiring = Hiring.OFF, questionWaitMinutes: Int = 10, backupModel: String? = null): SwarmLaunch {
     require(plan.isNotBlank()) { "The plan is empty." }
     require(team.isNotEmpty()) { "Add at least one agent." }
     require(maxBudget.isFinite() && maxBudget > 0 && maxTurns > 0) { "Set a budget and turn limit." }
-    val entry = team.indexOfFirst { it.entrypoint }.coerceAtLeast(0)
+    require(questionWaitMinutes > 0) { "Set how long a question may wait." }
+    val entry = team.leadIndex()
     val used = mutableSetOf<String>()
     val names = mutableSetOf<String>()
     val specs = team.mapIndexed { i, agent ->
@@ -82,7 +142,7 @@ internal fun SwarmProposal.toLaunch(plan: String, team: List<ProposedAgent>, max
         var n = 2
         while (!used.add(id)) id = "$base-${n++}"
         val name = agent.name.trim().ifBlank { id }
-        require(agentName.matches(name)) { "\"$name\" can only use letters, numbers, spaces, _ and -." }
+        require(isValidAgentName(name)) { "\"$name\" can only use letters, numbers, spaces, _ and -." }
         require(names.add(name.lowercase())) { "Two agents are named $name. Rename one." }
         val role = agent.role.trim()
         val description = agent.description.trim()
@@ -95,8 +155,8 @@ internal fun SwarmProposal.toLaunch(plan: String, team: List<ProposedAgent>, max
             enableAdvisor = agent.enableAdvisor, role = role.ifEmpty { null }, description = description.ifEmpty { null },
             isNew = agent.isNew, catalogId = catalogId)
     }
-    return SwarmLaunch(plan.trim(), maxBudget, maxTurns, specs, proposalId = proposalId?.takeIf { it.isNotBlank() },
-        originalPrompt = originalPrompt.trim().ifEmpty { null })
+    return SwarmLaunch(plan.trim(), maxBudget, maxTurns, specs, hiring, questionWaitMinutes, backupModel?.takeIf { it.isNotBlank() },
+        proposalId = proposalId?.takeIf { it.isNotBlank() }, originalPrompt = originalPrompt.trim().ifEmpty { null })
 }
 @Serializable data class SwarmInterject(val action: String, val nodeId: String? = null, val text: String? = null,
     val requestId: String? = null, val model: String? = null)
@@ -106,7 +166,13 @@ data class SwarmServer(val baseUrl: String = "", val secret: String = "") {
 }
 data class SwarmUiState(val snapshot: SwarmSnapshot? = null, val baseline: SwarmSnapshot? = null,
     val events: List<SwarmEvent> = emptyList(), val connected: Boolean = false, val busy: Boolean = false,
-    val error: String? = null, val replayIndex: Int? = null) {
+    val error: String? = null, val replayIndex: Int? = null,
+    /** True once events from before the snapshot arrived, so [baseline] is the run's empty start. */
+    val history: Boolean = false) {
+    /** The run's ending was applied live: the stream can close. An old ending replayed as history doesn't count. */
+    val ended: Boolean get() = snapshot?.run?.status in setOf("COMPLETED", "FAILED", "ERROR", "STOPPED", "CANCELLED")
+    /** The stream resumes after the last event received, history included. */
+    val cursor: Long get() = events.lastOrNull()?.eventId ?: 0L
     val visible: SwarmSnapshot? get() = replayIndex?.let { index ->
         baseline?.let { start -> events.take(index).fold(start, SwarmReducer::apply) }
     } ?: snapshot

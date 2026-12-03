@@ -6,70 +6,216 @@ import androidx.lifecycle.viewModelScope
 import com.example.openrouteragent.AgentStorage
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
+import kotlinx.serialization.SerializationException
+import java.io.IOException
+
+/** The team proposal shown in the launcher. [Failed] still carries a usable starter team. */
+internal sealed interface Proposal {
+    data object Idle : Proposal
+    data object Loading : Proposal
+    data class Ready(val draft: TeamDraft, val costUsd: Double = 0.0) : Proposal
+    data class Failed(val draft: TeamDraft) : Proposal
+}
+
+/**
+ * Where the one-time plan review (POST /v1/swarms/proposals) stands. [Planning] is set only while that request is really in
+ * flight, so the launcher's busy state is never decorative. A finished proposal is not a state here: it is [SwarmViewModel.draft].
+ */
+internal sealed interface PlanReview {
+    data object Idle : PlanReview
+    data object Planning : PlanReview
+    /** The server answered 404 or 405: it has no plan review, so the team is built by hand or suggested from the library. */
+    data object Unsupported : PlanReview
+    data class Failed(val message: String) : PlanReview
+}
+
+internal const val CANT_REVIEW_PLANS = "This swarm server can't review plans yet. Open New swarm and use \"Build the team yourself\", or update the server."
+
+/** The text to show for a review state that needs the user's attention; null when there is nothing to say. */
+internal val PlanReview.message: String? get() = when (this) {
+    PlanReview.Unsupported -> CANT_REVIEW_PLANS
+    is PlanReview.Failed -> message
+    else -> null
+}
+
+/** Maps what went wrong with the proposals request to a state that says so plainly and names the next step. */
+internal fun planReviewFailure(e: Exception): PlanReview {
+    fun because(x: SwarmHttpException) = x.reason?.trim()?.takeIf { it.isNotEmpty() }?.take(160)?.let { ": $it" }.orEmpty()
+    return when {
+        e is SwarmHttpException && (e.code == 404 || e.code == 405) -> PlanReview.Unsupported
+        e is SwarmHttpException && (e.code == 401 || e.code == 403) -> PlanReview.Failed(
+            "The swarm server refused the dev secret (HTTP ${e.code}). Check it in Settings, then try again. Nothing was launched.")
+        e is SwarmHttpException && e.code == 400 -> PlanReview.Failed(
+            "The server rejected the planning request (HTTP 400${because(e)}). Check your OpenRouter key and the run settings. Nothing was launched.")
+        e is SwarmHttpException -> PlanReview.Failed(
+            "Planning failed (HTTP ${e.code}${because(e)}). Nothing was launched. Try again, or build the team yourself.")
+        e is SerializationException -> PlanReview.Failed(
+            "The server's plan wasn't in the expected format. Nothing was launched. Try again, or build the team yourself.")
+        e is IOException -> PlanReview.Failed(
+            "Couldn't get a plan from the server (${e.message?.take(120) ?: "connection problem"}). Nothing was launched. Check the connection and try again.")
+        e is IllegalArgumentException -> PlanReview.Failed("${e.message ?: "The planning request isn't valid."} Nothing was launched.")
+        else -> PlanReview.Failed("Planning failed. Nothing was launched. Try again, or build the team yourself.")
+    }
+}
+
+/** What the launcher's fields hold; kept in the view model so closing the sheet keeps them. */
+internal data class LauncherForm(val title: String? = null, val goal: String = "", val budget: String = "2.00", val turns: String = "40",
+    val wait: String = "10", val hiring: Hiring = Hiring.CATALOG,
+    /** Null until chosen: the launcher then offers the swarm's default model. Blank means no backup. */
+    val backupModel: String? = null,
+    /** Null until chosen: the model new and unspecified agents use, offered as the swarm's default model. */
+    val agentModel: String? = null)
 
 internal class SwarmViewModel(application: Application) : AndroidViewModel(application) {
     private val storage = AgentStorage(application)
-    private val repository = SwarmRepository(viewModelScope)
-    val state = repository.state
+    // The connection is app-scoped (SwarmSession), so it keeps running, and notifying, after this screen closes.
+    private val repository get() = SwarmSession.repository
+    val state = SwarmSession.repository.state
     private val _notice = MutableStateFlow<String?>(null)
     val notice = _notice.asStateFlow()
     private val _busy = MutableStateFlow(false)
     val busy = _busy.asStateFlow()
+
+    /** Whether a swarm server is saved: null until first checked. */
+    private val _configured = MutableStateFlow<Boolean?>(null)
+    val configured = _configured.asStateFlow()
+    private val _library = MutableStateFlow<SwarmLibrary?>(null)
+    val library = _library.asStateFlow()
+    private val _proposal = MutableStateFlow<Proposal>(Proposal.Idle)
+    val proposal = _proposal.asStateFlow()
+    private val saved = MutableStateFlow<List<SwarmGoal>>(emptyList())
+    val goals: StateFlow<List<SwarmGoal>> = saved.map(::mergeGoals).stateIn(viewModelScope, SharingStarted.Eagerly, BUILTIN_GOALS)
+    private var proposing: Job? = null
+    /** The team being built by hand (or suggested from the library) when the user skips plan review. */
+    private val _team = MutableStateFlow<TeamDraft?>(null)
+    val team = _team.asStateFlow()
     /** The plan and team the server proposed, waiting for the user to approve or edit. Null when none is pending. */
     private val _draft = MutableStateFlow<SwarmDraft?>(null)
     val draft = _draft.asStateFlow()
-    private var attachedId: String? = null
-    private var attachedServer: SwarmServer? = null
+    private val _review = MutableStateFlow<PlanReview>(PlanReview.Idle)
+    val review = _review.asStateFlow()
+    private val _form = MutableStateFlow(LauncherForm())
+    val form = _form.asStateFlow()
+    fun setTeam(team: TeamDraft) { _team.value = team }
+    fun setForm(form: LauncherForm) { _form.value = form }
+
+    init {
+        viewModelScope.launch {
+            saved.value = runCatching { withContext(Dispatchers.IO) { storage.loadSwarmGoals() } }.getOrDefault(emptyList())
+        }
+    }
+
     fun resume() {
         if (_busy.value) return
         work {
             val (server,id) = withContext(Dispatchers.IO) { storage.loadSwarmServer() to storage.swarmRunId() }
+            _configured.value = server.baseUrl.isNotBlank() && server.secret.isNotBlank()
             if (id != null && server.baseUrl.isNotBlank() && server.secret.isNotBlank()) {
-                val preserve = attachedId == id && attachedServer == server
-                repository.attach(SwarmApiClient(server), id, preserve)
-                attachedId = id; attachedServer = server
-            } else if (attachedId != null) {
-                repository.disconnect(); attachedId = null; attachedServer = null
+                SwarmSession.attach(SwarmSession.client(server), server, id)
+            } else if (SwarmSession.attachedId != null) SwarmSession.detach()
+        }
+    }
+
+    /** Loads the server's agent library once; a failure leaves it null and the launcher offers a retry. */
+    fun loadLibrary() {
+        if (_library.value != null) return
+        viewModelScope.launch {
+            try {
+                val server = withContext(Dispatchers.IO) { storage.loadSwarmServer() }
+                _library.value = SwarmSession.client(server).library()
+            } catch (e: CancellationException) { throw e } catch (_: Exception) { }
+        }
+    }
+
+    /**
+     * The by-hand path: asks the server's library planner (POST /v1/swarms/plan) for a team. Any failure still yields the
+     * starter team, with a one-line reason. This is not the plan review; see [propose].
+     */
+    fun suggestTeam(goal: String, planner: PlannerChoice, key: String, model: String) {
+        proposing?.cancel()
+        _proposal.value = Proposal.Loading
+        proposing = viewModelScope.launch {
+            try {
+                val server = withContext(Dispatchers.IO) { storage.loadSwarmServer() }
+                val client = SwarmSession.client(server)
+                val library = _library.value ?: client.library().also { _library.value = it }
+                val plan = client.plan(PlanRequest(goal.trim(), planner), key)
+                val team = TeamDraft.fromPlan(plan, library, model)
+                _team.value = team
+                _proposal.value = Proposal.Ready(team, plan.costUsd)
+            } catch (e: CancellationException) { throw e } catch (e: Exception) {
+                val reason = (e.message ?: e.javaClass.simpleName).take(60)
+                val team = TeamDraft.fallback(_library.value, model, "Couldn't plan ($reason); using the starter team.")
+                _team.value = team
+                _proposal.value = Proposal.Failed(team)
             }
         }
     }
-    /** Step one of plan review: get an improved plan and a proposed team back. Nothing runs or launches yet. */
-    fun propose(request: SwarmProposalRequest, key: String) = work {
-        val server = withContext(Dispatchers.IO) { storage.loadSwarmServer() }
-        val proposal = try { SwarmApiClient(server).propose(request, key) } catch (e: CancellationException) { throw e }
-        catch (e: SwarmHttpException) {
-            _notice.value = if (e.code == 404 || e.code == 405) "This swarm server can't review plans yet. Use Launch fixed team instead."
-                else "Planning failed (HTTP ${e.code}). Nothing was launched."
-            return@work
+
+    fun clearProposal() { proposing?.cancel(); _proposal.value = Proposal.Idle }
+
+    fun saveGoal(goal: SwarmGoal) = persistGoals(saved.value.filterNot { it.title == goal.title } + goal.copy(builtIn = false))
+    fun deleteGoal(title: String) = persistGoals(saved.value.filterNot { it.title == title })
+    private fun persistGoals(next: List<SwarmGoal>) {
+        saved.value = next
+        viewModelScope.launch {
+            try { withContext(Dispatchers.IO) { storage.saveSwarmGoals(next) } }
+            catch (e: CancellationException) { throw e } catch (_: Exception) { _notice.value = "Couldn't save your goals." }
         }
-        if (proposal.improvedPlan.isBlank() && proposal.agents.isEmpty()) {
-            _notice.value = "The server sent back an empty plan. Nothing was launched."
-            return@work
-        }
-        _draft.value = SwarmDraft(request, proposal.copy(
-            originalPrompt = proposal.originalPrompt.ifBlank { request.prompt },
-            improvedPlan = proposal.improvedPlan.ifBlank { request.prompt }))
     }
+
+    /**
+     * Step one of plan review: the server rewrites the prompt as a plan and proposes a team. Nothing runs or launches yet,
+     * and the request is the only thing that spends credit. [review] is [PlanReview.Planning] exactly while it is in flight;
+     * the result is [draft], or a [PlanReview.Failed] / [PlanReview.Unsupported] that the launcher shows with its next step.
+     */
+    fun propose(request: SwarmProposalRequest, key: String) = work {
+        _review.value = PlanReview.Planning
+        try {
+            val server = withContext(Dispatchers.IO) { storage.loadSwarmServer() }
+            if (server.baseUrl.isBlank() || server.secret.isBlank()) {
+                _review.value = PlanReview.Failed("Connect your swarm server in Settings first. Nothing was launched.")
+                return@work
+            }
+            val proposal = SwarmSession.client(server).propose(request, key)
+            if (proposal.improvedPlan.isBlank() && proposal.agents.isEmpty()) {
+                _review.value = PlanReview.Failed("The server sent back an empty plan. Nothing was launched. Try again, or build the team yourself.")
+                return@work
+            }
+            _draft.value = SwarmDraft(request, proposal.copy(
+                originalPrompt = proposal.originalPrompt.ifBlank { request.prompt },
+                improvedPlan = proposal.improvedPlan.ifBlank { request.prompt }, agents = proposal.agents.withOneLead()))
+            _review.value = PlanReview.Idle
+        } catch (e: CancellationException) { throw e }
+        catch (e: Exception) { _review.value = planReviewFailure(e) }
+        finally {
+            // Whatever ended the request, the busy state must not outlive it; a failure also reaches the main screen.
+            if (_review.value == PlanReview.Planning) _review.value = PlanReview.Idle
+            _review.value.message?.let { _notice.value = it }
+        }
+    }
+    /** Keeps the user's edits to the pending review (plan text, team) so closing the sheet doesn't lose them. */
+    fun editDraft(draft: SwarmDraft) { _draft.value = draft }
     /** Drops a pending proposal so the user can start over from their own prompt. */
     fun discardDraft() { _draft.value = null }
+
     /**
      * Starts a run. [approved] is the reviewed draft when the launch comes from plan review; it is kept until the
      * server confirms the run, so the user's edits survive a failed launch.
      */
     fun launch(spec: SwarmLaunch, key: String, approved: SwarmDraft? = null) = work {
         if (approved != null) _draft.value = approved
-        require(state.value.snapshot?.run?.status !in setOf("RUNNING","PAUSED") || attachedId == null)
+        require(state.value.snapshot?.run?.status !in setOf("RUNNING","PAUSED") || SwarmSession.attachedId == null)
         val server = withContext(Dispatchers.IO) { storage.loadSwarmServer() }
-        val client = SwarmApiClient(server)
+        val client = SwarmSession.client(server)
         val run = try { client.launch(spec, key) } catch (e: CancellationException) { throw e }
         catch (_: Exception) {
             _notice.value = "Launch was not confirmed. Check server runs before retrying to avoid a duplicate paid run."
             return@work
         }
-        attachedId = run.id; attachedServer = server
-        if (approved != null) _draft.value = null
-        repository.attach(client, run.id)
+        SwarmSession.attach(client, server, run.id)
         withContext(Dispatchers.IO) { storage.saveSwarmRunId(run.id) }
+        _proposal.value = Proposal.Idle; _team.value = null; _draft.value = null; _review.value = PlanReview.Idle; _form.value = LauncherForm()
     }
     fun replay(index: Int?) = repository.replay(index)
     fun interject(action: SwarmInterject) = work {
@@ -77,6 +223,22 @@ internal class SwarmViewModel(application: Application) : AndroidViewModel(appli
         repository.interject(action)
     }
     fun stop() = work { repository.stop() }
+    /** Continues the attached run after it ended, then reloads it from the start so the stream picks up the resumed run. */
+    fun continueRun(request: ContinueRequest, key: String, onDone: () -> Unit) = work {
+        val id = state.value.snapshot?.run?.id ?: return@work
+        val server = withContext(Dispatchers.IO) { storage.loadSwarmServer() }
+        val client = SwarmSession.client(server)
+        try { client.continueRun(id, request, key) } catch (e: CancellationException) { throw e } catch (e: SwarmHttpException) {
+            _notice.value = when (e.error) { "run_not_resumable" -> "This run started before runs could be continued, so it can't be."
+                "run_active" -> "The run is already running."
+                "nothing_to_continue" -> "Every agent had finished. Add a note telling the lead what to do next."
+                "budget_not_above_spent" -> "The budget must be above what the run already spent."
+                else -> "Couldn't continue the run (server HTTP ${e.code})." }
+            return@work
+        }
+        SwarmSession.attach(client, server, id, fresh = true)
+        onDone()
+    }
     private fun work(block: suspend () -> Unit) {
         if (_busy.value) return
         _busy.value = true

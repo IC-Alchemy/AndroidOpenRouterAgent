@@ -119,4 +119,6 @@ What the server should do with it:
 - `data/swarm/SwarmApiClient.kt`: `propose()` / `proposeRequest()`.
 - `data/swarm/SwarmViewModel.kt`: `propose()`, `discardDraft()`, and `launch(spec, key, approved)`. A pending proposal stays in the view model until a run is confirmed, so edits survive closing the sheet or a failed launch.
 - `ui/swarm/SwarmLauncherSheet.kt` and `ui/swarm/SwarmPlanReview.kt`: the prompt, then the one-time review.
-- Tests: `app/src/test/.../SwarmPlanReviewTest.kt`.
+- The launcher's run settings are not part of the review, but every launch, an approved one included, also carries `hiring`, `questionWaitMinutes` and `backupModel` (the server ignores fields it doesn't use). They are edited on the same sheet, before and during the review, and `toLaunch` takes them as optional arguments.
+- If the server answers 404 or 405 to `/proposals`, the launcher opens its by-hand team builder (library agents, optional `POST /v1/swarms/plan` suggestion, direct launch with no `proposalId`).
+- Tests: `app/src/test/.../SwarmPlanReviewTest.kt` (wire and `toLaunch`) and `SwarmPlanReviewFlowTest.kt` (the launcher and review screens, failure states).

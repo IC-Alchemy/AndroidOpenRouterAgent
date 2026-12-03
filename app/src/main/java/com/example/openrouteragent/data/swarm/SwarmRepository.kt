@@ -5,18 +5,28 @@ import kotlinx.coroutines.flow.*
 import kotlinx.serialization.json.*
 
 internal object SwarmReducer {
+    /**
+     * The snapshot is the live state. The server usually sends no history with it, so the stream is read from the start:
+     * events up to the snapshot's lastEventId are kept for replay only (never applied twice), and the replay baseline
+     * becomes the run's empty start once the first of them arrives.
+     * A snapshot that does carry the complete ordered history (it starts at the run's SPAWN and ends at lastEventId;
+     * global event ids may have gaps, so contiguity is not required) seeds replay right away.
+     */
     fun hydrate(snapshot: SwarmSnapshot): SwarmUiState {
-        // A snapshot is authoritative. Only reconstruct pre-snapshot history if it is supplied.
+        val live = snapshot.copy(events = emptyList())
         val history = snapshot.events.distinctBy { it.eventId }.sortedBy { it.eventId }
-        val initial = if (history.firstOrNull()?.eventType == EventType.SPAWN && history.lastOrNull()?.eventId == snapshot.lastEventId) {
-            SwarmSnapshot(snapshot.run.copy(status = "RUNNING", spent = 0.0, totalTokens = 0, activeCoroutines = null))
-        } else snapshot.copy(events = emptyList())
-        val replay = if (initial.lastEventId == 0L) history else emptyList()
-        return SwarmUiState(snapshot.copy(events = emptyList()), initial, replay)
+        if (history.firstOrNull()?.eventType != EventType.SPAWN || history.lastOrNull()?.eventId != snapshot.lastEventId) return SwarmUiState(live, live)
+        val start = SwarmSnapshot(snapshot.run.copy(status = "RUNNING", spent = 0.0, totalTokens = 0, activeCoroutines = null))
+        return SwarmUiState(live, start, history, history = true)
     }
     fun accept(state: SwarmUiState, event: SwarmEvent): SwarmUiState {
         val current = state.snapshot ?: return state
-        if (event.eventId <= current.lastEventId) return state
+        if (event.eventId <= state.cursor) return state
+        if (event.eventId <= current.lastEventId) {
+            val baseline = if (state.history) state.baseline else SwarmSnapshot(current.run.copy(status = "RUNNING", spent = 0.0,
+                totalTokens = 0, activeCoroutines = null))
+            return state.copy(baseline = baseline, events = (if (state.history) state.events else emptyList()) + event, history = true)
+        }
         return state.copy(snapshot = apply(current, event), events = state.events + event)
     }
     fun apply(s: SwarmSnapshot, e: SwarmEvent): SwarmSnapshot {
@@ -38,23 +48,34 @@ internal object SwarmReducer {
         when (e.eventType) {
             EventType.SPAWN -> {
                 val node = p.read<SwarmNode>("node") ?: id?.let {
-                    SwarmNode(it, p.str("name") ?: it, p.str("kind")?.let(NodeKind::valueOf) ?: NodeKind.LOCAL_AGENT,
+                    SwarmNode(it, p.str("name") ?: it, p.str("kind")?.let { k -> NodeKind.entries.firstOrNull { it.name == k } } ?: NodeKind.LOCAL_AGENT,
                         p.str("parentId"), p.str("model").orEmpty())
                 }
                 if (node != null) nodes = nodes.filterNot { it.id == node.id } + node
             }
             EventType.STATE_CHANGE -> {
-                p.str("state")?.let { state -> change { it.copy(state = NodeState.valueOf(state),
+                p.str("state")?.let { s -> NodeState.entries.firstOrNull { it.name == s } }?.let { state -> change { it.copy(state = state,
+                    retry = if (state == NodeState.PAUSED || state == NodeState.DONE || state == NodeState.ERROR) null else it.retry,
                     contextUtilization = p.num("contextUtilization") ?: it.contextUtilization) } }
+                p.str("model")?.let { model -> change { it.copy(model = model) } } // SWAP_MODEL takes effect on the server
                 p.str("runStatus")?.let { run = run.copy(status = it) }
-                if (p.str("state") != null && p.str("state") != "WAITING_HUMAN") pending = pending.filterNot { it.nodeId == id }
             }
             EventType.MSG_SENT -> {
                 val message = p.read<AgentMessage>("message") ?: AgentMessage(p.str("from") ?: id.orEmpty(),
                     p.str("to").orEmpty(), p.str("subject").orEmpty(), p.str("text").orEmpty(), e.timestamp)
                 messages = messages + message
             }
-            EventType.TOOL_START -> change { it.copy(state = NodeState.TOOL_CALL) }
+            // A model call starting ends any retry wait and clears the last turn's fallback mark.
+            EventType.TOOL_START -> change { if (p.str("name") == "openrouter:responses") it.copy(state = NodeState.THINKING, retry = null, answeredBy = null)
+                else it.copy(state = NodeState.TOOL_CALL) }
+            EventType.RETRYING -> change { it.copy(retry = RetryInfo(p.long("attempt")?.toInt() ?: 1, p.long("waitMs") ?: 0,
+                p.long("status")?.toInt(), e.timestamp + (p.long("waitMs") ?: 0))) }
+            EventType.MODEL_FALLBACK -> p.str("used")?.let { used -> change { it.copy(answeredBy = used) } }
+            EventType.RUN_RESUMED -> { run = run.copy(status = "RUNNING", reason = null, maxBudget = p.num("maxBudget") ?: run.maxBudget,
+                maxTurns = p.long("maxTurns")?.toInt() ?: run.maxTurns, backupModel = if (p.containsKey("backupModel")) p.str("backupModel") else run.backupModel)
+                nodes = nodes.map { it.copy(retry = null) } }
+            EventType.UNKNOWN -> Unit
+            // A hosted worker reports how it ended; a local agent's own model call carries no such status and keeps thinking.
             EventType.TOOL_END -> change { it.copy(state = when (p.str("status")) {
                 "DONE" -> NodeState.DONE
                 "ERROR" -> NodeState.ERROR
@@ -77,14 +98,21 @@ internal object SwarmReducer {
                 val item = p.read<BlackboardItem>("item")
                 if (item != null) blackboard = blackboard.filterNot { it.id == item.id } + item
             }
+            // Questions are keyed by requestId: one node may have several (fyi ones don't block it).
             EventType.HUMAN_INPUT_REQUIRED -> if (id != null) {
-                val question = p.read<HumanInput>("input") ?: HumanInput(id, p.str("question").orEmpty(),
-                    p.read<List<String>>("options").orEmpty(), p.str("requestId"))
-                pending = pending.filterNot { it.nodeId == id } + question
-                change { it.copy(state = NodeState.WAITING_HUMAN) }
+                val urgency = p.str("urgency") ?: "important"
+                val question = HumanInput(id, p.str("question").orEmpty(), p.read<List<String>>("options").orEmpty(),
+                    p.str("requestId") ?: e.eventId.toString(), urgency, p.str("assumption"), p.long("expiresAt"))
+                pending = pending.filterNot { it.requestId == question.requestId } + question
+                if (urgency != "fyi") change { it.copy(state = NodeState.WAITING_HUMAN) }
             }
-            EventType.RUN_COMPLETE -> { run = run.copy(status = p.str("status") ?: "COMPLETED"); pending = emptyList() }
-            EventType.RUN_ERROR -> { run = run.copy(status = p.str("status") ?: "FAILED"); pending = emptyList() }
+            EventType.HUMAN_INPUT_EXPIRED -> p.str("requestId")?.let { request ->
+                pending = pending.map { if (it.requestId == request) it.copy(expired = true) else it }
+            }
+            EventType.HUMAN_INPUT_ANSWERED -> p.str("requestId")?.let { request -> pending = pending.filterNot { it.requestId == request } }
+            EventType.RUN_COMPLETE -> { run = run.copy(status = if (p.str("status") == "STOPPED") "STOPPED" else "COMPLETED", reason = p.str("reason"))
+                pending = emptyList(); nodes = nodes.map { it.copy(retry = null) } }
+            EventType.RUN_ERROR -> { run = run.copy(status = "ERROR", reason = p.str("reason")); pending = emptyList(); nodes = nodes.map { it.copy(retry = null) } }
         }
         return s.copy(run = run, nodes = nodes, messages = messages, blackboard = blackboard,
             outputs = outputs, pending = pending, lastEventId = e.eventId)
@@ -111,8 +139,11 @@ internal class SwarmRepository(private val scope: CoroutineScope) {
                         if (epoch != generation) break
                         mutable.value = SwarmReducer.hydrate(fresh)
                     }
-                    if (mutable.value.snapshot?.run?.status in setOf("COMPLETED","FAILED","ERROR","STOPPED","CANCELLED")) break
-                    SwarmSseClient(client).stream(id, mutable.value.snapshot?.lastEventId ?: 0).collect { update ->
+                    val loaded = mutable.value
+                    if (loaded.snapshot?.run?.status in setOf("COMPLETED","FAILED","ERROR","STOPPED","CANCELLED") &&
+                        loaded.cursor >= (loaded.snapshot?.lastEventId ?: 0)) break
+                    // From the last event received (0 at first), so replay gets the run's full history.
+                    SwarmSseClient(client).stream(id, loaded.cursor).collect { update ->
                         ensureActive()
                         if (epoch != generation) throw CancellationException("Superseded stream")
                         when (update) {
@@ -120,7 +151,8 @@ internal class SwarmRepository(private val scope: CoroutineScope) {
                             is SwarmStreamUpdate.Event -> {
                                 mutable.update { SwarmReducer.accept(it, update.value) }
                                 backoff = 500L
-                                if (update.value.eventType in setOf(EventType.RUN_COMPLETE, EventType.RUN_ERROR)) throw Terminal()
+                                // Close only on an ending that was applied live; a continued run replays its old failure as history.
+                                if (update.value.eventType in setOf(EventType.RUN_COMPLETE, EventType.RUN_ERROR) && mutable.value.ended) throw Terminal()
                             }
                         }
                     }

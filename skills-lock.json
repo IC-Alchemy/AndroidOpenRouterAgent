@@ -1,6 +1,12 @@
 {
   "version": 1,
   "skills": {
+    "document-to-narration": {
+      "source": "jwynia/agent-skills",
+      "sourceType": "github",
+      "skillPath": "skills/education/document-to-narration/SKILL.md",
+      "computedHash": "7a0e47df82c00680855e8010c6f9662e93a7874b46644cf3df1cbde858f4619f"
+    },
     "openrouter-decisions": {
       "source": "OpenRouterTeam/skills",
       "sourceType": "github",
