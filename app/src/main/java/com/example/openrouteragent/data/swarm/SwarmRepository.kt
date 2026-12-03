@@ -49,7 +49,6 @@ internal object SwarmReducer {
                     contextUtilization = p.num("contextUtilization") ?: it.contextUtilization) } }
                 p.str("model")?.let { model -> change { it.copy(model = model) } } // SWAP_MODEL takes effect on the server
                 p.str("runStatus")?.let { run = run.copy(status = it) }
-                if (p.str("state") != null && p.str("state") != "WAITING_HUMAN") pending = pending.filterNot { it.nodeId == id }
             }
             EventType.MSG_SENT -> {
                 val message = p.read<AgentMessage>("message") ?: AgentMessage(p.str("from") ?: id.orEmpty(),
@@ -75,13 +74,18 @@ internal object SwarmReducer {
                 val item = p.read<BlackboardItem>("item")
                 if (item != null) blackboard = blackboard.filterNot { it.id == item.id } + item
             }
+            // Questions are keyed by requestId: one node may have several (fyi ones don't block it).
             EventType.HUMAN_INPUT_REQUIRED -> if (id != null) {
-                val question = p.read<HumanInput>("input") ?: HumanInput(id, p.str("question").orEmpty(),
-                    p.read<List<String>>("options").orEmpty(), p.str("requestId"))
-                pending = pending.filterNot { it.nodeId == id } + question
-                change { it.copy(state = NodeState.WAITING_HUMAN) }
+                val urgency = p.str("urgency") ?: "important"
+                val question = HumanInput(id, p.str("question").orEmpty(), p.read<List<String>>("options").orEmpty(),
+                    p.str("requestId") ?: e.eventId.toString(), urgency, p.str("assumption"), p.long("expiresAt"))
+                pending = pending.filterNot { it.requestId == question.requestId } + question
+                if (urgency != "fyi") change { it.copy(state = NodeState.WAITING_HUMAN) }
             }
-            EventType.HUMAN_INPUT_EXPIRED, EventType.HUMAN_INPUT_ANSWERED -> Unit
+            EventType.HUMAN_INPUT_EXPIRED -> p.str("requestId")?.let { request ->
+                pending = pending.map { if (it.requestId == request) it.copy(expired = true) else it }
+            }
+            EventType.HUMAN_INPUT_ANSWERED -> p.str("requestId")?.let { request -> pending = pending.filterNot { it.requestId == request } }
             EventType.RUN_COMPLETE -> { run = run.copy(status = "COMPLETED"); pending = emptyList() }
             EventType.RUN_ERROR -> { run = run.copy(status = "ERROR"); pending = emptyList() }
         }

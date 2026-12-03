@@ -31,4 +31,51 @@ class SwarmReducerTest {
         assertEquals(lead.copy(model = "new/model"), state.snapshot!!.nodes.single())
         assertEquals("old/model", state.copy(replayIndex = 0).visible!!.nodes.single().model)
     }
+    private fun ask(id: Long, node: String, request: String, urgency: String = "important") = event(id, EventType.HUMAN_INPUT_REQUIRED, node,
+        buildJsonObject { put("nodeId", node); put("question", "Q$request?"); putJsonArray("options") { add("a") }; put("urgency", urgency)
+            put("assumption", "assume $request"); put("expiresAt", if (urgency == "important") JsonPrimitive(99L) else JsonNull); put("requestId", request) })
+    private fun reply(id: Long, type: EventType, node: String, request: String) = event(id, type, node,
+        buildJsonObject { put("requestId", request); put("nodeId", node) })
+    private fun start(vararg nodes: String) = SwarmReducer.hydrate(SwarmSnapshot(SwarmRun("r"), nodes = nodes.map { SwarmNode(it, state = NodeState.THINKING) }, lastEventId = 1))
+    @Test fun fyiQuestionDoesNotBlockNode() {
+        val state = SwarmReducer.accept(start("lead"), ask(2, "lead", "2", "fyi"))
+        assertEquals(NodeState.THINKING, state.snapshot!!.nodes.single().state)
+        val q = state.snapshot!!.pending.single()
+        assertEquals(HumanInput("lead", "Q2?", listOf("a"), "2", "fyi", "assume 2", null, false), q)
+    }
+    @Test fun importantQuestionBlocksNodeWithExpiry() {
+        val state = SwarmReducer.accept(start("lead"), ask(2, "lead", "2"))
+        assertEquals(NodeState.WAITING_HUMAN, state.snapshot!!.nodes.single().state)
+        assertEquals(99L, state.snapshot!!.pending.single().expiresAt)
+    }
+    @Test fun twoQuestionsFromOneNodeBothPending() {
+        var state = SwarmReducer.accept(start("lead"), ask(2, "lead", "2", "fyi"))
+        state = SwarmReducer.accept(state, ask(3, "lead", "3"))
+        assertEquals(listOf("2", "3"), state.snapshot!!.pending.map { it.requestId })
+    }
+    @Test fun expiredMarksNotRemoves() {
+        var state = SwarmReducer.accept(start("lead"), ask(2, "lead", "2"))
+        state = SwarmReducer.accept(state, reply(3, EventType.HUMAN_INPUT_EXPIRED, "lead", "2"))
+        assertTrue(state.snapshot!!.pending.single().expired)
+    }
+    @Test fun answeredRemovesOnlyThatRequest() {
+        var state = SwarmReducer.accept(start("lead", "peer"), ask(2, "lead", "2", "fyi"))
+        state = SwarmReducer.accept(state, ask(3, "peer", "3", "critical"))
+        state = SwarmReducer.accept(state, reply(4, EventType.HUMAN_INPUT_ANSWERED, "lead", "2"))
+        assertEquals(listOf("3"), state.snapshot!!.pending.map { it.requestId })
+    }
+    @Test fun runEndClearsPending() {
+        for (end in listOf(EventType.RUN_COMPLETE, EventType.RUN_ERROR)) {
+            var state = SwarmReducer.accept(start("lead"), ask(2, "lead", "2", "fyi"))
+            state = SwarmReducer.accept(state, reply(3, EventType.HUMAN_INPUT_EXPIRED, "lead", "2"))
+            state = SwarmReducer.accept(state, event(4, end, "lead"))
+            assertTrue(state.snapshot!!.pending.isEmpty())
+        }
+    }
+    @Test fun stateChangeKeepsPending() {
+        var state = SwarmReducer.accept(start("lead"), ask(2, "lead", "2"))
+        state = SwarmReducer.accept(state, event(3, EventType.STATE_CHANGE, "lead", buildJsonObject { put("nodeId", "lead"); put("state", "THINKING") }))
+        assertEquals(1, state.snapshot!!.pending.size)
+        assertEquals(NodeState.THINKING, state.snapshot!!.nodes.single().state)
+    }
 }
