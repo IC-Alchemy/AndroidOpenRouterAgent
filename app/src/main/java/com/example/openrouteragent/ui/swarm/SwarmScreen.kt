@@ -55,6 +55,7 @@ private val tabs = listOf("Team", "Timeline", "Stats")
     var selected by remember { mutableStateOf<String?>(null) }
     var edge by remember { mutableStateOf<Pair<String, String>?>(null) }
     var stopConfirm by remember { mutableStateOf(false) }
+    var finishConfirm by remember { mutableStateOf(false) }
     var resuming by remember { mutableStateOf(false) }
     // The Runs library replaces the screen; a replay opens in its own activity.
     var showRuns by rememberSaveable { mutableStateOf(false) }
@@ -79,6 +80,7 @@ private val tabs = listOf("Team", "Timeline", "Stats")
             }
         }, navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } },
             actions = {
+                if (running) TextButton(onClick = { finishConfirm = true }, enabled = !busy && ui.replayIndex == null) { Text("Finish now") }
                 if (live != null && !running) IconButton(onClick = { launch = true }, enabled = !busy) { Icon(Icons.Default.Add, if (draft != null) "Review plan" else "New swarm") }
                 IconButton(onClick = onSettings) { Icon(Icons.Default.Settings, "Server") }
                 SwarmReplayEntries(hasRun = live != null, onRuns = { showRuns = true },
@@ -119,6 +121,11 @@ private val tabs = listOf("Team", "Timeline", "Stats")
     if (launch) SwarmLauncherSheet(agent, vm, { launch = false }) { spec, approved -> launch = false; vm.launch(spec, agent.config.apiKey, approved) }
     live?.run?.let { run -> if (resuming) ContinueSheet(agent, run, busy, onDismiss = { resuming = false }) {
         vm.continueRun(it, agent.config.apiKey) { resuming = false } } }
+    if (finishConfirm) AlertDialog(onDismissRequest = { finishConfirm = false },
+        title = { Text("Finish with current work?") },
+        text = { Text("Stop new research, review and delegation. The server will assemble the current work using the remaining budget, or save the available artifacts if it cannot afford another request. An in-flight request may finish first.") },
+        confirmButton = { TextButton(onClick = { finishConfirm = false; vm.interject(SwarmInterject("FINALIZE_ALL")) }) { Text("Finish now") } },
+        dismissButton = { TextButton(onClick = { finishConfirm = false }) { Text("Keep working") } })
     if (stopConfirm) AlertDialog(onDismissRequest = { stopConfirm = false }, icon = { Icon(Icons.Default.Warning, null) },
         title = { Text("Stop the whole swarm?") },
         text = { Text("Every agent stops now. What the run already spent stays spent; the board and history stay here.") },

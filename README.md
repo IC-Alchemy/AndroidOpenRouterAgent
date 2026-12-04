@@ -96,6 +96,10 @@ Use **Back to live** after replaying the timeline to regain live controls. Pausi
 
 If the connection drops, the app reconnects to the event stream from its last applied event. A missing stream does not mean the server has stopped. If a launch response is lost, inspect server runs before trying again; duplicate launches can cost money. If connection testing fails, check the HTTPS certificate, base URL, dev secret and server health. A 401 suggests a secret mismatch; 404/405 on plan review opens the by-hand team builder. For provider errors, check the OpenRouter key, credit, selected model and tool support. Use a spending-limited test key and verify the actual deployed server with the [device smoke test](docs/cloud-swarm-dev.md#verification).
 
+### Budget-aware completion
+
+With the updated swarm server, every agent receives live shared spend and remaining budget on every turn. At 50% they should cut optional scope; at 75% they consolidate and hiring stops; at 90% the server stops ordinary work and reserves one tool-free lead synthesis turn. The lead's last allowed turn is also reserved for delivery when work is unfinished. **Finish now** in the live swarm toolbar forces the same process immediately, instead of asking agents to negotiate another review. You can also send `/finish` to a local agent. The current paid request may finish first. Check the completion summary for unresolved or unverified work. If no affordable turn remains, the server saves the available work as a current-state delivery. The reserve is best effort, not a guaranteed price cap or wall-clock deadline; use a spending-limited key. Requires the updated server.
+
 ### How the app talks to the server
 
 | Call | Purpose |
