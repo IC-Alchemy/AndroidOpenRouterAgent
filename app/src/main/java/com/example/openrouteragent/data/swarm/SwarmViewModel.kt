@@ -217,6 +217,60 @@ internal class SwarmViewModel(application: Application) : AndroidViewModel(appli
         withContext(Dispatchers.IO) { storage.saveSwarmRunId(run.id) }
         _proposal.value = Proposal.Idle; _team.value = null; _draft.value = null; _review.value = PlanReview.Idle; _form.value = LauncherForm()
     }
+    /** The attached run's end result (files to open, share and save). */
+    val result = SwarmSession.repository.result
+    /** What the result card is fetching right now: [WHOLE_RESULT] for the full download, else a file's path. Null when idle. */
+    private val _resultWork = MutableStateFlow<String?>(null)
+    val resultWork = _resultWork.asStateFlow()
+    /** One line under the result card: what was saved, or why opening, sharing or saving failed. */
+    private val _resultNotice = MutableStateFlow<String?>(null)
+    val resultNotice = _resultNotice.asStateFlow()
+    fun refreshResult() = repository.refreshResult()
+    fun resultNotice(text: String?) { _resultNotice.value = text }
+
+    /**
+     * Downloads the whole result ([path] null: the one file, or the zip of all of them) or one file of it into the app's share
+     * cache, and returns it ready to hand to another app. Null after saying why on the card.
+     */
+    suspend fun prepareResult(path: String?): SwarmResultCopy? {
+        val res = result.value.result ?: return null
+        if (_resultWork.value != null) return null
+        val file = if (path == null) null else res.files.firstOrNull { it.path == path } ?: return null
+        val download = res.download
+        val name = file?.path ?: download?.filename ?: return null
+        val mime = file?.mime ?: download?.mime ?: "application/octet-stream"
+        _resultWork.value = path ?: WHOLE_RESULT
+        _resultNotice.value = null
+        return try {
+            withContext(Dispatchers.IO) {
+                val server = storage.loadSwarmServer()
+                val target = swarmResultCacheFile(getApplication<Application>(), res.runId, if (path == null) "download" else "files", name)
+                    ?: throw IOException("That file name can't be saved on this phone.")
+                val client = SwarmSession.client(server)
+                if (path == null) client.downloadResult(res.runId, target) else client.downloadResultFile(res.runId, path, target)
+                SwarmResultCopy(target, mime, target.name)
+            }
+        } catch (e: CancellationException) { throw e }
+        catch (e: SwarmHttpException) {
+            _resultNotice.value = if (e.code == 404) "The server no longer has that file. Pull the result again." else "Couldn't download it (server HTTP ${e.code})."
+            null
+        } catch (e: Exception) { _resultNotice.value = "Couldn't download it. ${e.message?.take(120) ?: "Check the connection."}"; null }
+        finally { _resultWork.value = null }
+    }
+
+    /** Saves the whole result to a file the user picked with the system's Save dialog. */
+    fun saveResultTo(uri: android.net.Uri) = viewModelScope.launch {
+        val copy = prepareResult(null) ?: return@launch
+        try {
+            withContext(Dispatchers.IO) {
+                val out = getApplication<Application>().contentResolver.openOutputStream(uri, "wt") ?: throw IOException("Android couldn't open that file for writing.")
+                out.use { o -> copy.file.inputStream().use { it.copyTo(o) } }
+            }
+            _resultNotice.value = "Saved ${copy.name} to your phone."
+        } catch (e: CancellationException) { throw e }
+        catch (_: Exception) { _resultNotice.value = "Couldn't save ${copy.name}. Try another folder, or use Share." }
+    }
+
     fun replay(index: Int?) = repository.replay(index)
     fun interject(action: SwarmInterject) = work {
         check(state.value.replayIndex == null)

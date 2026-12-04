@@ -171,6 +171,26 @@ class SwarmReducerTest {
         assertEquals("ERROR", SwarmReducer.apply(snap, event(40, EventType.RUN_ERROR,
             payload = buildJsonObject { put("status","FAILED") })).run.status)
     }
+    // An agent that answered and was cut off later must not read as failed once the run completed.
+    @Test fun completedRunShowsNoLocalAgentInError() {
+        val nodes = listOf(SwarmNode("lead", state = NodeState.ERROR), SwarmNode("w", kind = NodeKind.OR_SUBAGENT, state = NodeState.ERROR),
+            SwarmNode("b", state = NodeState.DONE))
+        val loaded = SwarmReducer.hydrate(SwarmSnapshot(SwarmRun("r", status = "COMPLETED"), nodes = nodes)).snapshot!!
+        assertEquals(listOf(NodeState.DONE, NodeState.ERROR, NodeState.DONE), loaded.nodes.map { it.state })
+        val live = SwarmReducer.apply(SwarmSnapshot(SwarmRun("r"), nodes = nodes), event(9, EventType.RUN_COMPLETE, "lead",
+            buildJsonObject { put("status", "COMPLETED") }))
+        assertEquals(NodeState.DONE, live.nodes.first { it.id == "lead" }.state)
+        // A failed or stopped run keeps its errors.
+        assertEquals(NodeState.ERROR, SwarmReducer.hydrate(SwarmSnapshot(SwarmRun("r", status = "ERROR"), nodes = nodes)).snapshot!!.nodes.first().state)
+        assertEquals(NodeState.ERROR, SwarmReducer.apply(SwarmSnapshot(SwarmRun("r"), nodes = nodes), event(9, EventType.RUN_COMPLETE, "lead",
+            buildJsonObject { put("status", "STOPPED") })).nodes.first { it.id == "lead" }.state)
+    }
+    @Test fun resultFileEventIsKnownAndChangesNothing() {
+        val e = swarmJson.decodeFromString<SwarmEvent>("""{"eventId":3,"eventType":"FILE_WRITTEN","nodeId":"lead","payload":{"path":"a.md","size":2,"version":1}}""")
+        assertEquals(EventType.FILE_WRITTEN, e.eventType)
+        val snap = SwarmSnapshot(SwarmRun("r"), nodes = listOf(SwarmNode("lead", state = NodeState.THINKING)))
+        assertEquals(snap.copy(lastEventId = 3), SwarmReducer.apply(snap, e))
+    }
     @Test fun hostedToolCompletionPreservesDoneState() {
         val snap = SwarmSnapshot(SwarmRun("r"), nodes = listOf(SwarmNode("worker", kind = NodeKind.OR_SUBAGENT)))
         val ended = SwarmReducer.apply(snap, event(1, EventType.TOOL_END,

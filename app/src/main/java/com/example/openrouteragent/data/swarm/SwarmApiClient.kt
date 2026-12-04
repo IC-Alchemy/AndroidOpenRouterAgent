@@ -8,6 +8,7 @@ import okhttp3.*
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.RequestBody.Companion.toRequestBody
+import java.io.File
 import java.io.IOException
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
@@ -119,6 +120,46 @@ internal class SwarmApiClient(private val server: SwarmServer, client: OkHttpCli
         })
     }
     suspend fun snapshot(id: String): SwarmSnapshot = execute(request("v1","swarms",id,"snapshot").build())
+    /** The run's end result: its files, the one to open first, and what the download will be. 404 `run_not_found` for an unknown run. */
+    suspend fun result(id: String): SwarmResult = execute(resultRequest(id))
+    internal fun resultRequest(id: String): Request = request("v1","swarms",id,"result").build()
+    /** The whole result (one file, or a zip of all of them) written to [target]. */
+    suspend fun downloadResult(id: String, target: File) = download(resultDownloadRequest(id), target)
+    internal fun resultDownloadRequest(id: String): Request = request("v1","swarms",id,"result","download").build()
+    /** One file of the result by its path, written to [target]. */
+    suspend fun downloadResultFile(id: String, path: String, target: File) = download(resultFileRequest(id, path), target)
+    internal fun resultFileRequest(id: String, path: String): Request {
+        val base = request("v1","swarms",id,"result","file").build()
+        return base.newBuilder().url(base.url.newBuilder().addQueryParameter("path", path).build()).build()
+    }
+    /** A result can be a few MB and the server zips it first, so this allows longer than a normal call. */
+    private val downloadHttp = http.newBuilder().readTimeout(60, TimeUnit.SECONDS).callTimeout(5, TimeUnit.MINUTES).build()
+    /**
+     * Streams a reply body to [target] through a temporary file, so a failed or cancelled download never leaves half a file behind.
+     * Cancelling the caller cancels the HTTP call.
+     */
+    private suspend fun download(request: Request, target: File) {
+        val call = downloadHttp.newCall(request)
+        val response = suspendCancellableCoroutine { cont ->
+            cont.invokeOnCancellation { call.cancel() }
+            call.enqueue(object : Callback {
+                override fun onFailure(call: Call, e: IOException) { if (cont.isActive) cont.resumeWithException(e) }
+                override fun onResponse(call: Call, response: Response) {
+                    if (cont.isActive) cont.resumeWith(Result.success(response)) else response.close()
+                }
+            })
+        }
+        withContext(Dispatchers.IO) {
+            response.use {
+                if (!it.isSuccessful) throw failure(it)
+                val temp = File(target.parentFile, target.name + ".part")
+                try {
+                    temp.outputStream().use { out -> it.body.byteStream().copyTo(out) }
+                    if (!temp.renameTo(target)) { target.delete(); if (!temp.renameTo(target)) throw IOException("Couldn't save the download.") }
+                } finally { temp.delete() }
+            }
+        }
+    }
     /** Commands cancel their HTTP call when the caller gives up, so a timeout around them really returns on time. */
     private suspend fun command(request: Request) {
         val call = http.newCall(request)

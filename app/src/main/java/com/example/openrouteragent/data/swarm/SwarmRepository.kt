@@ -13,12 +13,18 @@ internal object SwarmReducer {
      * global event ids may have gaps, so contiguity is not required) seeds replay right away.
      */
     fun hydrate(snapshot: SwarmSnapshot): SwarmUiState {
-        val live = snapshot.copy(events = emptyList())
+        val live = settle(snapshot.copy(events = emptyList()))
         val history = snapshot.events.distinctBy { it.eventId }.sortedBy { it.eventId }
         if (history.firstOrNull()?.eventType != EventType.SPAWN || history.lastOrNull()?.eventId != snapshot.lastEventId) return SwarmUiState(live, live)
         val start = SwarmSnapshot(snapshot.run.copy(status = "RUNNING", spent = 0.0, totalTokens = 0, activeCoroutines = null))
         return SwarmUiState(live, start, history, history = true)
     }
+    /**
+     * A run that completed has no failed agents: an agent that answered and was then cut off (a server restart, the run
+     * finishing around it) is shown as done. Hosted workers keep their own outcome, and a failed or stopped run is left as it is.
+     */
+    fun settle(s: SwarmSnapshot): SwarmSnapshot = if (s.run.status != "COMPLETED") s
+        else s.copy(nodes = s.nodes.map { if (it.kind == NodeKind.LOCAL_AGENT && it.state == NodeState.ERROR) it.copy(state = NodeState.DONE) else it })
     fun accept(state: SwarmUiState, event: SwarmEvent): SwarmUiState {
         val current = state.snapshot ?: return state
         if (event.eventId <= state.cursor) return state
@@ -74,7 +80,8 @@ internal object SwarmReducer {
             EventType.RUN_RESUMED -> { run = run.copy(status = "RUNNING", reason = null, maxBudget = p.num("maxBudget") ?: run.maxBudget,
                 maxTurns = p.long("maxTurns")?.toInt() ?: run.maxTurns, backupModel = if (p.containsKey("backupModel")) p.str("backupModel") else run.backupModel)
                 nodes = nodes.map { it.copy(retry = null) } }
-            EventType.UNKNOWN -> Unit
+            // A result file changes nothing on screen here; the repository fetches the result when it sees one.
+            EventType.FILE_WRITTEN, EventType.UNKNOWN -> Unit
             // A hosted worker reports how it ended; a local agent's own model call carries no such status and keeps thinking.
             EventType.TOOL_END -> change { it.copy(state = when (p.str("status")) {
                 "DONE" -> NodeState.DONE
@@ -114,8 +121,9 @@ internal object SwarmReducer {
                 pending = emptyList(); nodes = nodes.map { it.copy(retry = null) } }
             EventType.RUN_ERROR -> { run = run.copy(status = "ERROR", reason = p.str("reason")); pending = emptyList(); nodes = nodes.map { it.copy(retry = null) } }
         }
-        return s.copy(run = run, nodes = nodes, messages = messages, blackboard = blackboard,
+        val next = s.copy(run = run, nodes = nodes, messages = messages, blackboard = blackboard,
             outputs = outputs, pending = pending, lastEventId = e.eventId)
+        return if (e.eventType == EventType.RUN_COMPLETE) settle(next) else next
     }
 }
 internal class SwarmRepository(private val scope: CoroutineScope) {
@@ -124,11 +132,18 @@ internal class SwarmRepository(private val scope: CoroutineScope) {
     private var stream: Job? = null
     private var api: SwarmApiClient? = null
     private var generation = 0L
+    private val results = MutableStateFlow(SwarmResultState())
+    /** The attached run's end result, fetched when the run ends and whenever an agent writes a result file. */
+    val result = results.asStateFlow()
+    private var resultWatch: Job? = null
+    private var resultFetch: Job? = null
     fun attach(client: SwarmApiClient, id: String, preserve: Boolean = false) {
         val epoch = ++generation
         stream?.cancel()
         api = client
         if (!preserve || mutable.value.snapshot?.run?.id != id) mutable.value = SwarmUiState()
+        if (!preserve || results.value.runId != id) { resultFetch?.cancel(); results.value = SwarmResultState(runId = id) }
+        watchResult(client, id, epoch)
         stream = scope.launch {
             var backoff = 500L
             while (isActive && epoch == generation) {
@@ -164,7 +179,42 @@ internal class SwarmRepository(private val scope: CoroutineScope) {
             }
         }
     }
-    fun disconnect() { generation++; stream?.cancel(); stream = null; api = null; mutable.value = SwarmUiState() }
+    fun disconnect() { generation++; stream?.cancel(); stream = null; api = null; mutable.value = SwarmUiState()
+        resultWatch?.cancel(); resultFetch?.cancel(); results.value = SwarmResultState() }
+    /** Fetches the result again, e.g. after a failed load. */
+    fun refreshResult() { val client = api ?: return; val id = state.value.snapshot?.run?.id ?: return; fetchResult(client, id, generation) }
+
+    /**
+     * Asks for the result once the run has ended, and again after agents write files (a burst of writes, or the history
+     * streaming in, is one fetch). A live run that has written nothing yet asks nothing.
+     */
+    @OptIn(FlowPreview::class)
+    private fun watchResult(client: SwarmApiClient, id: String, epoch: Long) {
+        resultWatch?.cancel()
+        resultWatch = scope.launch {
+            mutable.map { ui -> ui.snapshot?.takeIf { it.run.id == id }?.let { snap ->
+                val written = ui.events.count { it.eventType == EventType.FILE_WRITTEN }
+                if (ui.ended || written > 0) Triple(ui.ended, written, snap.run.status) else null
+            } }.distinctUntilChanged().filterNotNull().debounce(700).collect { if (epoch == generation) fetchResult(client, id, epoch) }
+        }
+    }
+    private fun fetchResult(client: SwarmApiClient, id: String, epoch: Long) {
+        resultFetch?.cancel()
+        resultFetch = scope.launch {
+            results.update { it.copy(runId = id, loading = true, error = null) }
+            try {
+                val fetched = client.result(id)
+                if (epoch == generation) results.value = SwarmResultState(runId = id, result = fetched)
+            } catch (e: CancellationException) { throw e }
+            catch (e: SwarmHttpException) {
+                // Fastify answers an unknown route with 404 "Not Found"; this server's own 404 says run_not_found.
+                if (epoch == generation) results.update { if (e.code == 404 && e.error != "run_not_found") it.copy(loading = false, unsupported = true)
+                    else it.copy(loading = false, error = "Couldn't load the result (server HTTP ${e.code}).") }
+            } catch (_: Exception) {
+                if (epoch == generation) results.update { it.copy(loading = false, error = "Couldn't load the result. Check the connection and try again.") }
+            }
+        }
+    }
     fun replay(index: Int?) { mutable.update { it.copy(replayIndex = index?.coerceIn(0, it.events.size)) } }
     suspend fun interject(action: SwarmInterject) { requireNotNull(api).interject(requireNotNull(state.value.snapshot).run.id, action) }
     suspend fun stop() { requireNotNull(api).stop(requireNotNull(state.value.snapshot).run.id) }
