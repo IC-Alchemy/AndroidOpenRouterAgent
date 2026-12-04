@@ -50,12 +50,51 @@ While the request is out the button reads **Planning…**, and it only does whil
 
 **Build the team yourself** skips the plan: add agents from the server's library, or ask for a suggestion (**Suggest from library**), then **Launch swarm** starts exactly that team. It opens by itself when the server answers 404 or 405 to plan review, because that server can't review plans yet.
 
+### What makes a swarm different from chat
+
+The lead is the entry point for the goal. Other local agents wake up when assigned work or messaged, keep their own conversation histories and can ask peers for replies. They can update shared tasks and publish artifacts to the blackboard. The lead can combine the results into one deliverable; this is not Conversation mode (two models taking turns), or a single chat with delegated subagents.
+
+The swarm server runs the collaboration loop using the OpenRouter Responses API. Local peers have swarm tools for sending messages (`send_agent_message`), reading inboxes, updating tasks, writing artifacts and requesting human input. Configured OpenRouter-hosted subagents can use tools such as web search and web fetch; advisors can also be attached. Availability depends on the server's agent configuration and the selected model. These hosted nodes are visible under their parent but cannot be controlled independently. Phone-side chat tools, custom webhooks, project files and MCP settings are not automatically inherited by the swarm. The current server schedules one paid model request at a time per run; collaboration does not promise parallel inference or faster wall-clock completion.
+
+### Choose run settings
+
+| Setting | What it controls |
+| --- | --- |
+| Hiring: Off | Keep the approved local team fixed. |
+| Hiring: Library only | Allow agents to recruit additional local specialists from the server library. |
+| Hiring: Invent | Allow library recruitment and newly defined local specialists. |
+| Budget | Total run spending limit in USD, checked by the server before each request. An in-flight request can take spending past it. Planning and team suggestions can incur separate charges before launch. |
+| Turns | Maximum model turns per local agent, not a single shared turn count. |
+| Wait | Minutes an important human question can hold its asker before proceeding with an assumption. |
+| Agent model | Default OpenRouter model for agents without an individual selection. Choose models that support tool calling. |
+| Backup model | Optional OpenRouter fallback for provider failures; clear it to disable. This is not a live model swap. |
+
+Save a useful goal with the star beside the launcher goal controls and reuse it through **Choose a goal**. Saved goals include the goal text, budget, turn limit, hiring mode and question wait; review model selections separately.
+
+### When to use a swarm
+
+Use a swarm for work with distinct specialties and meaningful handoffs: research that informs a design, implementation planning that depends on technical constraints, or a report assembled from several sources. For one straightforward question, regular chat or agent mode usually costs less and is simpler.
+
+Try this cooperative test goal:
+
+> Design a four-voice synthesizer control system that updates an RP2350 audio hub from I2C control satellites. Assign a firmware specialist to verify bus timing, a DSP specialist to set latency constraints and a controls specialist to propose the message format. Have them exchange findings directly, reconcile conflicting assumptions, and update the shared task board. The lead should produce one integrated design, timing budget and validation checklist, with sources for external claims. Use hosted research tools where configured. Do not run a contest or produce unrelated reports.
+
+For a small smoke test, start with hiring Off, a low-cost tool-capable model, $0.50 and 12 turns per agent; larger goals may need more. Review the team before approving. Inspect the timeline for actual peer messages and task updates, then check that the final deliverable incorporates the handoffs rather than just listing separate opinions.
+
 ### While it runs
 
 - **Topology** draws the agents and the messages between them. Tap an agent to see its live output and messages, answer its questions, message it, or pause, resume or stop it.
 - **Timeline** lists every event, and the scrubber replays the run up to any point.
 - **Analytics** shows cost and tokens per agent, who messaged whom, and the shared task board.
 - **Pause all**, **Resume** and **Emergency stop** act on the whole run.
+
+### Questions, continuation and recovery
+
+Agents can ask the owner questions. FYI questions do not block work; important questions wait up to the configured time before the asker proceeds with its stated assumption (other agents can continue, possibly more slowly); critical questions pause the swarm until resolved. Answer from the question banner or the agent inspector. Late answers to noncritical questions may be delivered as inbox messages.
+
+Use **Back to live** after replaying the timeline to regain live controls. Pausing is cooperative and may let a request already in flight finish; stopping does not refund prior spending. If a finished or interrupted run offers **Continue**, it can resume under the same run ID with saved history and cumulative spend. Set a total budget above what has already been spent, adjust turns per agent or the backup model if needed, and optionally leave a note to the lead (required when all agents finished). Not every ended run is resumable.
+
+If the connection drops, the app reconnects to the event stream from its last applied event. A missing stream does not mean the server has stopped. If a launch response is lost, inspect server runs before trying again; duplicate launches can cost money. If connection testing fails, check the HTTPS certificate, base URL, dev secret and server health. A 401 suggests a secret mismatch; 404/405 on plan review opens the by-hand team builder. For provider errors, check the OpenRouter key, credit, selected model and tool support. Use a spending-limited test key and verify the actual deployed server with the [device smoke test](docs/cloud-swarm-dev.md#verification).
 
 ### How the app talks to the server
 
@@ -72,7 +111,7 @@ While the request is out the button reads **Planning…**, and it only does whil
 | `POST /v1/swarms/{id}/interject` | Messages, answers, pause, resume and stop for one agent or all |
 | `POST /v1/swarms/{id}/stop` | Stop the run |
 
-Every call carries the `X-Swarm-Dev-Secret` header. Your OpenRouter key goes to the server only when planning, starting a run and continuing one, because the agents spend against it. The server, not the app, must enforce the budget and turn limit. If a launch gets no answer, check the server's runs before trying again, so you don't pay for the same run twice.
+The Android client sends `X-Swarm-Dev-Secret` on every swarm call, including its health check. Your OpenRouter key goes to your swarm server only for plan review, library team suggestions, launch and continuation. Planning can spend credit even without launching. The standalone development server is intended for one trusted owner, not a multi-tenant service; it holds the OpenRouter key in memory for active work, while run history, messages and artifacts are stored on the server. Use HTTPS, a trusted server, a private dev secret and a spending-limited key. The server, not the app, must enforce the budget and turn limit. If a launch gets no answer, check the server's runs before trying again, so you don't pay for the same run twice.
 
 The plan review request and response are in [docs/swarm-plan-review.md](docs/swarm-plan-review.md). Event and control details are in [docs/cloud-swarm-dev.md](docs/cloud-swarm-dev.md).
 
@@ -102,4 +141,4 @@ To receive **Report response** submissions, set `moderationReportUrl` in your Gr
 
 ## Limits
 
-A run ends if Android kills the app, and its partial reply is lost. SDK telemetry isn't available. Images that OpenRouter returns only as links stay as links. For a Play Store release, declare the `dataSync` foreground service type.
+A phone-side chat run ends if Android kills the app; cloud swarm runs execute on the server and are not cancelled just because the phone disconnects. SDK telemetry isn't available. Images that OpenRouter returns only as links stay as links. For a Play Store release, declare the `dataSync` foreground service type.
