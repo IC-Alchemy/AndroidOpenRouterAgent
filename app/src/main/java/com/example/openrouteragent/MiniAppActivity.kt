@@ -115,7 +115,7 @@ fun createAssetLoader(context: Context, miniAppId: String): WebViewAssetLoader {
         .build()
 }
 
-private class JvmSafeDirectoryPathHandler(private val directory: File) : WebViewAssetLoader.PathHandler {
+internal class JvmSafeDirectoryPathHandler(private val directory: File) : WebViewAssetLoader.PathHandler {
     override fun handle(path: String): WebResourceResponse? {
         val clean = path.trimStart('/')
         if (clean.isEmpty()) return null

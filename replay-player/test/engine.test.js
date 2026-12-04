@@ -475,6 +475,42 @@ test('human questions: open, answered on time, answered late (answer read from t
   assert.equal(ended.transcript.find(x => x.question === 'Spare change?').status, 'closed', 'the run ended with it unanswered');
 });
 
+test('a question that did not say how urgent it was has no urgency: nothing is invented for the badge', () => {
+  const events = [spawn('A'),
+    ev('HUMAN_INPUT_REQUIRED', 'A', { nodeId: 'A', question: 'Which?', options: [] }, 1),
+    ev('HUMAN_INPUT_REQUIRED', 'A', { nodeId: 'A', question: 'Really?', options: [], urgency: 'blocking' }, 2)];
+  const qs = stateAt(index(bundleOf(events)), 2).transcript.filter(x => x.kind === 'question');
+  assert.equal(qs[0].urgency, null);
+  assert.equal(qs[1].urgency, 'blocking');
+});
+
+test('a message with neither a recipient nor a target is still shown, but fires no edge', () => {
+  const events = [spawn('A'), spawn('B'), spawn('C'),
+    ev('MSG_SENT', 'A', { from: 'A', subject: 's', text: 'to nobody we can name' }, 10),
+    ev('MSG_SENT', 'A', { from: 'A', to: '*', subject: 's', text: 'to everyone' }, 20)];
+  const ix = index(bundleOf(events));
+  const noOne = stateAt(ix, 3);
+  assert.deepEqual({ ...noOne.edgesFiredAt }, {}, 'no recipient, so no edge to every node');
+  const m = noOne.transcript.find(x => x.kind === 'message');
+  assert.equal(m.text, 'to nobody we can name');
+  assert.equal(m.to, null);
+  assert.deepEqual(Object.keys(stateAt(ix, 4).edgesFiredAt).sort(), ['A>B', 'A>C'], 'a real broadcast still reaches the others');
+});
+
+test('an expired question is closed once the run ends: it is not left looking answerable', () => {
+  for (const end of ['error', 'complete']) {
+    const q = ev('HUMAN_INPUT_REQUIRED', 'A', { nodeId: 'A', question: 'Sync how?', options: ['1', '2'], urgency: 'important', assumption: 'use 1' }, 10);
+    const events = [spawn('A'), q, ev('HUMAN_INPUT_EXPIRED', null, { requestId: String(q.id), nodeId: 'A' }, 20), ev('TEXT', 'A', { text: 'going with 1', tEnd: 25 }, 25),
+      end === 'error' ? ev('RUN_ERROR', null, { status: 'FAILED', reason: 'x' }, 40) : ev('RUN_COMPLETE', null, { status: 'COMPLETED' }, 40)];
+    const ix = index(bundleOf(events));
+    assert.equal(stateAt(ix, 3).transcript.find(x => x.kind === 'question').status, 'expired', end + ': before the end it is expired');
+    assert.deepEqual(stateAt(ix, 3).openQuestions, []);
+    const ended = stateAt(ix, 4).transcript.find(x => x.kind === 'question');
+    assert.equal(ended.status, 'closed', end + ': after the end it is closed');
+    assert.equal(ended.expiredAt, 20, 'and still knows when it expired');
+  }
+});
+
 test('the real run: three questions, one late answer, whose text comes from the delivered message', () => {
   const ix = index(fixture());
   const s = stateAt(ix, ix.events.length - 1);
@@ -483,7 +519,7 @@ test('the real run: three questions, one late answer, whose text comes from the 
   const ans = s.transcript.filter(x => x.kind === 'answer');
   assert.equal(ans.length, 1);
   assert.equal(ans[0].late, true);
-  assert.equal(ans[0].answer, 'Proceed with tiered residual claims (current plan)');
+  assert.equal(ans[0].answer, 'plan-phase outline check note-sample signal block-stage block');
   assert.deepEqual(s.openQuestions, []);
 });
 
@@ -557,21 +593,27 @@ test('old logs without run totals in COST_TICK: the run total is the sum of the 
 
 const tool = (name, status = 'done') => ({ kind: 'tool', name, status });
 
-test('toolSummary reads like a sentence of what the agent did', () => {
+// The app's folded row (toolGroupSummary): "7 tool calls · shell ×6, web search · 1 running", names as the swarm screens label them.
+test('toolSummary uses the app format: count, labels in order of first use with ×n, then running and failed', () => {
+  assert.equal(toolSummary([tool('board_write_artifact'), tool('send_agent_message')]), '2 tool calls · Write artifact, Message');
   assert.equal(toolSummary([tool('board_write_artifact'), tool('board_write_artifact'), tool('send_agent_message'), tool('send_agent_message'), tool('send_agent_message')]),
-    'Wrote 2 artifacts · sent 3 messages');
-  assert.equal(toolSummary([tool('board_write_artifact')]), 'Wrote 1 artifact');
+    '5 tool calls · Write artifact ×2, Message ×3');
+  assert.equal(toolSummary([tool('board_write_artifact')]), '1 tool call · Write artifact');
   assert.equal(toolSummary([tool('send_agent_message'), tool('board_update_task'), tool('read_agent_inbox'), tool('request_human_input'), tool('spawn_local_agent')]),
-    'Sent 1 message · updated 1 task · read inbox · asked you 1 question · hired 1 agent');
-  assert.equal(toolSummary([tool('read_agent_inbox'), tool('read_agent_inbox')]), 'Read inbox ×2');
-  assert.equal(toolSummary([tool('web_search'), tool('web_search'), tool('web_search')]), 'Used web search ×3');
-  assert.equal(toolSummary([tool('web_search')]), 'Used web search');
+    '5 tool calls · Message, Update task, Read inbox, Ask you, Hire agent');
+  assert.equal(toolSummary([tool('read_agent_inbox'), tool('read_agent_inbox')]), '2 tool calls · Read inbox ×2');
+  assert.equal(toolSummary([tool('web_search'), tool('web_search'), tool('web_search')]), '3 tool calls · web search ×3');
+  assert.equal(toolSummary([tool('send_agent_message'), tool('read_agent_inbox'), tool('send_agent_message')]), '3 tool calls · Message ×2, Read inbox', 'a name is counted where it first appears');
+  assert.equal(toolSummary([{ kind: 'tool', name: 'x_y', label: 'Custom label', status: 'done' }]), '1 tool call · Custom label', 'the item label wins when there is one');
 });
 
 test('toolSummary reports what is still running, failed or never finished', () => {
-  assert.equal(toolSummary([tool('send_agent_message'), tool('send_agent_message', 'failed')]), 'Sent 2 messages · 1 failed');
-  assert.equal(toolSummary([tool('board_write_artifact', 'running'), tool('read_agent_inbox')]), 'Wrote 1 artifact · read inbox · 1 running');
-  assert.equal(toolSummary([tool('request_human_input', 'stopped')]), 'Asked you 1 question · 1 stopped');
+  assert.equal(toolSummary([tool('send_agent_message'), tool('send_agent_message', 'failed')]), '2 tool calls · Message ×2 · 1 failed');
+  assert.equal(toolSummary([tool('board_write_artifact', 'running'), tool('read_agent_inbox')]), '2 tool calls · Write artifact, Read inbox · 1 running');
+  assert.equal(toolSummary([tool('board_write_artifact', 'running'), tool('read_agent_inbox', 'failed')]), '2 tool calls · Write artifact, Read inbox · 1 running · 1 failed');
+  // An agent that ended without hearing back is "stopped": not still running, and not claimed to have failed either.
+  assert.equal(toolSummary([tool('request_human_input', 'stopped')]), '1 tool call · Ask you · 1 stopped');
+  assert.equal(toolSummary([tool('send_agent_message', 'failed'), tool('request_human_input', 'stopped')]), '2 tool calls · Message, Ask you · 1 failed · 1 stopped');
 });
 
 test('toolSummary is tolerant', () => {
@@ -579,8 +621,8 @@ test('toolSummary is tolerant', () => {
   assert.equal(toolSummary(null), '');
   assert.equal(toolSummary(undefined), '');
   assert.equal(toolSummary([null, 'x', 3]), '');
-  assert.equal(toolSummary([{ kind: 'tool' }, null]), 'Used tool');
-  assert.equal(toolSummary([{ kind: 'text', text: 'hi' }, { kind: 'message' }, tool('send_agent_message')]), 'Sent 1 message', 'other transcript rows are ignored');
+  assert.equal(toolSummary([{ kind: 'tool' }, null]), '1 tool call · tool');
+  assert.equal(toolSummary([{ kind: 'text', text: 'hi' }, { kind: 'message' }, tool('send_agent_message')]), '1 tool call · Message', 'other transcript rows are ignored');
 });
 
 // ---- generated input ------------------------------------------------------------------------------------------------------
@@ -630,10 +672,8 @@ test('toolSummary on the real run never throws and always names something', () =
   const tools = s.transcript.filter(x => x.kind === 'tool');
   assert.ok(tools.length > 100);
   const line = toolSummary(tools);
-  assert.match(line, /[Ww]rote 29 artifacts/);
-  assert.match(line, /sent 81 messages/);
   // In this run two send_agent_message calls were rejected, and two request_human_input calls never came back because the
   // run ended while they waited. Both are reported as what they are, and neither is shown as still running.
-  assert.match(line, /2 failed · 2 stopped$/);
+  assert.equal(line, '140 tool calls · Update task ×21, Message ×81, Read inbox ×6, Write artifact ×29, Ask you ×3 · 2 failed · 2 stopped');
   assert.doesNotMatch(line, /running/);
 });

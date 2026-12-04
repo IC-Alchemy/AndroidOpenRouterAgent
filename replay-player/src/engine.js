@@ -5,7 +5,7 @@
 //   stateAt(ix, i)           -> state     the run after events[0..i]  (i = -1: before anything happened)
 //   schedule(ix, opts)       -> {playTimes, gaps, totalMs}   when each event plays, with quiet gaps shortened
 //   indexAtPlayTime(sch, ms) -> i         the last event that has played at ms
-//   toolSummary(items)       -> string    "Wrote 2 artifacts · sent 3 messages"
+//   toolSummary(items)       -> string    "7 tool calls · Message ×6, Write artifact · 1 failed"
 //
 // Node state is always derived from events. The bundle's node list also carries export-time fields (state, turnsUsed,
 // contextUtilization, unreadCount, retry, answeredBy); those describe the moment of export, not history, so they are
@@ -323,7 +323,7 @@ function apply(W, ix, e, k) {
       break;
     }
     case 'MSG_SENT': {
-      const from = str(p.from) ?? str(e.node), to = str(p.to) ?? str(e.target) ?? '*';
+      const from = str(p.from) ?? str(e.node), to = str(p.to) ?? str(e.target);   // to: null when the log never said
       if (!from) break;
       const text = typeof p.text === 'string' ? p.text : typeof p.body === 'string' ? p.body : '';
       W.transcript.push(item('message', {
@@ -331,9 +331,10 @@ function apply(W, ix, e, k) {
         human: from === 'HUMAN', expectReply: p.expectReply === true, msgId: str(p.msgId),
       }));
       // An edge fires only for a message that was really delivered. A broadcast reaches whoever is on the map right then.
+      // No recipient in the log: no edge (guessing "everyone" would draw traffic that was not recorded).
       if (to === '*') { for (const other in W.nodes) if (other !== from) W.edges[from + '>' + other] = k; }
-      else W.edges[from + '>' + to] = k;
-      if (from === 'HUMAN') W.humanMsg[to] = text;
+      else if (to !== null) W.edges[from + '>' + to] = k;
+      if (from === 'HUMAN' && to !== null) W.humanMsg[to] = text;
       break;
     }
     case 'BLACKBOARD_UPDATE': {
@@ -359,14 +360,14 @@ function apply(W, ix, e, k) {
       W.transcript.push(item('question', {
         node: id, requestId, question: typeof p.question === 'string' ? p.question : '',
         options: Object.freeze(Array.isArray(p.options) ? p.options.filter(o => typeof o === 'string') : []),
-        urgency: str(p.urgency) ?? 'important', assumption: str(p.assumption), expiresAt: fin(p.expiresAt), status: 'open',
+        urgency: str(p.urgency), assumption: str(p.assumption), expiresAt: fin(p.expiresAt), status: 'open',   // urgency null: never recorded, never guessed
       }));
       break;
     }
     case 'HUMAN_INPUT_EXPIRED': {
       const rid = str(p.requestId), idx = rid ? W.qIdx[rid] : undefined;
       if (idx === undefined) break;
-      replace(W, idx, { status: 'expired', expiredAt: t });         // the agent went on with its assumption; still answerable
+      replace(W, idx, { status: 'expired', expiredAt: t });         // the agent went on with its assumption; a late answer is still possible until the run ends
       W.openQ = W.openQ.filter(r => r !== rid);
       break;
     }
@@ -416,6 +417,8 @@ function apply(W, ix, e, k) {
       stopOpenTools(W, k, t);
       for (const rid of W.openQ) replace(W, W.qIdx[rid], { status: 'closed' });   // an ended run closes every open question
       W.openQ = [];
+      // An expired one was only answerable while the run lived on; once it ends nobody is left to receive an answer.
+      for (const rid in W.qIdx) if (W.transcript[W.qIdx[rid]].status === 'expired') replace(W, W.qIdx[rid], { status: 'closed' });
       break;
     }
     default: break;                                                  // SUBAGENT_SUSPEND/RESUME, unknown types: nothing to show
@@ -529,40 +532,27 @@ export function indexAtPlayTime(sch, ms) {
 
 // ---- tool summary ---------------------------------------------------------------------------------------------------------
 
-const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
-const VERBS = Object.assign(dict(), {
-  board_write_artifact: n => 'wrote ' + plural(n, 'artifact', 'artifacts'),
-  board_update_task: n => 'updated ' + plural(n, 'task', 'tasks'),
-  send_agent_message: n => 'sent ' + plural(n, 'message', 'messages'),
-  read_agent_inbox: n => (n === 1 ? 'read inbox' : `read inbox ×${n}`),
-  request_human_input: n => 'asked you ' + plural(n, 'question', 'questions'),
-  spawn_local_agent: n => 'hired ' + plural(n, 'agent', 'agents'),
-});
-
 /**
- * One line over a run of tool rows, like the app's folded tool group: "Wrote 2 artifacts · sent 3 messages · 1 failed".
+ * One line over a run of tool rows, in the app's folded-row format (its toolGroupSummary):
+ * "7 tool calls · Message ×6, Write artifact · 1 running · 1 failed". Labels are the swarm screens' labels in order of first
+ * use. Unlike the app, a call whose agent ended without an answer is counted as "stopped", not folded into "failed".
  * Takes the transcript's tool items; anything else in the list is ignored.
  */
 export function toolSummary(items) {
   if (!Array.isArray(items)) return '';
   const counts = new Map();
-  let running = 0, failed = 0, stopped = 0;
+  let total = 0, running = 0, failed = 0, stopped = 0;
   for (const it of items) {
     if (!isObj(it) || (it.kind !== undefined && it.kind !== 'tool')) continue;       // only tool rows count
-    const name = str(it.name) ?? 'tool';
-    counts.set(name, (counts.get(name) ?? 0) + 1);
+    const label = str(it.label) ?? toolLabel(str(it.name) ?? 'tool');
+    counts.set(label, (counts.get(label) ?? 0) + 1);
+    total++;
     if (it.status === 'running') running++;
     else if (it.status === 'failed') failed++;
     else if (it.status === 'stopped') stopped++;
   }
-  const parts = [];
-  for (const [name, n] of counts) {
-    parts.push(VERBS[name] ? VERBS[name](n) : 'used ' + toolLabel(name) + (n > 1 ? ` ×${n}` : ''));
-  }
-  if (!parts.length) return '';
-  if (running) parts.push(`${running} running`);
-  if (failed) parts.push(`${failed} failed`);
-  if (stopped) parts.push(`${stopped} stopped`);
-  const line = parts.join(' · ');
-  return line[0].toUpperCase() + line.slice(1);
+  if (!total) return '';
+  const names = [...counts].map(([label, n]) => (n > 1 ? `${label} ×${n}` : label)).join(', ');
+  return [`${total} tool ${total === 1 ? 'call' : 'calls'}`, names, running && `${running} running`, failed && `${failed} failed`, stopped && `${stopped} stopped`]
+    .filter(Boolean).join(' · ');
 }

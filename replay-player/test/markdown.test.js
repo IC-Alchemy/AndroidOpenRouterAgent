@@ -244,6 +244,40 @@ test('hostile inputs stay fast and do not blow the stack', () => {
   }
 });
 
+test('quadratic traps: an unclosed <destination and trailing ) or ] on a bare URL stay linear (200 KB in under 100 ms)', () => {
+  const cases = {
+    unclosedAngleDest: '[a](<'.repeat(40000),
+    unclosedAngleDestLong: '[a](<' + 'x'.repeat(200000),
+    trailingParens: ('http://a' + ')'.repeat(1990) + ' ').repeat(100),
+    trailingBrackets: ('http://a' + ']'.repeat(1990) + ' ').repeat(100),
+    bareUrlWithRejectedChar: 'http://\u007f'.repeat(30000),     // a char the link check refuses, 2000 chars into every match
+    trailingMixed: ('http://a' + ')]'.repeat(995) + ' ').repeat(100),
+  };
+  for (const [name, src] of Object.entries(cases)) {
+    assert.ok(src.length >= 200000 - 1000, name + ' is about 200 KB');
+    const t0 = performance.now();
+    let out;
+    assert.doesNotThrow(() => { out = tokenize(src); render(out, fakeDoc()); }, name);
+    const ms = performance.now() - t0;
+    assert.ok(ms < 100, `${name} took ${ms.toFixed(0)}ms`);
+  }
+});
+
+test('links still work around the bounded searches: <dest> within the window, and balanced trailing brackets', () => {
+  const p = md => tokenize(md)[0].children;
+  assert.deepEqual(p('[a](<https://x.test/a>)').map(t => t.type), ['link']);
+  assert.equal(p('[a](<https://x.test/a b>)').some(t => t.type === 'link'), false, 'a destination with a space is not an allowed link');
+  const far = 'https://x.test/' + 'y'.repeat(2100);
+  assert.equal(p('[a](<' + far + '>)').some(t => t.type === 'link' && t.children[0].text === 'a'), false, 'a destination longer than the window does not make [a] a link');
+  assert.equal(p('[a](<https://x.test/a\nb>)').some(t => t.type === 'link' && t.children[0].text === 'a'), false, 'a destination that spans a line does not make [a] a link');
+  assert.equal(p('see https://en.wikipedia.org/wiki/Foo_(bar) now').find(t => t.type === 'link').href, 'https://en.wikipedia.org/wiki/Foo_(bar)');
+  assert.equal(p('(see https://x.test/a).').find(t => t.type === 'link').href, 'https://x.test/a');
+  assert.equal(p('[x] https://x.test/a[0]] done').find(t => t.type === 'link').href, 'https://x.test/a[0]');
+  assert.equal(p('https://x.test/a)))').find(t => t.type === 'link').href, 'https://x.test/a');
+  assert.equal(p('https://x.test/a(b))').find(t => t.type === 'link').href, 'https://x.test/a(b)');
+  assert.equal(p('https://x.test/a.)').find(t => t.type === 'link').href, 'https://x.test/a');
+});
+
 test('a lone tilde is a character, and ~~strike~~ needs both pairs', () => {
   const p = md => tokenize(md)[0].children;
   assert.deepEqual(p('a ~ b'), [{ type: 'text', text: 'a ~ b' }]);

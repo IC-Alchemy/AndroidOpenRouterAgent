@@ -9,14 +9,19 @@ import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.IOException
+import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
 import java.util.concurrent.TimeUnit
+import kotlin.coroutines.resumeWithException
 
 /** A non-2xx reply from the swarm server; 409 means the run is no longer active, 404/405 mean the endpoint doesn't exist.
- *  [error] and [reason] are the server's `error` / `reason` fields when the body was JSON (e.g. 502 `proposal_failed`). */
-internal class SwarmHttpException(val code: Int, val error: String? = null, val reason: String? = null) : IOException("Swarm server HTTP $code")
+ *  [error] and [reason] are the server's `error` / `reason` fields when the body was JSON (e.g. 502 `proposal_failed`).
+ *  [costUsd] is its `costUsd` when it sent one: a failed summary that was already billed says what it cost (null means nothing was billed). */
+internal class SwarmHttpException(val code: Int, val error: String? = null, val reason: String? = null, val costUsd: Double? = null) : IOException("Swarm server HTTP $code")
 
 internal class SwarmApiClient(private val server: SwarmServer, client: OkHttpClient = OkHttpClient(),
     allowHttpForTests: Boolean = false) {
@@ -28,6 +33,8 @@ internal class SwarmApiClient(private val server: SwarmServer, client: OkHttpCli
         .connectTimeout(15, TimeUnit.SECONDS).readTimeout(30, TimeUnit.SECONDS).build()
     /** Planning waits on a model reply, which a reasoning model can take well over 30 s to give. The contract allows 120 s. */
     internal val planningHttp = http.newBuilder().readTimeout(120, TimeUnit.SECONDS).callTimeout(150, TimeUnit.SECONDS).build()
+    /** A summary waits on a model call the server may retry for minutes, and sends nothing until it is done. The caller can cancel it. */
+    internal val summaryHttp = http.newBuilder().readTimeout(10, TimeUnit.MINUTES).callTimeout(11, TimeUnit.MINUTES).build()
     init { require(server.secret.isNotBlank() && server.secret.none { it < ' ' || it == '\u007f' }) { "Enter a valid swarm dev secret." } }
     internal fun request(vararg path: String, after: Long? = null): Request.Builder {
         val url = base.newBuilder().apply {
@@ -40,7 +47,8 @@ internal class SwarmApiClient(private val server: SwarmServer, client: OkHttpCli
     private fun failure(response: Response): SwarmHttpException {
         val body = runCatching { swarmJson.parseToJsonElement(response.body.string()).jsonObject }.getOrNull()
         fun text(key: String) = runCatching { body?.get(key)?.jsonPrimitive?.contentOrNull }.getOrNull()
-        return SwarmHttpException(response.code, text("error"), text("reason"))
+        val cost = runCatching { body?.get("costUsd")?.jsonPrimitive?.doubleOrNull }.getOrNull()?.takeIf { it.isFinite() && it >= 0 }
+        return SwarmHttpException(response.code, text("error"), text("reason"), cost)
     }
     private suspend inline fun <reified T> execute(request: Request, client: OkHttpClient = http): T = withContext(Dispatchers.IO) {
         client.newCall(request).execute().use { response ->
@@ -78,6 +86,38 @@ internal class SwarmApiClient(private val server: SwarmServer, client: OkHttpCli
     }
     internal fun continueRequest(id: String, request: ContinueRequest, key: String): Request =
         request("v1","swarms",id,"continue").header("X-OpenRouter-Key", key).post(body(swarmJson.encodeToString(request))).build()
+    /** Every run on the server, newest first (the replay library). */
+    suspend fun runs(): List<RunListItem> = execute(runsRequest())
+    internal fun runsRequest(): Request = request("v1","swarms").build()
+    /** One run as the replay player's bundle, exactly as the server sent it (a live run too: the bundle says `inProgress`). */
+    suspend fun bundleJson(id: String): String = text(bundleRequest(id))
+    internal fun bundleRequest(id: String): Request = request("v1","swarms",id,"bundle").build()
+    /**
+     * Asks the server for an AI summary of a run with [model], paid by [key]. Returns the server's RunSummary JSON as sent (it includes
+     * `costUsd` and `uptoEventId`). A failure is a [SwarmHttpException]: 502 `summary_failed` carries `reason` and, when the failed
+     * attempt was billed, `costUsd`, so the caller can show what it cost. The key goes only in a header and is never logged or kept.
+     */
+    suspend fun summarize(id: String, model: String, key: String): String = text(summaryRequest(id, model, key), summaryHttp)
+    internal fun summaryRequest(id: String, model: String, key: String): Request {
+        require(key.isNotBlank()) { "Connect an OpenRouter key first." }
+        require(model.isNotBlank()) { "Choose a model for the summary." }
+        // OkHttp quotes a bad header value in its error; refuse such a key here so it can never end up in a message.
+        require(key.none { it < ' ' || it > '~' }) { "The OpenRouter key has an invalid character." }
+        return request("v1","swarms",id,"summary").header("X-OpenRouter-Key", key)
+            .post(body(buildJsonObject { put("model", model.trim()) }.toString())).build()
+    }
+    /** A reply body as text. Cancelling the caller cancels the HTTP call, even while the body is still arriving. */
+    private suspend fun text(request: Request, client: OkHttpClient = http): String = suspendCancellableCoroutine { cont ->
+        val call = client.newCall(request)
+        cont.invokeOnCancellation { call.cancel() }
+        call.enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) { if (cont.isActive) cont.resumeWithException(e) }
+            override fun onResponse(call: Call, response: Response) {
+                val result = runCatching { response.use { if (!it.isSuccessful) throw failure(it); it.body.string() } }
+                if (cont.isActive) cont.resumeWith(result)
+            }
+        })
+    }
     suspend fun snapshot(id: String): SwarmSnapshot = execute(request("v1","swarms",id,"snapshot").build())
     /** Commands cancel their HTTP call when the caller gives up, so a timeout around them really returns on time. */
     private suspend fun command(request: Request) {
