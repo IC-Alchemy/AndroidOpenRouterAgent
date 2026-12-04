@@ -26,7 +26,7 @@ internal object EventTypeSerializer : TolerantEnumSerializer<EventType>("EventTy
 @Serializable(NodeKindSerializer::class) enum class NodeKind { LOCAL_AGENT, OR_SUBAGENT, OR_ADVISOR }
 @Serializable(NodeStateSerializer::class) enum class NodeState { IDLE, THINKING, TOOL_CALL, SUSPENDED, WAITING_PEER, WAITING_HUMAN, PAUSED, DONE, ERROR }
 /** [UNKNOWN] stands for any event type a newer server sends; the reducer skips it. */
-@Serializable(EventTypeSerializer::class) enum class EventType { SPAWN, STATE_CHANGE, MSG_SENT, TOOL_START, TOOL_END, SUBAGENT_SUSPEND, SUBAGENT_RESUME, TOKEN_DELTA, COST_TICK, BLACKBOARD_UPDATE, HUMAN_INPUT_REQUIRED, HUMAN_INPUT_EXPIRED, HUMAN_INPUT_ANSWERED, RETRYING, MODEL_FALLBACK, RUN_RESUMED, RUN_COMPLETE, RUN_ERROR, UNKNOWN }
+@Serializable(EventTypeSerializer::class) enum class EventType { SPAWN, STATE_CHANGE, MSG_SENT, TOOL_START, TOOL_END, SUBAGENT_SUSPEND, SUBAGENT_RESUME, TOKEN_DELTA, COST_TICK, BLACKBOARD_UPDATE, HUMAN_INPUT_REQUIRED, HUMAN_INPUT_EXPIRED, HUMAN_INPUT_ANSWERED, RETRYING, MODEL_FALLBACK, RUN_RESUMED, RUN_COMPLETE, RUN_ERROR, FILE_WRITTEN, UNKNOWN }
 /** A provider error the server is waiting out for this agent: the next attempt is at [retryAt] (server clock, epoch ms). */
 @Serializable data class RetryInfo(val attempt: Int, val waitMs: Long, val status: Int? = null, val retryAt: Long = 0)
 @Serializable data class SwarmNode(val id: String, val name: String = id, val kind: NodeKind = NodeKind.LOCAL_AGENT,
@@ -166,6 +166,26 @@ internal fun SwarmProposal.toLaunch(plan: String, team: List<ProposedAgent>, max
  */
 @Serializable data class RunListItem(val id: String, val goal: String, val status: String, val reason: String? = null,
     val spent: Double = 0.0, val createdAt: Long = 0, val updatedAt: Long = 0, val agents: Int = 0)
+/** One file of a run's end result (GET /v1/swarms/{id}/result). [ownerName] is the agent that last wrote it. */
+@Serializable data class SwarmResultFile(val path: String, val size: Long = 0, val mime: String = "text/plain", val version: Int = 1,
+    val ownerNodeId: String? = null, val ownerName: String? = null, val updatedAt: Long = 0) {
+    /** The name without its folders, e.g. "index.html" for "site/index.html". */
+    val name: String get() = path.substringAfterLast('/')
+}
+/** What GET .../result/download returns: [kind] "file" is the one file itself, "zip" is every file plus `_swarm/manifest.json`. */
+@Serializable data class SwarmResultDownload(val filename: String, val mime: String = "application/octet-stream", val kind: String = "file")
+/**
+ * A run's end result. [source] is "files" (written by the agents), "answer" (no files, so the lead's final answer as answer.md)
+ * or "none" (nothing yet). [primary] is the file to open first; [summary] is the lead's final answer, shortened.
+ */
+@Serializable data class SwarmResult(val runId: String, val goal: String = "", val status: String = "", val ended: Boolean = false,
+    val source: String = "none", val primary: String? = null, val files: List<SwarmResultFile> = emptyList(), val totalBytes: Long = 0,
+    val download: SwarmResultDownload? = null, val summary: String? = null) {
+    val primaryFile: SwarmResultFile? get() = files.firstOrNull { it.path == primary } ?: files.firstOrNull()
+}
+/** Where the result card stands. [unsupported]: the server has no result endpoint yet (an older server). */
+data class SwarmResultState(val runId: String? = null, val result: SwarmResult? = null, val loading: Boolean = false,
+    val error: String? = null, val unsupported: Boolean = false)
 @Serializable data class SwarmHealth(val status: String = "ok", val activeRuns: Int = 0)
 data class SwarmServer(val baseUrl: String = "", val secret: String = "") {
     override fun toString() = "SwarmServer(redacted)"

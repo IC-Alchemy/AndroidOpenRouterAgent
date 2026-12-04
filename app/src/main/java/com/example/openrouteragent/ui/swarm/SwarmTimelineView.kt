@@ -99,6 +99,8 @@ internal fun feedItems(events: List<SwarmEvent>, names: Map<String, String>): Li
                 "instead of ${p.str("requested")}")
             EventType.RUN_RESUMED -> FeedItem(i, e.timestamp, FeedKind.Run, null, "You continued the run",
                 listOfNotNull(p.str("reason")?.let { "after: ${plainReason(it)}" }, p.num("maxBudget")?.let { "budget ${usdShort(it)}" }).joinToString(" · ").ifBlank { null })
+            EventType.FILE_WRITTEN -> FeedItem(i, e.timestamp, FeedKind.Board, e.nodeId, "${who(e.nodeId)} wrote result file ${p.str("path").orEmpty()}".trim(),
+                (p.long("version") ?: 1L).takeIf { it > 1 }?.let { "version $it" })
             EventType.RUN_COMPLETE, EventType.RUN_ERROR -> FeedItem(i, e.timestamp, FeedKind.Run, null,
                 "Run ${(p.str("status") ?: if (e.eventType == EventType.RUN_ERROR) "failed" else "completed").lowercase()}",
                 listOfNotNull(p.str("reason")?.let(::plainReason), p.num("spentUsd")?.let(::usd)).joinToString(" · ").ifBlank { null },

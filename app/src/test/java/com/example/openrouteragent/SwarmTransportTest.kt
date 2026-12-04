@@ -21,6 +21,28 @@ class SwarmTransportTest {
         assertFalse(api.http.followRedirects)
         assertFalse(api.http.retryOnConnectionFailure)
     }
+    @Test fun resultRequestsCarryTheSecretButNoKey() {
+        val api = SwarmApiClient(SwarmServer("https://example.com/swarm","test-secret"))
+        assertEquals("/swarm/v1/swarms/r/result", api.resultRequest("r").url.encodedPath)
+        assertEquals("/swarm/v1/swarms/r/result/download", api.resultDownloadRequest("r").url.encodedPath)
+        val file = api.resultFileRequest("r", "site/index page.html")
+        assertEquals("/swarm/v1/swarms/r/result/file", file.url.encodedPath)
+        assertEquals("site/index page.html", file.url.queryParameter("path"))
+        for (request in listOf(api.resultRequest("r"), api.resultDownloadRequest("r"), file)) {
+            assertNull(request.header("X-OpenRouter-Key"))
+            assertEquals("test-secret", request.header("X-Swarm-Dev-Secret"))
+        }
+    }
+    @Test fun resultManifestDecodes() {
+        val result = swarmJson.decodeFromString<SwarmResult>("""{"runId":"r","goal":"g","status":"COMPLETED","ended":true,"source":"files",
+            "primary":"site/index.html","files":[{"path":"site/index.html","size":12,"mime":"text/html","version":2,"ownerNodeId":"lead",
+            "ownerName":"Lead","updatedAt":5,"extra":1},{"path":"site/style.css","size":4,"mime":"text/css"}],"totalBytes":16,
+            "download":{"filename":"g.zip","mime":"application/zip","kind":"zip"},"summary":"Built it.","future":true}""")
+        assertEquals("index.html", result.primaryFile!!.name)
+        assertEquals("zip", result.download!!.kind)
+        assertEquals(16L, result.totalBytes)
+        assertNull(swarmJson.decodeFromString<SwarmResult>("""{"runId":"r"}""").primaryFile)
+    }
     @Test(expected = IllegalArgumentException::class) fun rejectsCleartext() {
         SwarmApiClient(SwarmServer("http://example.com","test-secret"))
     }

@@ -1,6 +1,14 @@
 package com.example.openrouteragent.ui.swarm
 
+import android.content.ActivityNotFoundException
+import android.content.ClipData
+import android.content.Context
+import android.content.Intent
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.FileProvider
+import kotlinx.coroutines.launch
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.fadeIn
@@ -43,6 +51,9 @@ private val tabs = listOf("Team", "Timeline", "Stats")
     // A proposal the server wrote and the user hasn't approved yet; the launcher reopens on it.
     val draft by vm.draft.collectAsState()
     val review by vm.review.collectAsState()
+    val result by vm.result.collectAsState()
+    val resultWork by vm.resultWork.collectAsState()
+    val resultNotice by vm.resultNotice.collectAsState()
     val owner = LocalContext.current as? LifecycleOwner
     DisposableEffect(owner, vm) {
         val observer = LifecycleEventObserver { _, event -> if (event == Lifecycle.Event.ON_RESUME) vm.resume() }
@@ -64,6 +75,16 @@ private val tabs = listOf("Team", "Timeline", "Stats")
     val live = ui.snapshot
     val snap = ui.visible
     val running = live?.run?.status in setOf("RUNNING", "PAUSED")
+    val scope = rememberCoroutineScope()
+    val saveResult = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument(result.result?.download?.mime ?: "application/octet-stream")) { uri ->
+        if (uri != null) vm.saveResultTo(uri) }
+    val resultActions = remember(vm, context, saveResult) {
+        ResultActions(onOpen = { path -> scope.launch { vm.prepareResult(path)?.let { openResultCopy(context, it) { msg -> vm.resultNotice(msg) } } } },
+            onShare = { path -> scope.launch { vm.prepareResult(path)?.let { shareResultCopy(context, it) { msg -> vm.resultNotice(msg) } } } },
+            onSave = { vm.result.value.result?.download?.filename?.let { name ->
+                try { saveResult.launch(name) } catch (_: ActivityNotFoundException) { vm.resultNotice("No file manager on this phone can save a file. Use Share instead.") } } },
+            onRetry = { vm.refreshResult() }, onDismissNotice = { vm.resultNotice(null) })
+    }
     BackHandler(enabled = !showRuns, onBack = onBack)
     // Questions reach the phone as notifications, so ask for the permission once a run is live.
     com.example.openrouteragent.NotificationPermissionPrompt(running)
@@ -98,6 +119,9 @@ private val tabs = listOf("Team", "Timeline", "Stats")
                 }, onStop = { stopConfirm = true }, onNew = { launch = true }, onContinue = { resuming = true },
                     reviewPending = draft != null)
             }
+            // The run's end result sits above everything else once there is one, so nobody has to dig for it.
+            if (live != null && ui.replayIndex == null && showResultCard(result, ui.ended))
+                SwarmResultCard(result, ui.ended, resultWork, resultNotice, resultActions)
             if (snap != null && live != null) {
                 if (ui.replayIndex == null) SwarmQuestionsBanner(live.pending, live.nodes.associate { it.id to it.name },
                     onOpen = { selected = it; edge = null })
@@ -134,6 +158,30 @@ private val tabs = listOf("Team", "Timeline", "Stats")
     if (snap != null && (selected != null || edge != null)) NodeInspectorSheet(snap, ui.replayEvents, selected, edge,
         readOnly = ui.replayIndex != null || !running, busy = busy, notice = notice,
         onAction = vm::interject, onDismiss = { selected = null; edge = null }, connected = ui.connected)
+}
+
+private fun resultUri(context: Context, copy: SwarmResultCopy) = FileProvider.getUriForFile(context, context.packageName + ".files", copy.file)
+
+/** Opens a result file in an app that views its type; a text type no app claims (Markdown, CSV) tries plain text before giving up. */
+internal fun openResultCopy(context: Context, copy: SwarmResultCopy, report: (String) -> Unit) {
+    val uri = try { resultUri(context, copy) } catch (_: IllegalArgumentException) { report("Couldn't open ${copy.name}."); return }
+    val types = listOf(copy.mime) + if (copy.mime.startsWith("text/") && copy.mime != "text/plain") listOf("text/plain") else emptyList()
+    for (type in types) {
+        try {
+            context.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, type).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                .apply { clipData = ClipData.newRawUri(copy.name, uri) })
+            return
+        } catch (_: ActivityNotFoundException) { }
+    }
+    report("No app on this phone opens ${copy.name}. Use Share or Save instead.")
+}
+
+internal fun shareResultCopy(context: Context, copy: SwarmResultCopy, report: (String) -> Unit) {
+    val uri = try { resultUri(context, copy) } catch (_: IllegalArgumentException) { report("Couldn't share ${copy.name}."); return }
+    val send = Intent(Intent.ACTION_SEND).setType(copy.mime).putExtra(Intent.EXTRA_STREAM, uri).putExtra(Intent.EXTRA_SUBJECT, copy.name)
+        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION).apply { clipData = ClipData.newRawUri(copy.name, uri) }
+    try { context.startActivity(Intent.createChooser(send, "Share ${copy.name}").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)) }
+    catch (_: ActivityNotFoundException) { report("No app on this phone can receive the file. Use Save instead.") }
 }
 
 /**
