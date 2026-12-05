@@ -38,7 +38,7 @@ internal data class ModelChoices(
     val error: String?,
     val onRefresh: () -> Unit,
 ) {
-    val openRouterModels: List<CatalogModel> get() = models.filterNot { it.id.startsWith(OPENAI_MODEL_PREFIX) || isCustomModel(it.id) }
+    val openRouterModels: List<CatalogModel> get() = models.filterNot { it.id.startsWith(OPENAI_MODEL_PREFIX) }
 
     /** The model's display name, or the ID itself when the list doesn't have it. */
     fun label(id: String): String = openRouterModels.firstOrNull { it.id == id }?.name ?: id

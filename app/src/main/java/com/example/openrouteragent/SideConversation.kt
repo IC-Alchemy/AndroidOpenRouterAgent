@@ -14,8 +14,8 @@ import java.io.IOException
  * request carries a read-only copy of the main chat; nothing from the side conversation is written to the main chat.
  *
  * Side requests are plain Chat Completions calls without tools, streamed to the selected model's provider: OpenRouter
- * with the OpenRouter key, api.openai.com with the OpenAI key for "openai-direct/" models, or a saved provider's base
- * URL with that provider's key for "custom/" models. Each key only goes to its own host.
+ * with the OpenRouter key, or api.openai.com with the OpenAI key for "openai-direct/" models. Each key only goes to
+ * its own host.
  */
 
 internal const val SIDE_OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"

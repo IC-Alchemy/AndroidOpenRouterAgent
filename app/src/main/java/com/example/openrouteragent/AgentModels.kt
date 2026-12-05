@@ -32,8 +32,6 @@ data class AgentConfig(
     val openAiCodeInterpreter: Boolean = false,
     /** OpenAI vector store IDs (vs_…) for OpenAI's hosted file_search tool, separated by commas. Empty turns it off. */
     val openAiFileSearchStores: String = "",
-    /** OpenAI-compatible providers the user saved. Their keys are stored encrypted, apart from this config. */
-    val modelProviders: List<ModelProvider> = emptyList(),
     val sdk: SdkSettings = SdkSettings(),
     val customTools: List<CustomAgentTool> = emptyList(),
     val savedSkills: List<SavedAgentSkill> = emptyList(),
@@ -223,10 +221,6 @@ fun AgentConfig.settingsError(): String? = when {
     openAiKey.trim().any { it.code !in 33..126 } -> "Enter an OpenAI API key without spaces."
     openAiKey.isNotBlank() && openAiKey.trim() == apiKey.trim() -> "The OpenAI key and the OpenRouter key must be different."
     vectorStoreIdsError(openAiFileSearchStores) != null -> vectorStoreIdsError(openAiFileSearchStores)
-    modelProviders.firstNotNullOfOrNull { it.settingsError() } != null -> modelProviders.firstNotNullOfOrNull { it.settingsError() }
-    modelProviders.map { it.id }.distinct().size != modelProviders.size -> "Each provider needs a different ID."
-    modelProviders.any { it.apiKey.isNotBlank() && (it.apiKey.trim() == apiKey.trim() || it.apiKey.trim() == openAiKey.trim()) } ->
-        "A provider key must differ from the OpenRouter and OpenAI keys."
     managementKey.trim().any { it.code !in 33..126 } -> "Enter a management key without spaces."
     managementKey.isNotBlank() && managementKey.trim() == apiKey.trim() ->
         "A management key can't send chats. Use a regular API key for chats."

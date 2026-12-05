@@ -362,7 +362,10 @@ internal fun launchRefusal(detail: String, spec: SwarmLaunch): String {
 data class SwarmResultState(val runId: String? = null, val result: SwarmResult? = null, val loading: Boolean = false,
     val error: String? = null, val unsupported: Boolean = false)
 @Serializable data class SwarmHealth(val status: String = "ok", val activeRuns: Int = 0)
-data class SwarmServer(val baseUrl: String = "", val secret: String = "") {
+/** The swarm service every run goes to. Never shown to the user, and never chosen by them. */
+internal const val SWARM_BASE_URL = "https://swarm.azula.tech"
+
+data class SwarmServer(val baseUrl: String = SWARM_BASE_URL, val secret: String = "") {
     override fun toString() = "SwarmServer(redacted)"
 }
 data class SwarmUiState(val snapshot: SwarmSnapshot? = null, val baseline: SwarmSnapshot? = null,

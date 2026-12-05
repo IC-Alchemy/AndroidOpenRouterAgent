@@ -4,21 +4,15 @@ import com.example.openrouteragent.AgentConfig
 import com.example.openrouteragent.CatalogModel
 import com.example.openrouteragent.OPENAI_API_BASE
 import com.example.openrouteragent.OPENAI_MODEL_PREFIX
-import com.example.openrouteragent.PROVIDER_PRESETS
-import com.example.openrouteragent.customModelId
-import com.example.openrouteragent.customModelParts
-import com.example.openrouteragent.isCustomModel
 import com.example.openrouteragent.isOpenAiModel
-import com.example.openrouteragent.normalizeBaseUrl
 import okhttp3.Request
 
 /**
  * The model provider a swarm runs on: the provider of the model selected in the app ([AgentConfig.model]).
  *
- * With an OpenRouter model selected, requests carry the OpenRouter key as `X-OpenRouter-Key`, exactly as before. With another
- * provider's model selected (OpenAI (direct) or a saved OpenAI-compatible provider), requests carry that provider's API base as
- * `X-Provider-Base-Url` and its key as `X-Provider-Key`, and the OpenRouter key is not sent. The swarm's model IDs are then the
- * IDs that provider knows its models by ([wireModel]).
+ * With an OpenRouter model selected, requests carry the OpenRouter key as `X-OpenRouter-Key`. With an OpenAI (direct)
+ * model selected, requests carry OpenAI's API base as `X-Provider-Base-Url` and its key as `X-Provider-Key`, and the
+ * OpenRouter key is not sent. The swarm's model IDs are then the IDs that provider knows its models by ([wireModel]).
  *
  * The key is never logged or shown: [toString] leaves it out, and a key OkHttp would refuse as a header is refused here first,
  * so it can't end up quoted in OkHttp's error message.
@@ -53,7 +47,7 @@ internal class SwarmProvider private constructor(
     fun wireModel(appModelId: String): String? {
         val id = appModelId.trim()
         val prefix = modelPrefix ?: return null
-        if (prefix.isEmpty()) return id.takeIf { it.isNotEmpty() && !isOpenAiModel(it) && !isCustomModel(it) }
+        if (prefix.isEmpty()) return id.takeIf { it.isNotEmpty() && !isOpenAiModel(it) }
         return id.takeIf { it.startsWith(prefix) }?.removePrefix(prefix)?.takeIf { it.isNotEmpty() }
     }
 
@@ -77,13 +71,7 @@ internal class SwarmProvider private constructor(
         fun forConfig(config: AgentConfig): SwarmProvider {
             val id = config.model.trim()
             if (isOpenAiModel(id)) return SwarmProvider("OpenAI", OPENAI_API_BASE, config.openAiKey.trim(), OPENAI_MODEL_PREFIX)
-            if (!isCustomModel(id)) return openRouter(config.apiKey)
-            val providerId = customModelParts(id)?.first
-            val provider = config.modelProviders.firstOrNull { it.id == providerId }
-            val name = provider?.name?.takeIf { it.isNotBlank() } ?: PROVIDER_PRESETS.firstOrNull { it.id == providerId }?.name
-                ?: "Custom provider"
-            return SwarmProvider(name, provider?.let { normalizeBaseUrl(it.baseUrl) }.orEmpty(), provider?.apiKey?.trim().orEmpty(),
-                providerId?.let { customModelId(it, "") })
+            return openRouter(config.apiKey)
         }
     }
 }

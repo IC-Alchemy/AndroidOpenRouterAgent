@@ -18,9 +18,9 @@ import java.io.IOException
  * every prompt is the other side's last reply. A run ends at the turn limit, at the time limit, when the user stops
  * it, when a reply is hidden by the content policy, or on an error. Nothing here reaches the chat library.
  *
- * A turn is a plain Chat Completions call without tools, like the side conversation, so OpenRouter models, OpenAI
- * (direct) models and saved providers can all take part. This is the Android port of the desktop app's Conversation
- * Mode; where the desktop forks a separate process, Android uses its own coroutine and HTTP client.
+ * A turn is a plain Chat Completions call without tools, like the side conversation, so OpenRouter models and OpenAI
+ * (direct) models can both take part. This is the Android port of the desktop app's Conversation Mode; where the
+ * desktop forks a separate process, Android uses its own coroutine and HTTP client.
  */
 
 /** Most seconds a conversation may run. Matches the desktop app, and fits an Int of milliseconds. */
@@ -124,14 +124,7 @@ internal fun conversationSideError(config: AgentConfig, modelId: String): String
     if (isOpenAiModel(id)) {
         return if (config.openAiKey.isBlank()) "Add your OpenAI API key in Settings first." else null
     }
-    val custom = customModelParts(id)
-    if (custom == null) {
-        return if (config.apiKey.isBlank()) "Add your OpenRouter API key in Settings first." else null
-    }
-    val provider = config.modelProviders.firstOrNull { it.id == custom.first }
-        ?: return "Add this provider again in Settings."
-    if (provider.apiKey.isBlank()) return "Add your ${provider.name} API key in Settings first."
-    return provider.settingsError()
+    return if (config.apiKey.isBlank()) "Add your OpenRouter API key in Settings first." else null
 }
 
 /** The reason a typed turn limit can't be used, or null when it is fine or still empty. */
@@ -152,9 +145,9 @@ internal fun secondsLimitError(text: String): String? {
 }
 
 /**
- * Where a side's turns go, from its model ID: the model's own provider (OpenRouter, OpenAI (direct) or a saved provider)
- * with that provider's key. The side conversation, chat titles, mini apps and creating with AI use it too, so every plain
- * chat call follows the selected model's provider. [openRouterUrl] is OpenRouter's Chat Completions URL.
+ * Where a side's turns go, from its model ID: the model's own provider (OpenRouter or OpenAI (direct)) with that
+ * provider's key. The side conversation, chat titles, mini apps and creating with AI use it too, so every plain chat
+ * call follows the selected model's provider. [openRouterUrl] is OpenRouter's Chat Completions URL.
  */
 internal fun conversationTarget(
     config: AgentConfig,
@@ -166,13 +159,6 @@ internal fun conversationTarget(
     if (isOpenAiModel(id)) {
         return ConversationTarget(SIDE_OPENAI_URL, config.openAiKey.trim(), openAiModelId(id), "OpenAI",
             openRouter = false, includeUsageInStream = true)
-    }
-    val custom = customModelParts(id)
-    if (custom != null) {
-        val provider = config.modelProviders.first { it.id == custom.first }
-        val base = normalizeBaseUrl(provider.baseUrl) ?: provider.baseUrl.trimEnd('/')
-        return ConversationTarget("$base/chat/completions", provider.apiKey.trim(), custom.second, provider.name,
-            openRouter = false, includeUsageInStream = false)
     }
     return ConversationTarget(openRouterUrl, config.apiKey.trim(), id, "OpenRouter",
         openRouter = true, includeUsageInStream = false)
