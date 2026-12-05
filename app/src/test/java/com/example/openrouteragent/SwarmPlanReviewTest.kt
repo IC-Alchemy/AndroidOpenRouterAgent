@@ -51,6 +51,20 @@ class SwarmPlanReviewTest {
         assertEquals("You are UX Writer, the Copy. Writes the screen text", launch.agents[1].instructions)
     }
 
+    @Test fun sendsSandboxGrantAndInitialTaskOnlyForTheSelectedPeer() {
+        val selected = proposal.agents.mapIndexed { index, agent ->
+            if (index == 1) agent.copy(enableShell = true, initialTask = "Run the Python check.") else agent
+        }
+        val supported = proposal.copy(shellAvailable = true)
+        val launch = supported.toLaunch("plan", selected, .75, 8, "default/model")
+        val agents = Json.parseToJsonElement(swarmJson.encodeToString(launch)).jsonObject["agents"]!!.jsonArray
+        assertFalse("enableShell" in agents[0].jsonObject)
+        assertFalse("initialTask" in agents[0].jsonObject)
+        assertTrue(agents[1].jsonObject.getValue("enableShell").jsonPrimitive.boolean)
+        assertEquals("Run the Python check.", agents[1].jsonObject.getValue("initialTask").jsonPrimitive.content)
+        assertFalse(proposal.toLaunch("plan", selected, .75, 8, "default/model").agents[1].enableShell)
+    }
+
     @Test fun exactlyOneLeadAndUniqueIds() {
         val team = listOf(ProposedAgent("", "Helper", isNew = true), ProposedAgent("", "Helper_", isNew = true, entrypoint = true),
             ProposedAgent("x", "X", entrypoint = true))

@@ -50,8 +50,8 @@ import com.example.openrouteragent.data.swarm.*
                     draft.locals.forEachIndexed { i, a ->
                         if (i > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant, thickness = StudioHairlineWidth)
                         key(a.catalogId) {
-                            TeamRow(a, draft, onDraft, onPickModel)
-                            draft.workersOf(a.catalogId).forEach { w -> key(w.catalogId) { TeamRow(w, draft, onDraft, onPickModel) } }
+                            TeamRow(a, draft, onDraft, onPickModel, library?.shellAvailable == true)
+                            draft.workersOf(a.catalogId).forEach { w -> key(w.catalogId) { TeamRow(w, draft, onDraft, onPickModel, false) } }
                         }
                     }
                     cost?.let { Telemetry("planned for ${usd(it)}", Modifier.padding(start = 16.dp, bottom = 10.dp)) }
@@ -60,18 +60,19 @@ import com.example.openrouteragent.data.swarm.*
         }
     }
     if (adding) LibrarySheet(library, draft, onDismiss = { adding = false }, onRetry = onLoadLibrary) { entry ->
-        onDraft((draft ?: TeamDraft(emptyList())).add(entry, defaultModel)); adding = false
+        onDraft((draft ?: TeamDraft(emptyList())).add(entry, defaultModel, library?.shellAvailable == true)); adding = false
     }
 }
 
-@Composable private fun TeamRow(a: DraftAgent, draft: TeamDraft, onDraft: (TeamDraft) -> Unit, onPickModel: (DraftAgent) -> Unit) {
+@Composable private fun TeamRow(a: DraftAgent, draft: TeamDraft, onDraft: (TeamDraft) -> Unit, onPickModel: (DraftAgent) -> Unit,
+    shellAvailable: Boolean) {
     var menu by remember { mutableStateOf(false) }
     Row(Modifier.fillMaxWidth().padding(start = if (a.isWorker) 40.dp else 12.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         AgentMonogram(a.name, size = if (a.isWorker) 28.dp else 36.dp, lead = a.lead)
         Column(Modifier.weight(1f)) {
             Box {
-                Row(Modifier.heightIn(min = 32.dp).clickable(enabled = !a.isWorker && !a.lead, role = Role.Button,
+                Row(Modifier.heightIn(min = 32.dp).clickable(enabled = !a.isWorker && (!a.lead || shellAvailable), role = Role.Button,
                     onClickLabel = "Agent options") { menu = true }, verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(a.name, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -79,10 +80,14 @@ import com.example.openrouteragent.data.swarm.*
                     if (a.isWorker) SwarmPill("Worker", MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 DropdownMenu(menu, { menu = false }) {
-                    DropdownMenuItem(text = { Text("Make lead") }, leadingIcon = { Icon(Icons.Default.Star, null) },
+                    if (!a.lead) DropdownMenuItem(text = { Text("Make lead") }, leadingIcon = { Icon(Icons.Default.Star, null) },
                         onClick = { menu = false; onDraft(draft.makeLead(a.catalogId)) })
+                    if (shellAvailable) DropdownMenuItem(
+                        text = { Text(if (a.enableShell) "Disable sandbox shell" else "Enable sandbox shell") },
+                        onClick = { menu = false; onDraft(draft.setShell(a.catalogId, !a.enableShell)) })
                 }
             }
+            if (a.enableShell) SwarmPill("Sandbox shell", MaterialTheme.colorScheme.secondary)
             val sub = listOfNotNull(a.why.takeIf { it.isNotBlank() }, a.attachTo?.let { host ->
                 "on ${draft.agents.firstOrNull { it.catalogId == host }?.name ?: host}" }).joinToString(" · ")
             if (sub.isNotBlank()) Text(sub, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,

@@ -67,7 +67,9 @@ internal object EventTypeSerializer : TolerantEnumSerializer<EventType>("EventTy
     @EncodeDefault(EncodeDefault.Mode.NEVER) val description: String? = null,
     @EncodeDefault(EncodeDefault.Mode.NEVER) val isNew: Boolean? = null,
     /** A library agent the server picked; the server uses its own prompt and adds [instructions] as extra direction. */
-    @EncodeDefault(EncodeDefault.Mode.NEVER) val catalogId: String? = null)
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val catalogId: String? = null,
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val initialTask: String? = null,
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val enableShell: Boolean = false)
 @Serializable enum class Hiring { OFF, CATALOG, INVENT }
 /**
  * The run's goal, team and limits. [hiring], [questionWaitMinutes] and [backupModel] are run settings of this app.
@@ -81,13 +83,15 @@ internal object EventTypeSerializer : TolerantEnumSerializer<EventType>("EventTy
 /** Continue an ended run: raise limits, change the backup model, or leave the lead a note. Null fields keep the run's values. */
 @Serializable data class ContinueRequest(val maxBudget: Double? = null, val maxTurns: Int? = null, val backupModel: String? = null, val message: String? = null)
 /** The server's agent library (prompts stay on the server). [kind] is "local" or "worker". */
-@Serializable data class LibraryAgent(val id: String, val name: String, val group: String, val kind: String, val summary: String, val suggestedRole: String)
-@Serializable data class SwarmLibrary(val version: String, val agents: List<LibraryAgent>)
+@Serializable data class LibraryAgent(val id: String, val name: String, val group: String, val kind: String, val summary: String, val suggestedRole: String,
+    val shellRecommended: Boolean = false)
+@Serializable data class SwarmLibrary(val version: String, val agents: List<LibraryAgent>, val shellAvailable: Boolean = false)
 /** [kind] is "decision" (OpenRouter Decisions model) or "chat". */
 @Serializable data class PlannerChoice(val kind: String, val model: String)
 @Serializable data class PlanRequest(val goal: String, val planner: PlannerChoice)
 @Serializable data class PlanPick(val id: String, val why: String = "", val attachTo: String? = null)
-@Serializable data class TeamPlan(val lead: PlanPick, val members: List<PlanPick> = emptyList(), val workers: List<PlanPick> = emptyList(), val costUsd: Double = 0.0)
+@Serializable data class TeamPlan(val lead: PlanPick, val members: List<PlanPick> = emptyList(), val workers: List<PlanPick> = emptyList(),
+    val costUsd: Double = 0.0, val requestedAgentCount: Int? = null)
 
 /** Body of POST /v1/swarms/proposals. See docs/swarm-plan-review.md. */
 @Serializable data class SwarmProposalRequest(val prompt: String, val maxBudget: Double = .5, val maxTurns: Int = 12,
@@ -96,10 +100,10 @@ internal object EventTypeSerializer : TolerantEnumSerializer<EventType>("EventTy
 @Serializable data class ProposedAgent(val id: String = "", val name: String = id, val role: String = "",
     val description: String = "", val isNew: Boolean = false, val model: String = "", val instructions: String = "",
     val entrypoint: Boolean = false, val tools: List<JsonObject> = emptyList(), val enableAdvisor: Boolean = false,
-    val catalogId: String? = null)
+    val catalogId: String? = null, val initialTask: String = "", val enableShell: Boolean = false)
 /** Response of POST /v1/swarms/proposals: the improved plan and the proposed team, shown to the user once. */
 @Serializable data class SwarmProposal(val proposalId: String? = null, val originalPrompt: String = "",
-    val improvedPlan: String = "", val agents: List<ProposedAgent> = emptyList())
+    val improvedPlan: String = "", val agents: List<ProposedAgent> = emptyList(), val shellAvailable: Boolean = false)
 /** A proposal plus the request that produced it, kept so the review survives the sheet being closed. */
 data class SwarmDraft(val request: SwarmProposalRequest, val proposal: SwarmProposal)
 
@@ -153,7 +157,10 @@ internal fun SwarmProposal.toLaunch(plan: String, team: List<ProposedAgent>, max
         }
         SwarmAgentSpec(id, name, model, entrypoint = i == entry, instructions = instructions, tools = agent.tools,
             enableAdvisor = agent.enableAdvisor, role = role.ifEmpty { null }, description = description.ifEmpty { null },
-            isNew = agent.isNew, catalogId = catalogId)
+            isNew = agent.isNew, catalogId = catalogId,
+            initialTask = if (i == entry) null else agent.initialTask.trim().ifBlank { description }
+                .ifBlank { "Begin the work assigned to $name and report your result to the lead." }.take(2000),
+            enableShell = shellAvailable && agent.enableShell)
     }
     return SwarmLaunch(plan.trim(), maxBudget, maxTurns, specs, hiring, questionWaitMinutes, backupModel?.takeIf { it.isNotBlank() },
         proposalId = proposalId?.takeIf { it.isNotBlank() }, originalPrompt = originalPrompt.trim().ifEmpty { null })

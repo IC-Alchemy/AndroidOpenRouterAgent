@@ -3,6 +3,8 @@ package com.example.openrouteragent.ui.swarm
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
@@ -87,7 +89,7 @@ import com.example.openrouteragent.data.swarm.*
     }
 
     editing?.let { i ->
-        AgentEditor(team.getOrNull(i), onDismiss = { editing = null }) { edited ->
+        AgentEditor(team.getOrNull(i), proposal.shellAvailable, onDismiss = { editing = null }) { edited ->
             edit(if (i in team.indices) team.mapIndexed { j, a -> if (j == i) edited else a } else team + edited)
             editing = null
         }
@@ -116,6 +118,7 @@ import com.example.openrouteragent.data.swarm.*
                 }
             }
             val sub = listOf(a.role, a.description).filter { it.isNotBlank() }.joinToString(" · ")
+            if (a.enableShell) SwarmPill("Sandbox shell", MaterialTheme.colorScheme.secondary)
             if (sub.isNotBlank()) Text(sub, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 2, overflow = TextOverflow.Ellipsis)
             AssistChip(onClick = onModel, label = { Text(model.ifBlank { "Choose model" }, fontFamily = FontFamily.Monospace, maxLines = 1, overflow = TextOverflow.Ellipsis) },
@@ -127,21 +130,32 @@ import com.example.openrouteragent.data.swarm.*
 }
 
 /** Edits one agent, or adds one when [start] is null. An agent the user adds counts as new. */
-@Composable private fun AgentEditor(start: ProposedAgent?, onDismiss: () -> Unit, onSave: (ProposedAgent) -> Unit) {
+@Composable private fun AgentEditor(start: ProposedAgent?, shellAvailable: Boolean, onDismiss: () -> Unit, onSave: (ProposedAgent) -> Unit) {
     var name by remember(start) { mutableStateOf(start?.name.orEmpty()) }
     var role by remember(start) { mutableStateOf(start?.role.orEmpty()) }
     var description by remember(start) { mutableStateOf(start?.description.orEmpty()) }
     var instructions by remember(start) { mutableStateOf(start?.instructions.orEmpty()) }
+    var task by remember(start) { mutableStateOf(start?.initialTask.orEmpty()) }
+    var enableShell by remember(start) { mutableStateOf(start?.enableShell == true) }
     val library = start?.catalogId != null
     val nameOk = isValidAgentName(name)
     AlertDialog(onDismissRequest = onDismiss,
         title = { Text(if (start == null) "Add agent" else "Edit ${start.name.ifBlank { "agent" }}") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(name, { name = it }, label = { Text("Name") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
                     isError = name.isNotBlank() && !nameOk, supportingText = { Text("Letters, numbers, spaces, _ and -.") })
                 OutlinedTextField(role, { role = it }, label = { Text("Role") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(description, { description = it }, label = { Text("What it does") }, minLines = 2, modifier = Modifier.fillMaxWidth())
+                if (start?.entrypoint != true) OutlinedTextField(task, { task = it }, label = { Text("Initial assignment") },
+                    minLines = 2, modifier = Modifier.fillMaxWidth())
+                if (shellAvailable) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Sandbox shell")
+                        Text("Persistent server workspace with Bash, Python, pip and npm.", style = MaterialTheme.typography.bodySmall)
+                    }
+                    Switch(checked = enableShell, onCheckedChange = { enableShell = it })
+                }
                 OutlinedTextField(instructions, { instructions = it }, label = { Text(if (library) "Extra instructions (optional)" else "Instructions (optional)") },
                     minLines = 3, modifier = Modifier.fillMaxWidth(),
                     supportingText = { Text(if (library) "This agent keeps its own library prompt. Anything you write here is added to it."
@@ -151,7 +165,8 @@ import com.example.openrouteragent.data.swarm.*
         confirmButton = {
             TextButton(enabled = nameOk, onClick = {
                 val base = start ?: ProposedAgent(isNew = true)
-                onSave(base.copy(name = name.trim(), role = role.trim(), description = description.trim(), instructions = instructions.trim()))
+                onSave(base.copy(name = name.trim(), role = role.trim(), description = description.trim(), instructions = instructions.trim(),
+                    initialTask = task.trim().take(2000), enableShell = shellAvailable && enableShell))
             }) { Text("Save") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } })
