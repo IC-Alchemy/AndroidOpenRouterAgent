@@ -108,7 +108,11 @@ internal fun summaryFailureText(e: Throwable): String = when {
         "Summary failed: ${summaryReason(e.reason)} " + (e.costUsd?.let { "Cost: ${costLabel(it)}." } ?: "No charge was reported.")
     e is SwarmHttpException && e.code == 404 -> "The swarm server no longer has this run, so it can't be summarised. Nothing was written."
     e is SwarmHttpException && e.code == 400 && e.error == "missing_or_invalid_openrouter_key" ->
-        "The server says the API key is missing or invalid. Check it in Settings. Nothing was written."
+        "The server says the OpenRouter key is missing or invalid. Check it in Settings. Nothing was written."
+    e is SwarmHttpException && e.code == 400 && e.error == "missing_or_invalid_provider_key" ->
+        "The server says the selected provider's API key is missing or invalid. Check it in Settings. Nothing was written."
+    e is SwarmHttpException && e.code == 400 && e.error == "invalid_provider_base_url" ->
+        "The server can't use the selected provider's base URL (it must be a public https address). Check it in Settings. Nothing was written."
     e is SwarmHttpException && e.code == 400 -> "The server rejected the summary request (HTTP 400). Nothing was written."
     e is SwarmHttpException && (e.code == 401 || e.code == 403) ->
         "The swarm server refused the dev secret (HTTP ${e.code}). Check it in Swarm settings. Nothing was written."

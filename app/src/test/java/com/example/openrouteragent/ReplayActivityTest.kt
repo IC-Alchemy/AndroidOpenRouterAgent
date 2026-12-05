@@ -425,7 +425,7 @@ class ReplayActivityTest {
         vm.awaitReady()
         vm.summarize()
         idleUntil("the notice") { vm.notice(ReplayNoticeKind.SUMMARY) != null }
-        assertTrue(vm.notice(ReplayNoticeKind.SUMMARY)!!.text, "OpenRouter key" in vm.notice(ReplayNoticeKind.SUMMARY)!!.text)
+        assertTrue(vm.notice(ReplayNoticeKind.SUMMARY)!!.text, "OpenRouter API key" in vm.notice(ReplayNoticeKind.SUMMARY)!!.text)
         assertEquals("nothing was sent", 1, mock.requestCount)
         assertTrue(vm.work.value.isEmpty())
     }
@@ -438,6 +438,8 @@ class ReplayActivityTest {
         assertTrue(summaryFailureText(SwarmHttpException(502, "summary_failed", "summary_error")).contains("No charge was reported"))
         assertTrue(summaryFailureText(SwarmHttpException(404, "run_not_found")).contains("no longer has this run"))
         assertTrue(summaryFailureText(SwarmHttpException(400, "missing_or_invalid_openrouter_key")).contains("OpenRouter key"))
+        assertTrue(summaryFailureText(SwarmHttpException(400, "missing_or_invalid_provider_key")).contains("provider's API key"))
+        assertTrue(summaryFailureText(SwarmHttpException(400, "invalid_provider_base_url")).contains("base URL"))
         assertTrue(summaryFailureText(SwarmHttpException(401)).contains("dev secret"))
         // Timeouts and dropped connections: the server may still have billed the call.
         assertTrue(summaryFailureText(SocketTimeoutException("timeout")).contains("cost is unknown"))
