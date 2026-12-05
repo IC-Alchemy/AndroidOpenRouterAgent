@@ -187,7 +187,7 @@ class SideConversationTest {
             try {
                 SideConversationClient().stream(target, listOf(user("hi")), null) {}
                 fail("expected an error")
-            } catch (e: SideRequestException) {
+            } catch (e: ChatRequestException) {
                 assertEquals("OpenRouter HTTP 401. Bad key [API key]", e.message)
             }
         }
@@ -273,7 +273,7 @@ class SideConversationModelTest {
     fun failureShowsAnErrorCardThatIsNotSentAgain() {
         val scope = TestScope(StandardTestDispatcher())
         val fake = FakeStream()
-        fake.reply = { throw SideRequestException("OpenRouter HTTP 429. Slow down") }
+        fake.reply = { throw ChatRequestException("OpenRouter HTTP 429. Slow down") }
         val side = SideConversationModel(scope, fake.streamer, clock = { 0L })
         side.prompt = "one"
         side.send(openRouter, null, null)

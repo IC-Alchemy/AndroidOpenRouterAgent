@@ -3,6 +3,7 @@ package com.example.openrouteragent
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.LocalDateTime
@@ -102,8 +103,8 @@ class ChatTitlesTest {
     fun theTitleIsReadFromAChatCompletionsReply() {
         val reply = JSONObject().put("choices", org.json.JSONArray().put(JSONObject()
             .put("message", JSONObject().put("role", "assistant").put("content", "Bike chain repair")))).toString()
-        assertEquals("Bike chain repair", titleFromResponse(reply))
-        assertEquals("", titleFromResponse("not json"))
-        assertEquals("", titleFromResponse("""{"choices":[]}"""))
+        assertEquals("Bike chain repair", chatReplyText(reply, "OpenRouter", ""))
+        assertThrows(ChatRequestException::class.java) { chatReplyText("not json", "OpenRouter", "") }
+        assertThrows(ChatRequestException::class.java) { chatReplyText("""{"choices":[]}""", "OpenRouter", "") }
     }
 }

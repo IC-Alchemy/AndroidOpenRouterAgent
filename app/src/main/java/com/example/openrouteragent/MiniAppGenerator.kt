@@ -1,22 +1,14 @@
 package com.example.openrouteragent
 
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
-import okhttp3.Call
-import okhttp3.Callback
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
-import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
-import okhttp3.Request
-import okhttp3.RequestBody.Companion.toRequestBody
-import okhttp3.Response
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
 import java.util.concurrent.TimeUnit
-import kotlin.coroutines.resumeWithException
 
 internal const val MINI_APP_GENERATOR_SYSTEM_PROMPT = """You are an expert Android mobile web-app designer and creative engineer. Convert the user's request into a distinctive, tactile, self-contained single-file HTML5 Mini App crafted specifically for an Android phone screen.
 
@@ -227,7 +219,7 @@ internal class MiniAppGenerator(
         for ((idx, mode) in modes.withIndex()) {
             try {
                 return sendCompletionRequest(config, model, systemPrompt, userPrompt, mode)
-            } catch (e: HttpStatusException) {
+            } catch (e: ChatRequestException) {
                 lastError = e
                 // If an endpoint rejects response_format (HTTP 400/422 or OpenRouter 404 parameter mismatch), retry softer.
                 val canFallback = idx < modes.lastIndex && (
@@ -263,8 +255,6 @@ internal class MiniAppGenerator(
         } catch (e: ConversationSetupException) {
             throw IllegalArgumentException(e.message, e)
         }
-        val apiKey = target.apiKey
-        val providerLabel = target.label
 
         val messages = JSONArray()
             .put(JSONObject().put("role", "system").put("content", systemPrompt))
@@ -294,91 +284,7 @@ internal class MiniAppGenerator(
             }
             ResponseFormatMode.PLAIN -> Unit
         }
-        val requestBuilder = Request.Builder()
-            .url(target.url)
-            .header("Authorization", "Bearer $apiKey")
-            .apply { if (target.openRouter) openRouterAttribution() }
-            .header("Accept", "application/json")
-
-        val request = requestBuilder.post(body.toString().toRequestBody(JSON_MEDIA_TYPE)).build()
-        val rawResponse = executeRequest(request, providerLabel, apiKey)
-        val payload = runCatching { JSONObject(rawResponse) }
-            .getOrElse { throw IOException("$providerLabel returned an invalid JSON response.", it) }
-        openRouterError(payload)?.let { throw IOException(redactSecret(it, apiKey)) }
-
-        val choice = payload.optJSONArray("choices")?.optJSONObject(0)
-            ?: throw IOException("$providerLabel returned no completion choices.")
-        val message = choice.optJSONObject("message")
-            ?: throw IOException("$providerLabel returned no completion message.")
-        val text = extractCompletionText(message.opt("content")).ifBlank {
-            extractCompletionText(message.opt("refusal")).also { refusal ->
-                if (refusal.isNotBlank()) throw IOException(redactSecret(refusal, apiKey))
-            }
-        }
-        if (text.isBlank()) throw IOException("$providerLabel returned an empty completion.")
-        return text
-    }
-
-    private suspend fun executeRequest(request: Request, providerLabel: String, apiKey: String): String =
-        suspendCancellableCoroutine { continuation ->
-            val call = http.newCall(request)
-            continuation.invokeOnCancellation { call.cancel() }
-            call.enqueue(object : Callback {
-                override fun onFailure(call: Call, e: IOException) {
-                    if (!continuation.isActive) return
-                    val message = if (e is java.net.SocketTimeoutException) {
-                        "$providerLabel timed out while building the mini app."
-                    } else {
-                        "Could not connect to $providerLabel. Check your connection and settings."
-                    }
-                    continuation.resumeWithException(IOException(message, e))
-                }
-
-                override fun onResponse(call: Call, response: Response) {
-                    response.use { res ->
-                        if (!continuation.isActive) return
-                        val result = runCatching {
-                            if (!res.isSuccessful) {
-                                val peek = res.peekBody(8192).string()
-                                val detail = runCatching { openRouterError(JSONObject(peek)) }.getOrNull()
-                                val cleanDetail = redactSecret(detail ?: res.message, apiKey)
-                                throw HttpStatusException(res.code, "$providerLabel HTTP ${res.code}. $cleanDetail")
-                            }
-                            readLimitedBody(res, providerLabel)
-                        }
-                        continuation.resumeWith(result)
-                    }
-                }
-            })
-        }
-
-    private fun readLimitedBody(response: Response, providerLabel: String, maxBytes: Long = 4_000_000): String {
-        val source = response.body?.source() ?: throw IOException("$providerLabel returned an empty response.")
-        if (source.request(maxBytes + 1)) {
-            throw IOException("$providerLabel response exceeded ${maxBytes / 1_000_000} MB.")
-        }
-        return source.readUtf8()
-    }
-
-    private fun extractCompletionText(value: Any?): String = when (value) {
-        is String -> value
-        is JSONArray -> buildString {
-            for (i in 0 until value.length()) {
-                val part = value.optJSONObject(i) ?: continue
-                if (part.optString("type") in setOf("text", "output_text")) {
-                    append(part.optString("text"))
-                }
-            }
-        }
-        else -> ""
-    }
-
-    private fun redactSecret(message: String, secret: String): String =
-        if (secret.isBlank()) message else message.replace(secret, "[API key]")
-
-    private class HttpStatusException(val code: Int, message: String) : IOException(message)
-
-    companion object {
-        private val JSON_MEDIA_TYPE = "application/json".toMediaType()
+        val request = plainChatRequest(target.url, target.apiKey, target.openRouter, body)
+        return completeChat(http, request, target.label, target.apiKey, maxBytes = 4_000_000)
     }
 }
