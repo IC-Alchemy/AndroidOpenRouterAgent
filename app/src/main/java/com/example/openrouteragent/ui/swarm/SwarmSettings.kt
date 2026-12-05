@@ -28,7 +28,7 @@ import kotlinx.coroutines.*
         finally { busy = false }
     }
     Text("Swarm Server (Dev)", style = MaterialTheme.typography.titleLarge)
-    Text("Use only your own trusted HTTPS server. Starting a swarm sends your saved OpenRouter key to that server; it can spend against your account.")
+    Text("Use only your own trusted HTTPS server. Starting a swarm sends the API key of the selected model's provider (OpenRouter, or the other provider you chose) to that server; it can spend against your account.")
     OutlinedTextField(url, { url = it }, label = { Text("Swarm Base URL") }, singleLine = true, enabled = !busy, modifier = Modifier.fillMaxWidth())
     OutlinedTextField(secret, { secret = it }, label = { Text("Swarm Dev Secret") }, singleLine = true, enabled = !busy,
         visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth())

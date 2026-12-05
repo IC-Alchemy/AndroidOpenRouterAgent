@@ -246,12 +246,11 @@ class AgentViewModel internal constructor(
         if (isLoading) return fail(null)
         val model = selectedModel ?: return fail(selectedCustomModelError ?:
             if (catalogLoading) "Loading models…" else "Open Models to choose a model.")
-        if (isCustomModel(model.id)) return fail("Choose an OpenRouter or OpenAI model to use the side conversation.")
-        val target = if (isOpenAiModel(model.id)) SideTarget.openAi(config.openAiKey, openAiModelId(model.id))
-            else SideTarget.openRouter(config.apiKey, model.id)
-        if (target.apiKey.isBlank()) {
-            return fail(if (target.openRouter) "Add your OpenRouter API key in Settings first."
-                else "Add your OpenAI API key in Settings first.")
+        // The selected model's own provider and key: OpenRouter, OpenAI (direct) or a saved provider.
+        val target = try {
+            SideTarget.from(conversationTarget(config, model.id))
+        } catch (e: ConversationSetupException) {
+            return fail(e.message?.redactModelKeys(config))
         }
         side.send(target, if (side.includeMainContext) mainChatContextForSide() else null,
             textModerator?.takeIf { config.enableModeration }, text)
@@ -1477,21 +1476,21 @@ class AgentViewModel internal constructor(
         }
     }
 
-    /** Creating with AI calls OpenRouter, so it needs an OpenRouter key and an OpenRouter model. */
-    private fun openRouterAssistantModel(): CatalogModel {
-        require(openRouterReady) { "Connect OpenRouter in Settings first. Creating with AI uses OpenRouter." }
-        val model = selectedModel ?: throw IllegalStateException("Choose a model first.")
-        require(!isOpenAiModel(model.id) && !isCustomModel(model.id)) {
-            "Creating with AI uses OpenRouter. Choose an OpenRouter model in Models first."
-        }
-        return model
-    }
+    /**
+     * Creating with AI calls the selected model on its own provider (OpenRouter, OpenAI (direct) or a saved provider),
+     * so it needs that provider's key. The assistant reports a missing key by name.
+     */
+    private fun assistantModel(): CatalogModel = selectedModel ?: throw IllegalStateException("Choose a model first.")
+
+    /** True when the selected model's provider has what a plain chat call needs (its key and base URL). */
+    internal val selectedProviderReady: Boolean
+        get() = selectedModel?.let { conversationSideError(config, it.id) == null } == true
 
     internal suspend fun createCustomizationWithModel(kind: CustomizationKind, prompt: String): String {
         check(activePrompt == null && !isLoading && !isWorkingChat && !isExporting && !isModerating) {
             "Wait for the current task to finish before updating settings."
         }
-        val model = openRouterAssistantModel()
+        val model = assistantModel()
         val update = customizationAssistant.create(config, model, kind, prompt)
         saveSettings(update.config)
         return update.summary
@@ -1501,19 +1500,19 @@ class AgentViewModel internal constructor(
         check(activePrompt == null && !isLoading && !isWorkingChat && !isExporting && !isModerating) {
             "Wait for the current task to finish before updating settings."
         }
-        val model = openRouterAssistantModel()
+        val model = assistantModel()
         val update = customizationAssistant.improve(config, model, target, prompt)
         saveSettings(update.config)
         return update.summary
     }
 
     internal suspend fun createMiniAppWithModel(prompt: String): MiniApp {
-        val model = openRouterAssistantModel()
+        val model = assistantModel()
         return miniAppGenerator.createMiniApp(config, model, miniAppRepository(app), prompt)
     }
 
     internal suspend fun editMiniAppWithModel(id: String, changeRequest: String): MiniApp {
-        val model = openRouterAssistantModel()
+        val model = assistantModel()
         return miniAppGenerator.editMiniApp(config, model, miniAppRepository(app), id, changeRequest)
     }
 
@@ -1799,16 +1798,19 @@ class AgentViewModel internal constructor(
     }
 
     /**
-     * A new chat is titled from its first prompt at once. This asks DeepSeek for a short title in the background and
-     * saves it over that stand-in title, unless the chat was renamed meanwhile. Without an OpenRouter key, or when the
-     * call fails, the stand-in title stays.
+     * A new chat is titled from its first prompt at once. This asks for a short title in the background, on the chat
+     * model's own provider (DeepSeek for OpenRouter models), and saves it over that stand-in title, unless the chat was
+     * renamed meanwhile. Without that provider's key, or when the call fails, the stand-in title stays.
      */
     private fun nameChat(scope: ChatScope, id: String, prompt: String) {
         val writer = titler ?: return
-        val key = config.apiKey
-        if (key.isBlank()) return
+        val target = try {
+            conversationTarget(config, selectedModel?.id ?: config.model)
+        } catch (e: ConversationSetupException) {
+            return
+        }
         viewModelScope.launch {
-            val title = writer.suggest(key, prompt)
+            val title = writer.suggest(target, prompt)
             if (title.isEmpty()) return@launch
             val index = runCatching {
                 withContext(Dispatchers.IO) { if (chats.retitle(scope, id, title)) chats.library(scope) else null }

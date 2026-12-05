@@ -142,9 +142,9 @@ private val tabs = listOf("Team", "Timeline", "Stats")
             }
         }
     }
-    if (launch) SwarmLauncherSheet(agent, vm, { launch = false }) { spec, approved -> launch = false; vm.launch(spec, agent.config.apiKey, approved) }
+    if (launch) SwarmLauncherSheet(agent, vm, { launch = false }) { spec, approved -> launch = false; vm.launch(spec, SwarmProvider.forConfig(agent.config), approved) }
     live?.run?.let { run -> if (resuming) ContinueSheet(agent, run, busy, onDismiss = { resuming = false }) {
-        vm.continueRun(it, agent.config.apiKey) { resuming = false } } }
+        vm.continueRun(it, SwarmProvider.forConfig(agent.config)) { resuming = false } } }
     if (finishConfirm) AlertDialog(onDismissRequest = { finishConfirm = false },
         title = { Text("Finish with current work?") },
         text = { Text("Stop new research, review and delegation. The server will assemble the current work using the remaining budget, or save the available artifacts if it cannot afford another request. An in-flight request may finish first.") },

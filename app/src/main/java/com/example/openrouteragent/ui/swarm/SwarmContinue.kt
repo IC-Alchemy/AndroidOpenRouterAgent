@@ -61,8 +61,8 @@ internal fun plainReason(reason: String?, retried: Boolean = true): String {
 /** Continue an ended run: limits (raised when they were the reason), backup model, and an optional note to the lead. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable internal fun ContinueSheet(agent: AgentViewModel, run: SwarmRun, busy: Boolean, onDismiss: () -> Unit, onSubmit: (ContinueRequest) -> Unit) {
-    val models = agent.availableModels.filterNot { isOpenAiModel(it.id) || isCustomModel(it.id) }
-    val default = models.firstOrNull { it.id == agent.config.model && it.supportsTools }?.id ?: models.firstOrNull { it.supportsTools }?.id.orEmpty()
+    // The run continues on the selected model's provider, so the backup model is one of that provider's.
+    val models = SwarmProvider.forConfig(agent.config).models(agent.availableModels)
     // Start from the run's own backup model (none stays none), not the app default.
     var backup by rememberSaveable { mutableStateOf(run.backupModel.orEmpty()) }
     var picking by remember { mutableStateOf(false) }

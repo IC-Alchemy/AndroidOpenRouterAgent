@@ -934,7 +934,7 @@ private fun MiniAppAiBuilderDialog(
                 )
 
                 val modelCaption = when {
-                    !providerReady -> "Creating with AI uses OpenRouter. Connect OpenRouter in Settings and choose an OpenRouter model."
+                    !providerReady -> "Creating with AI uses the selected model. Add its provider's API key in Settings, or choose another model."
                     selectedModelName.isNullOrBlank() -> "Choose a model first."
                     else -> "Using $selectedModelName"
                 }

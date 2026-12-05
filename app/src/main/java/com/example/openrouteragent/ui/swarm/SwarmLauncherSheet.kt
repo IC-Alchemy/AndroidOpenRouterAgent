@@ -28,9 +28,10 @@ import com.example.openrouteragent.data.swarm.*
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable internal fun SwarmLauncherSheet(agent: AgentViewModel, swarm: SwarmViewModel, onDismiss: () -> Unit,
     onLaunch: (SwarmLaunch, SwarmDraft?) -> Unit) {
-    val models = agent.availableModels.filterNot { isOpenAiModel(it.id) || isCustomModel(it.id) }
-    val default = models.firstOrNull { it.id == agent.config.model && it.supportsTools }?.id
-        ?: models.firstOrNull { it.supportsTools }?.id.orEmpty()
+    // The swarm runs on the selected model's provider, with the model IDs that provider knows.
+    val provider = SwarmProvider.forConfig(agent.config)
+    val models = provider.models(agent.availableModels)
+    val default = provider.defaultModel(agent.config, models)
     val goals by swarm.goals.collectAsState()
     val library by swarm.library.collectAsState()
     val proposal by swarm.proposal.collectAsState()
@@ -49,20 +50,22 @@ import com.example.openrouteragent.data.swarm.*
     var pickingReview by remember { mutableStateOf<Int?>(null) }
     var pickingBackup by remember { mutableStateOf(false) }
     var pickingAgent by remember { mutableStateOf(false) }
-    val hasKey = agent.config.apiKey.isNotBlank()
+    val hasKey = provider.problem == null
+    // A proposed agent's model has to be one the selected provider offers, unless that provider is OpenRouter.
+    val providerModels = if (provider.isOpenRouter) null else models.map { it.id }.toSet()
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         val pending = draft
         if (pending != null) SwarmPlanReviewContent(pending, form, swarm::setForm, default, hasKey, busy, notice,
-            onDraft = swarm::editDraft, onPickModel = { pickingReview = it }, onPickAgentModel = { pickingAgent = true },
+            providerName = provider.name, onDraft = swarm::editDraft, onPickModel = { pickingReview = it }, onPickAgentModel = { pickingAgent = true },
             onPickBackup = { pickingBackup = true }, onStartOver = {
                 swarm.setForm(form.copy(goal = pending.request.prompt.ifBlank { form.goal })); swarm.discardDraft()
             }, onApprove = onLaunch)
         else SwarmLauncherContent(goals, proposal, team, swarm::setTeam, form, swarm::setForm, library,
-            "planner: ${planner.model} (${planner.kind})", default, hasKey,
-            onSuggest = { swarm.suggestTeam(it, planner, agent.config.apiKey, agentModel) },
+            "planner: ${planner.model} (${planner.kind})", default, hasKey, providerName = provider.name,
+            onSuggest = { swarm.suggestTeam(it, planner, provider, agentModel) },
             onPickModel = { picking = it }, onPickBackup = { pickingBackup = true }, onPickAgentModel = { pickingAgent = true },
             onSaveGoal = swarm::saveGoal, onDeleteGoal = swarm::deleteGoal, onLoadLibrary = swarm::loadLibrary, onLaunch = { onLaunch(it, null) },
-            review = review, notice = notice, onPlan = { swarm.propose(it, agent.config.apiKey) })
+            review = review, notice = notice, onPlan = { swarm.propose(it, provider, providerModels) })
     }
     if (pickingAgent) ModelPicker(models, models.find { it.id == agentModel }, true, agent.catalogLoading, null,
         { agent.refreshModels() }, { pickingAgent = false }, allowManual = true, title = "Agent model") { model ->
@@ -166,6 +169,7 @@ private fun hiringHelp(h: Hiring) = when (h) {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable internal fun SwarmLauncherContent(goals: List<SwarmGoal>, proposal: Proposal, draft: TeamDraft?, onDraft: (TeamDraft) -> Unit,
     form: LauncherForm, onForm: (LauncherForm) -> Unit, library: SwarmLibrary?, plannerLabel: String, defaultModel: String, hasKey: Boolean,
+    providerName: String = "OpenRouter",
     onSuggest: (String) -> Unit, onPickModel: (DraftAgent) -> Unit, onPickBackup: () -> Unit = {}, onPickAgentModel: () -> Unit = {},
     onSaveGoal: (SwarmGoal) -> Unit, onDeleteGoal: (String) -> Unit, onLoadLibrary: () -> Unit, onLaunch: (SwarmLaunch) -> Unit,
     review: PlanReview = PlanReview.Idle, notice: String? = null, onPlan: (SwarmProposalRequest) -> Unit = {}) {
@@ -182,7 +186,7 @@ private fun hiringHelp(h: Hiring) = when (h) {
         goal.isBlank() -> "Describe a goal to plan."
         limits == null -> "Budget, turns and wait must be positive numbers."
         agentModel.isBlank() -> "Choose an agent model."
-        !hasKey -> "Add an OpenRouter key to plan the team."
+        !hasKey -> "Add ${swarmKeyPhrase(providerName)} to plan the team."
         else -> null
     }
     val team = draft?.takeIf { it.lead != null && it.agents.all { a -> a.model.isNotBlank() } }
@@ -190,7 +194,7 @@ private fun hiringHelp(h: Hiring) = when (h) {
         goal.isBlank() -> "Describe a goal to launch."
         team == null -> if (draft?.lead == null) "Propose or add a team with a lead." else "Choose a model for every agent."
         limits == null -> "Budget, turns and wait must be positive numbers."
-        !hasKey -> "Add an OpenRouter key to launch."
+        !hasKey -> "Add ${swarmKeyPhrase(providerName)} to launch."
         else -> null
     }
     val user = goals.firstOrNull { it.title == title && !it.builtIn }
@@ -239,7 +243,7 @@ private fun hiringHelp(h: Hiring) = when (h) {
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             review.message != null -> LauncherNotice(requireNotNull(review.message), error = review is PlanReview.Failed)
             planBlocker != null -> Text(planBlocker, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.tertiary)
-            else -> Text("The planner uses a little of your OpenRouter credit. Your key goes to your swarm server, not anywhere else.",
+            else -> Text("The planner uses a little of your $providerName credit. Your key goes to your swarm server, not anywhere else.",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         notice?.takeIf { it != review.message }?.let { LauncherNotice(it, error = true) }

@@ -109,13 +109,17 @@ internal fun summaryFailureText(e: Throwable): String = when {
     e is SwarmHttpException && e.code == 404 -> "The swarm server no longer has this run, so it can't be summarised. Nothing was written."
     e is SwarmHttpException && e.code == 400 && e.error == "missing_or_invalid_openrouter_key" ->
         "The server says the OpenRouter key is missing or invalid. Check it in Settings. Nothing was written."
+    e is SwarmHttpException && e.code == 400 && e.error == "missing_or_invalid_provider_key" ->
+        "The server says the selected provider's API key is missing or invalid. Check it in Settings. Nothing was written."
+    e is SwarmHttpException && e.code == 400 && e.error == "invalid_provider_base_url" ->
+        "The server can't use the selected provider's base URL (it must be a public https address). Check it in Settings. Nothing was written."
     e is SwarmHttpException && e.code == 400 -> "The server rejected the summary request (HTTP 400). Nothing was written."
     e is SwarmHttpException && (e.code == 401 || e.code == 403) ->
         "The swarm server refused the dev secret (HTTP ${e.code}). Check it in Swarm settings. Nothing was written."
     e is SwarmHttpException -> "The server answered with an error (HTTP ${e.code}). It may still have written the summary, so the cost is unknown." +
         (e.costUsd?.let { " It reported a cost of ${costLabel(it)}." } ?: "")
     e is IOException -> "Didn't hear back from the server (${e.message?.take(100) ?: "connection problem"}). It may still write the summary and charge " +
-        "your OpenRouter key, so the cost is unknown. Check the run before asking again."
+        "your API key, so the cost is unknown. Check the run before asking again."
     e is IllegalArgumentException -> "${e.message ?: "The summary request isn't valid."} Nothing was sent."
     else -> "The summary didn't finish and the cost is unknown. Check the run before asking again."
 }
@@ -262,7 +266,8 @@ internal class ReplayViewModel(application: Application) : AndroidViewModel(appl
     }
 
     /**
-     * Asks the server for an AI summary of this run: only on tap, with the app's default model and the user's OpenRouter key. The result
+     * Asks the server for an AI summary of this run: only on tap, with the app's selected model and its provider's key (OpenRouter's,
+     * or the other provider's API base and key when another provider's model is selected). The result
      * (or the failure) names its cost, then the replay is read again so the player shows the new summary.
      */
     fun summarize() {
@@ -276,10 +281,13 @@ internal class ReplayViewModel(application: Application) : AndroidViewModel(appl
             try {
                 val (client, storage) = serverAndStorage()
                 val config = try { withContext(Dispatchers.IO) { storage.loadConfig() } }
-                    catch (e: IOException) { throw SetupProblem("Android couldn't read the saved OpenRouter key. Open Settings and enter it again.") }
-                if (config.apiKey.isBlank()) throw SetupProblem("Add an OpenRouter key in Settings first.")
-                model = config.model.ifBlank { DEFAULT_MODEL }
-                reply = client.summarize(src.id, model, config.apiKey)
+                    catch (e: IOException) { throw SetupProblem("Android couldn't read the saved API keys. Open Settings and enter them again.") }
+                val provider = SwarmProvider.forConfig(config)
+                provider.problem?.let { throw SetupProblem(it) }
+                // The model as the selected provider knows it, never the app's own "custom/…" or "openai-direct/…" ID.
+                model = provider.wireModel(config.model.ifBlank { DEFAULT_MODEL })
+                    ?: throw SetupProblem("Choose a ${provider.name} model in Models first.")
+                reply = client.summarize(src.id, model, provider)
             } catch (e: CancellationException) { throw e }
             catch (e: SetupProblem) { report(ReplayNoticeKind.SUMMARY, "${e.message} Nothing was sent.") }
             catch (e: Exception) { report(ReplayNoticeKind.SUMMARY, summaryFailureText(e)) }
