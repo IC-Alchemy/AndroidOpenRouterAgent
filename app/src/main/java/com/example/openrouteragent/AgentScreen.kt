@@ -695,7 +695,7 @@ fun OpenRouterAgentScreen(agent: AgentViewModel = viewModel()) {
                     if (approval.asksUser) EditField("Your answer", answer, { answer = it }, 3)
                 }
             },
-            confirmButton = {
+            confirmButton = { Column(horizontalAlignment = Alignment.End) {
                 TextButton(onClick = {
                     val readingCalendar = approval.name == "calendar" && runCatching {
                         org.json.JSONObject(approval.arguments).optString("action") == "read"
@@ -712,7 +712,10 @@ fun OpenRouterAgentScreen(agent: AgentViewModel = viewModel()) {
                         else -> "Allow once"
                     })
                 }
-            },
+                if (approval.canAllowForRun) TextButton(onClick = agent::allowToolForRun) {
+                    Text("Always allow for this run")
+                }
+            } },
             dismissButton = {
                 TextButton(onClick = { agent.decideTool(false) }) {
                     Text(if (approval.asksUser) "Skip" else "Deny")

@@ -48,7 +48,10 @@ private const val WATCHDOG_TICK_MILLIS = 15_000L
 data class ToolApproval(
     val decision: String, val name: String, val arguments: String, val url: String, val asksUser: Boolean = false,
     val savesSettings: Boolean = false,
-)
+) {
+    /** A plain tool call (not a question for the user or a settings change) can be allowed for the rest of the run. */
+    val canAllowForRun: Boolean get() = !asksUser && !savesSettings && name != "calendar"
+}
 data class SdkRunResult(val result: AgentRunResult, val history: String?, val state: String? = null)
 
 internal open class AgentSdkRuntime(private val context: Context) {

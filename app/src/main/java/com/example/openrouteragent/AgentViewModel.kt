@@ -206,6 +206,8 @@ class AgentViewModel internal constructor(
         private set
     private var approvals by mutableStateOf<List<ToolApproval>>(emptyList())
     val approval: ToolApproval? get() = approvals.firstOrNull()
+    /** Tools allowed with "Always allow for this run"; their later calls in the same run skip the prompt. */
+    private val allowedForRun = mutableSetOf<String>()
 
     private var catalogJob: Job? = null
     private var running: Job? = null
@@ -636,6 +638,25 @@ class AgentViewModel internal constructor(
         notifyBackground()
     }
 
+    /** Allows the pending tool now and every later call of the same tool until this run ends. */
+    fun allowToolForRun() {
+        val pending = approval?.takeIf { it.canAllowForRun } ?: return
+        allowedForRun += pending.name
+        val same = approvals.filter { it.canAllowForRun && it.name == pending.name }
+        approvals = approvals.filterNot { it in same }
+        same.forEach { sdk.decide(it.decision, true, "") }
+        notifyBackground()
+    }
+
+    private fun receiveApproval(request: ToolApproval) {
+        if (request.canAllowForRun && request.name in allowedForRun) {
+            sdk.decide(request.decision, true, "")
+            return
+        }
+        approvals = approvals + request
+        notifyBackground()
+    }
+
     internal fun decideGitHubReview(review: GitHubReview, approve: Boolean) {
         if (githubReview === review) githubDecision?.complete(approve)
     }
@@ -947,7 +968,7 @@ class AgentViewModel internal constructor(
                     checkpoint = null
                     try {
                         sdkResult = sdk.run(runConfig, runSpace, runPrompt, model, availableModels, builtInGuide,
-                            onUpdate = ::updateProgress, onApproval = { approvals = approvals + it; notifyBackground() },
+                            onUpdate = ::updateProgress, onApproval = ::receiveApproval,
                             files = runFiles.copy(github = gitHubAccess != null,
                                 media = if (sendMedia) runMedia else emptyList()),
                             onAppAction = if (currentConfig.sdk.toolChoice == "none") null else { name, args ->
@@ -1131,6 +1152,7 @@ class AgentViewModel internal constructor(
                 activeSkill = null
                 progress = null
                 approvals = emptyList()
+                allowedForRun.clear()
                 finishBackground(finishedTitle, finishedText)
             }
         }
