@@ -1,6 +1,7 @@
 package com.example.openrouteragent
 
 import com.example.openrouteragent.data.swarm.*
+import com.example.openrouteragent.ui.swarm.startOverForm
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.*
 import okio.Buffer
@@ -35,6 +36,13 @@ class SwarmPlanReviewTest {
         assertTrue(decoded.agents[0].isNew)
         assertEquals("b", decoded.agents[1].name)
         assertFalse(decoded.agents[1].isNew)
+    }
+
+    @Test fun startingOverKeepsTheOutputChosenInReview() {
+        val draft = SwarmDraft(SwarmProposalRequest("Make a thing"), SwarmProposal(deliverable = Deliverable("website")))
+        val next = startOverForm(LauncherForm(goal = "typed"), draft)
+        assertEquals("website", next.output)
+        assertEquals("Make a thing", next.goal)
     }
 
     @Test fun miniAppReplacesWhateverWasProposed() {

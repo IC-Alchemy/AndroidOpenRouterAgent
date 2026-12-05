@@ -31,6 +31,8 @@ internal fun nextStep(result: SwarmResult, miniAppAdded: Boolean, canContinue: B
         result.miniApp -> "Tap Add to mini apps. It runs offline on this phone."
         type == "miniapp" -> "This run didn't produce a working mini app page. " +
             if (canContinue) "Tap Continue and ask the team to fix it." else again
+        // The only "file" is then the lead's final answer: no page or code to talk about.
+        result.source == "answer" -> "The team wrote no result files. Tap Open to read its final answer."
         type == "website" && zip -> "These are website files. Save zip and unpack it on a computer."
         type == "website" -> "Tap Open to view the page."
         type == "code" -> "These are code files. Save them and use them on a computer."
@@ -63,8 +65,8 @@ internal fun checkedLine(report: DeliverableCheckReport?): String {
 }
 
 /**
- * The end of a run, said plainly: the lead's report in full, what to do next, what "done" was meant to be and what was checked.
- * The report folds away; the next step stays. Failed or skipped checks are listed by the card's check rows under this.
+ * The end of a run, said plainly: the lead's report in full, what "done" was meant to be, what to do next and what was checked.
+ * The report and "Done meant" scroll in a short region that folds away, so the card stays small; the next step stays. Failed or skipped checks are listed by the card's check rows under this.
  */
 @Composable internal fun HandoverSection(result: SwarmResult, miniAppAdded: Boolean, canContinue: Boolean = true) {
     var open by remember(result.runId, result.report) { mutableStateOf(true) }
@@ -78,13 +80,17 @@ internal fun checkedLine(report: DeliverableCheckReport?): String {
             Text("Handover", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
             Icon(if (open) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown, null, Modifier.size(20.dp))
         }
-        if (open) Column(Modifier.heightIn(max = 200.dp).verticalScroll(rememberScrollState())) {
+        if (open) Column(Modifier.heightIn(max = 160.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             if (preview != null) Text("Preview (update the server for the full report)", style = small, color = faint)
             Text(result.report?.takeIf { it.isNotBlank() }?.trim() ?: preview?.trim() ?: "The team left no report.", style = small)
+            result.deliverable?.acceptance?.takeIf { it.isNotBlank() }?.let {
+                Text("Done meant: ${it.trim()} (not tested automatically)", style = small, color = faint)
+            }
         }
         Text("Next step: ${nextStep(result, miniAppAdded, canContinue)}", style = MaterialTheme.typography.bodyMedium)
-        result.deliverable?.acceptance?.takeIf { it.isNotBlank() }?.let {
-            Text("Done meant: ${it.trim()} (not tested automatically)", style = small, color = faint)
+        if (result.deliverable?.type == "miniapp" && !result.miniApp) {
+            val rules = result.checks?.results.orEmpty().filter { it.kind == "miniapp" && it.status == "failed" }.mapNotNull { it.detail }
+            if (rules.isNotEmpty()) Text("Failed rules: ${checkDetailPreview(rules.joinToString("\n"))}", style = small, color = MaterialTheme.colorScheme.error)
         }
         // With checks, the card's expandable row carries this line.
         if ((result.checks?.total ?: 0) == 0) Text("Checked: ${checkedLine(result.checks)}", style = small, color = faint)

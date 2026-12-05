@@ -15,7 +15,8 @@ Request body:
   "prompt": "the user's own words",
   "maxBudget": 0.5,
   "maxTurns": 12,
-  "defaultModel": "provider/model-id"
+  "defaultModel": "provider/model-id",
+  "outputType": "miniapp"
 }
 ```
 
@@ -133,7 +134,7 @@ New swarm has an **Output** choice, Mini app by default. The proposal request ca
 
 ## Deliverable
 
-What a run promises to hand over. The proposal may carry one, the review lets the user edit or remove it, and the launch sends it back.
+What a run promises to hand over. The proposal may carry one, the review lets the user edit it or change its type, and the launch sends it back.
 
 ```json
 {
@@ -158,13 +159,14 @@ In the review (`ui/swarm/SwarmPlanReview.kt`), the **Deliverable** section has t
 
 ### The deliverable in the result
 
-`GET /v1/swarms/:runId/result` adds three fields:
+`GET /v1/swarms/:runId/result` adds these fields:
 
 - `deliverable`: the run's deliverable as the server normalized it, or `null`.
 - `checks`: `null`, or `{"checkedAt", "attempt", "passed", "failed", "skipped", "results": [{"kind", "label", "path"?, "command"?, "status": "passed" | "failed" | "skipped", "detail"?}], "ranAtFinish"}`. `ranAtFinish: false` means the run ended some other way and the server worked out the file checks afterwards, skipping the command checks.
-- `miniApp`: `true` when the result can be downloaded as a mini app.
+- `miniApp`: `true` when the result can be downloaded as a mini app, which needs a page that passes the mini app rules.
+- `report`: the lead's report to the owner in full (cut at 8000 characters, and then it says so), only for a completed run; otherwise `null`.
 
-An ended run's card shows a **Handover** (`ui/swarm/SwarmHandover.kt`): the result's `report` in full ("The team left no report." without one; a server that sends no report gets its `summary` labelled as a preview), a **Next step** worked out by the app from the result, **Done meant** from `acceptance`, marked not tested, and **Checked**, the counts by kind ("2 files exist · page follows mini app rules · nothing was run"). Tapping the Checked line lists each check with Passed, Failed or Skipped, and a failed check's `detail` in a few monospace lines ("Worked out after the run ended" under it when `ranAtFinish` is false).
+Once the server marks the result `ended`, an ended run's card shows a **Handover** (`ui/swarm/SwarmHandover.kt`): the result's `report` in full ("The team left no report." without one; a server that sends no report gets its `summary` labelled as a preview), a **Next step** worked out by the app from the result, **Done meant** from `acceptance`, marked not tested (under the report, in the same short scrolling region), the failed mini app rules under the next step, and **Checked**, the counts by kind ("2 files exist · page follows mini app rules · nothing was run"). Until the final result arrives the card says it is being fetched, or offers Retry. Tapping the Checked line lists each check with Passed, Failed or Skipped, and a failed check's `detail` in a few monospace lines ("Worked out after the run ended" under it when `ranAtFinish` is false).
 
 When the run has ended and `miniApp` is true, the card offers **Add to mini apps**. It downloads `GET /v1/swarms/:runId/result/miniapp` (an `application/zip` `.miniapp`: `manifest.json`, `index.html` and maybe a few more files; `404 {"error": "not_a_miniapp"}` otherwise; same secret header as the other result calls, no key), installs it with `MiniAppRepository.inspectImport` and `installImport` (saved with network off, like any import), and opens it. The view model remembers which result version it installed, so a second tap says **Open mini app** and opens the same app instead of installing a copy.
 

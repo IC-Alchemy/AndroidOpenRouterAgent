@@ -86,8 +86,6 @@ internal fun showResultCard(state: SwarmResultState, ended: Boolean): Boolean =
             if (!ended && result?.source == "files") result.summary?.takeIf { it.isNotBlank() }?.let {
                 Text(it.trim(), style = MaterialTheme.typography.bodySmall, maxLines = 3, overflow = TextOverflow.Ellipsis)
             }
-            if (ended && result != null) HandoverSection(result, miniAppAdded, canContinue)
-            result?.checks?.takeIf { it.total > 0 }?.let { ChecksSummary(it) }
             if (files.isNotEmpty()) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 val busyOpen = work == primary?.path
                 val busyWhole = work == WHOLE_RESULT
@@ -110,6 +108,16 @@ internal fun showResultCard(state: SwarmResultState, ended: Boolean): Boolean =
                     if (work == MINI_APP_RESULT) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = LocalContentColor.current)
                     else { Icon(StudioSymbols.MiniApps, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text(if (miniAppAdded) "Open mini app" else "Add to mini apps") }
                 }
+            // Only a result the server marks ended is handed over: one fetched mid-run would report things that aren't so.
+            if (ended && result != null) {
+                if (result.ended) HandoverSection(result, miniAppAdded, canContinue)
+                else Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(if (state.loading) "Getting the final result…" else state.error ?: "This is the result from before the run ended.",
+                        style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                    if (!state.loading) TextButton(onClick = actions.onRetry) { Icon(Icons.Default.Refresh, null, Modifier.size(16.dp)); Spacer(Modifier.width(4.dp)); Text("Retry") }
+                }
+            }
+            result?.checks?.takeIf { it.total > 0 }?.let { ChecksSummary(it) }
             notice?.let {
                 Row(Modifier.semantics { liveRegion = LiveRegionMode.Polite }, verticalAlignment = Alignment.CenterVertically) {
                     Text(it, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))

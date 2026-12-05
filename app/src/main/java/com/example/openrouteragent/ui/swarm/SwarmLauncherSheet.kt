@@ -58,9 +58,7 @@ import com.example.openrouteragent.data.swarm.*
         val pending = draft
         if (pending != null) SwarmPlanReviewContent(pending, form, swarm::setForm, default, hasKey, busy, notice,
             providerName = provider.name, onDraft = swarm::editDraft, onPickModel = { pickingReview = it }, onPickAgentModel = { pickingAgent = true },
-            onPickBackup = { pickingBackup = true }, onStartOver = {
-                swarm.setForm(form.copy(goal = pending.request.prompt.ifBlank { form.goal })); swarm.discardDraft()
-            }, onApprove = onLaunch)
+            onPickBackup = { pickingBackup = true }, onStartOver = { swarm.setForm(startOverForm(form, pending)); swarm.discardDraft() }, onApprove = onLaunch)
         else SwarmLauncherContent(goals, proposal, team, swarm::setTeam, form, swarm::setForm, library,
             "planner: ${planner.model} (${planner.kind})", default, hasKey, providerName = provider.name,
             onSuggest = { swarm.suggestTeam(it, planner, provider, agentModel) },
@@ -308,3 +306,7 @@ private fun hiringHelp(h: Hiring) = when (h) {
             dismissButton = { TextButton(onClick = { naming = false }) { Text("Cancel") } })
     }
 }
+
+/** The launcher form after Start over in plan review: the planned goal comes back to be edited, with the output chosen there. */
+internal fun startOverForm(form: LauncherForm, draft: SwarmDraft): LauncherForm =
+    form.copy(goal = draft.request.prompt.ifBlank { form.goal }, output = draft.proposal.deliverable?.type ?: form.output)
