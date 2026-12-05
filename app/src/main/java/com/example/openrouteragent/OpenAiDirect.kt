@@ -24,6 +24,8 @@ import kotlin.coroutines.resumeWithException
  * never goes to OpenRouter or into the WebView, and the OpenRouter key never goes to OpenAI.
  */
 internal const val OPENAI_MODEL_PREFIX = "openai-direct/"
+/** OpenAI's API base, which the swarm server gets for runs with OpenAI (direct) models. */
+internal const val OPENAI_API_BASE = "https://api.openai.com/v1"
 internal const val OPENAI_RESPONSES_URL = "https://api.openai.com/v1/responses"
 internal const val OPENAI_MODELS_URL = "https://api.openai.com/v1/models"
 internal const val OPENAI_KEYS_PAGE = "https://platform.openai.com/api-keys"

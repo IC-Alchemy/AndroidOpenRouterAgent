@@ -13,8 +13,9 @@ import java.io.IOException
  * chat run and a side request never wait for or cancel each other. With "Include main chat context" on, each side
  * request carries a read-only copy of the main chat; nothing from the side conversation is written to the main chat.
  *
- * Side requests are plain Chat Completions calls without tools, streamed: to OpenRouter with the OpenRouter key, or to
- * api.openai.com with the OpenAI key for "openai-direct/" models. Each key only goes to its own host.
+ * Side requests are plain Chat Completions calls without tools, streamed to the selected model's provider: OpenRouter
+ * with the OpenRouter key, api.openai.com with the OpenAI key for "openai-direct/" models, or a saved provider's base
+ * URL with that provider's key for "custom/" models. Each key only goes to its own host.
  */
 
 internal const val SIDE_OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
@@ -75,10 +76,24 @@ internal fun sideSystemPrompt(context: MainChatContext?): String = if (context =
         "here.\n\n<main_chat>\n" + context.text + "\n</main_chat>"
 
 /** Where a side request goes. [model] is the provider's own model ID. */
-internal data class SideTarget(val url: String, val apiKey: String, val model: String, val openRouter: Boolean) {
+internal data class SideTarget(
+    val url: String,
+    val apiKey: String,
+    val model: String,
+    val openRouter: Boolean,
+    /** The provider's name, for error messages. */
+    val label: String = if (openRouter) "OpenRouter" else "OpenAI",
+    /** OpenAI only reports usage on a stream when asked; OpenRouter and saved providers are not asked. */
+    val includeUsageInStream: Boolean = !openRouter,
+) {
+    override fun toString() = "SideTarget($label, $url, $model)"
+
     companion object {
         fun openRouter(apiKey: String, model: String) = SideTarget(SIDE_OPENROUTER_URL, apiKey, model, openRouter = true)
         fun openAi(apiKey: String, model: String) = SideTarget(SIDE_OPENAI_URL, apiKey, model, openRouter = false)
+        /** The provider [conversationTarget] resolved for the selected model. */
+        fun from(target: ConversationTarget) = SideTarget(target.url, target.apiKey, target.model, target.openRouter,
+            target.label, target.includeUsageInStream)
     }
 }
 
@@ -90,7 +105,7 @@ internal fun sideRequestBody(target: SideTarget, history: List<SideTextMessage>,
     }
     val body = JSONObject().put("model", target.model).put("stream", true).put("messages", messages)
     // OpenAI only adds usage to a stream when asked; OpenRouter always sends it in the last chunk.
-    if (!target.openRouter) body.put("stream_options", JSONObject().put("include_usage", true))
+    if (target.includeUsageInStream) body.put("stream_options", JSONObject().put("include_usage", true))
     return body
 }
 
@@ -168,7 +183,7 @@ internal class SideConversationClient(
         context: MainChatContext?,
         onText: (String) -> Unit,
     ): SideReply {
-        val provider = if (target.openRouter) "OpenRouter" else "OpenAI"
+        val provider = target.label
         val key = target.apiKey.trim()
         require(key.isNotEmpty()) { "Add your $provider API key in Settings first." }
         val builder = Request.Builder().url(target.url)

@@ -559,8 +559,8 @@ fun OpenRouterAgentScreen(agent: AgentViewModel = viewModel()) {
     if (showMiniApps) {
         MiniAppsSheet(
             onDismiss = { showMiniApps = false },
-            // Creating with AI calls OpenRouter, so it needs an OpenRouter key and an OpenRouter model.
-            providerReady = agent.openRouterReady && !agent.usingNonOpenRouterModel,
+            // Creating with AI calls the selected model on its own provider, so it needs that provider's key.
+            providerReady = agent.selectedProviderReady,
             selectedModelName = model?.name,
             onCreateWithAi = agent::createMiniAppWithModel,
             onEditWithAi = agent::editMiniAppWithModel,
@@ -645,8 +645,8 @@ fun OpenRouterAgentScreen(agent: AgentViewModel = viewModel()) {
             initialTab = tab,
             availableModels = agent.availableModels.filterNot { isCustomModel(it.id) },
             selectedModel = model,
-            // Creating with AI calls OpenRouter, so it needs an OpenRouter key and an OpenRouter model.
-            providerReady = agent.openRouterReady && !agent.usingNonOpenRouterModel,
+            // Creating with AI calls the selected model on its own provider, so it needs that provider's key.
+            providerReady = agent.selectedProviderReady,
             catalogLoading = agent.catalogLoading,
             catalogError = agent.catalogError,
             onRefreshModels = { agent.refreshModels() },

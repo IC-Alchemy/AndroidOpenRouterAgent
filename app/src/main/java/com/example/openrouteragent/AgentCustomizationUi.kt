@@ -293,7 +293,7 @@ internal fun CustomizationSheet(
                         Text(
                             text = when {
                                 canUseModel -> "AI actions use ${selectedModel!!.name}"
-                                isOpenAiModel(selectedModel?.id) -> "AI actions use OpenRouter. Choose an OpenRouter model to enable them."
+                                selectedModel != null -> "Add the selected model's API key in Settings to enable AI actions"
                                 else -> "Select a model to enable AI actions"
                             },
                             style = MaterialTheme.typography.bodySmall,

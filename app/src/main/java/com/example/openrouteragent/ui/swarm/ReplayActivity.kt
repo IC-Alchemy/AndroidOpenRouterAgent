@@ -255,7 +255,7 @@ private fun subtitle(info: ReplayInfo, zone: ZoneId, locale: Locale): String {
         }
     }
     if (confirmLeave) AlertDialog(onDismissRequest = actions.onStay, title = { Text("Stop waiting for the summary?") },
-        text = { Text("The server may already be writing it and could still charge your OpenRouter key. If you leave now, the cost can't be shown here.") },
+        text = { Text("The server may already be writing it and could still charge your API key. If you leave now, the cost can't be shown here.") },
         confirmButton = { TextButton(onClick = actions.onLeave) { Text("Leave") } },
         dismissButton = { TextButton(onClick = actions.onStay) { Text("Keep waiting") } })
 }

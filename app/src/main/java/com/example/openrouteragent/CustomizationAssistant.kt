@@ -123,26 +123,31 @@ internal class CustomizationAssistant(
         systemPrompt: String,
         userPrompt: String,
     ): JSONObject {
-        val apiKey = config.apiKey.trim()
-        val providerLabel = "OpenRouter"
+        // The selected model's own provider and key: OpenRouter, OpenAI (direct) or a saved provider.
+        val target = try {
+            conversationTarget(config, model.id,
+                openRouterBaseUrl.newBuilder().addPathSegments("chat/completions").build().toString())
+        } catch (e: ConversationSetupException) {
+            throw IllegalArgumentException(e.message, e)
+        }
+        val apiKey = target.apiKey
+        val providerLabel = target.label
 
         val messages = JSONArray()
             .put(JSONObject().put("role", "system").put("content", systemPrompt))
             .put(JSONObject().put("role", "user").put("content", userPrompt))
 
-        require(apiKey.isNotBlank()) { "Add your OpenRouter API key in Settings first." }
-        val url = openRouterBaseUrl.newBuilder().addPathSegments("chat/completions").build()
         val body = JSONObject()
-            .put("model", model.id)
+            .put("model", target.model)
             .put("stream", false)
             .put("messages", messages)
         if ("response_format" in model.parameters) {
             body.put("response_format", JSONObject().put("type", "json_object"))
         }
         val requestBuilder = Request.Builder()
-            .url(url)
+            .url(target.url)
             .header("Authorization", "Bearer $apiKey")
-            .openRouterAttribution()
+            .apply { if (target.openRouter) openRouterAttribution() }
             .header("Accept", "application/json")
 
         val request = requestBuilder.post(body.toString().toRequestBody(JSON_MEDIA_TYPE)).build()

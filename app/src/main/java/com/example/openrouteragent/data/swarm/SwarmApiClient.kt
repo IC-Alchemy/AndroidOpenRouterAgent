@@ -58,35 +58,38 @@ internal class SwarmApiClient(private val server: SwarmServer, client: OkHttpCli
         }
     }
     suspend fun health(): SwarmHealth = execute(request("health").build())
-    suspend fun launch(spec: SwarmLaunch, key: String): SwarmRun {
-        require(key.isNotBlank()) { "Connect an OpenRouter key first." }
-        return execute(launchRequest(spec, key))
-    }
-    internal fun launchRequest(spec: SwarmLaunch, key: String): Request =
-        request("v1","swarms").header("X-OpenRouter-Key", key)
-            .post(body(swarmJson.encodeToString(spec))).build()
+    /*
+     * Every call that runs a model carries the selected provider's credentials ([SwarmProvider.applyTo]): the OpenRouter key as
+     * X-OpenRouter-Key, or another provider's API base and key as X-Provider-Base-Url and X-Provider-Key, never both. The
+     * String-key overloads are OpenRouter's.
+     */
+    suspend fun launch(spec: SwarmLaunch, key: String): SwarmRun = launch(spec, SwarmProvider.openRouter(key))
+    suspend fun launch(spec: SwarmLaunch, provider: SwarmProvider): SwarmRun = execute(launchRequest(spec, provider))
+    internal fun launchRequest(spec: SwarmLaunch, key: String): Request = launchRequest(spec, SwarmProvider.openRouter(key))
+    internal fun launchRequest(spec: SwarmLaunch, provider: SwarmProvider): Request =
+        provider.applyTo(request("v1","swarms")).post(body(swarmJson.encodeToString(spec))).build()
     /** Asks the server to improve the prompt into a plan and propose a team. Starts no run. See docs/swarm-plan-review.md. */
-    suspend fun propose(spec: SwarmProposalRequest, key: String): SwarmProposal {
-        require(key.isNotBlank()) { "Connect an OpenRouter key first." }
-        return execute(proposeRequest(spec, key), planningHttp)
-    }
-    internal fun proposeRequest(spec: SwarmProposalRequest, key: String): Request =
-        request("v1","swarms","proposals").header("X-OpenRouter-Key", key)
-            .post(body(swarmJson.encodeToString(spec))).build()
+    suspend fun propose(spec: SwarmProposalRequest, key: String): SwarmProposal = propose(spec, SwarmProvider.openRouter(key))
+    suspend fun propose(spec: SwarmProposalRequest, provider: SwarmProvider): SwarmProposal =
+        execute(proposeRequest(spec, provider), planningHttp)
+    internal fun proposeRequest(spec: SwarmProposalRequest, key: String): Request = proposeRequest(spec, SwarmProvider.openRouter(key))
+    internal fun proposeRequest(spec: SwarmProposalRequest, provider: SwarmProvider): Request =
+        provider.applyTo(request("v1","swarms","proposals")).post(body(swarmJson.encodeToString(spec))).build()
     suspend fun library(): SwarmLibrary = execute(libraryRequest())
     internal fun libraryRequest(): Request = request("v1","catalog").build()
-    suspend fun plan(request: PlanRequest, key: String): TeamPlan {
-        require(key.isNotBlank()) { "Connect an OpenRouter key first." }
-        return execute(planRequest(request, key), planningHttp)
-    }
-    internal fun planRequest(plan: PlanRequest, key: String): Request =
-        request("v1","swarms","plan").header("X-OpenRouter-Key", key).post(body(swarmJson.encodeToString(plan))).build()
-    suspend fun continueRun(id: String, request: ContinueRequest, key: String): SwarmRun {
-        require(key.isNotBlank()) { "Connect an OpenRouter key first." }
-        return execute(continueRequest(id, request, key))
-    }
+    suspend fun plan(request: PlanRequest, key: String): TeamPlan = plan(request, SwarmProvider.openRouter(key))
+    suspend fun plan(request: PlanRequest, provider: SwarmProvider): TeamPlan = execute(planRequest(request, provider), planningHttp)
+    internal fun planRequest(plan: PlanRequest, key: String): Request = planRequest(plan, SwarmProvider.openRouter(key))
+    internal fun planRequest(plan: PlanRequest, provider: SwarmProvider): Request =
+        provider.applyTo(request("v1","swarms","plan")).post(body(swarmJson.encodeToString(plan))).build()
+    suspend fun continueRun(id: String, request: ContinueRequest, key: String): SwarmRun =
+        continueRun(id, request, SwarmProvider.openRouter(key))
+    suspend fun continueRun(id: String, request: ContinueRequest, provider: SwarmProvider): SwarmRun =
+        execute(continueRequest(id, request, provider))
     internal fun continueRequest(id: String, request: ContinueRequest, key: String): Request =
-        request("v1","swarms",id,"continue").header("X-OpenRouter-Key", key).post(body(swarmJson.encodeToString(request))).build()
+        continueRequest(id, request, SwarmProvider.openRouter(key))
+    internal fun continueRequest(id: String, request: ContinueRequest, provider: SwarmProvider): Request =
+        provider.applyTo(request("v1","swarms",id,"continue")).post(body(swarmJson.encodeToString(request))).build()
     /** Every run on the server, newest first (the replay library). */
     suspend fun runs(): List<RunListItem> = execute(runsRequest())
     internal fun runsRequest(): Request = request("v1","swarms").build()
@@ -94,17 +97,21 @@ internal class SwarmApiClient(private val server: SwarmServer, client: OkHttpCli
     suspend fun bundleJson(id: String): String = text(bundleRequest(id))
     internal fun bundleRequest(id: String): Request = request("v1","swarms",id,"bundle").build()
     /**
-     * Asks the server for an AI summary of a run with [model], paid by [key]. Returns the server's RunSummary JSON as sent (it includes
-     * `costUsd` and `uptoEventId`). A failure is a [SwarmHttpException]: 502 `summary_failed` carries `reason` and, when the failed
-     * attempt was billed, `costUsd`, so the caller can show what it cost. The key goes only in a header and is never logged or kept.
+     * Asks the server for an AI summary of a run with [model], paid by [provider]'s key. Returns the server's RunSummary JSON as sent
+     * (it includes `costUsd` and `uptoEventId`). A failure is a [SwarmHttpException]: 502 `summary_failed` carries `reason` and, when
+     * the failed attempt was billed, `costUsd`, so the caller can show what it cost. The key goes only in a header and is never logged
+     * or kept.
      */
-    suspend fun summarize(id: String, model: String, key: String): String = text(summaryRequest(id, model, key), summaryHttp)
-    internal fun summaryRequest(id: String, model: String, key: String): Request {
-        require(key.isNotBlank()) { "Connect an OpenRouter key first." }
+    suspend fun summarize(id: String, model: String, key: String): String = summarize(id, model, SwarmProvider.openRouter(key))
+    suspend fun summarize(id: String, model: String, provider: SwarmProvider): String =
+        text(summaryRequest(id, model, provider), summaryHttp)
+    internal fun summaryRequest(id: String, model: String, key: String): Request =
+        summaryRequest(id, model, SwarmProvider.openRouter(key))
+    internal fun summaryRequest(id: String, model: String, provider: SwarmProvider): Request {
+        // A missing key, or one OkHttp would quote in its error as a bad header value, is refused here first.
+        provider.problem?.let { throw IllegalArgumentException(it) }
         require(model.isNotBlank()) { "Choose a model for the summary." }
-        // OkHttp quotes a bad header value in its error; refuse such a key here so it can never end up in a message.
-        require(key.none { it < ' ' || it > '~' }) { "The OpenRouter key has an invalid character." }
-        return request("v1","swarms",id,"summary").header("X-OpenRouter-Key", key)
+        return provider.applyTo(request("v1","swarms",id,"summary"))
             .post(body(buildJsonObject { put("model", model.trim()) }.toString())).build()
     }
     /** A reply body as text. Cancelling the caller cancels the HTTP call, even while the body is still arriving. */

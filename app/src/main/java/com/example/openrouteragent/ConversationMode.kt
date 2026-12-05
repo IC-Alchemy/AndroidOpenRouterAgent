@@ -151,8 +151,16 @@ internal fun secondsLimitError(text: String): String? {
         "Enter a time limit from 1 to $MAX_CONVERSATION_SECONDS seconds." else null
 }
 
-/** Where a side's turns go, from its model ID. */
-internal fun conversationTarget(config: AgentConfig, modelId: String): ConversationTarget {
+/**
+ * Where a side's turns go, from its model ID: the model's own provider (OpenRouter, OpenAI (direct) or a saved provider)
+ * with that provider's key. The side conversation, chat titles, mini apps and creating with AI use it too, so every plain
+ * chat call follows the selected model's provider. [openRouterUrl] is OpenRouter's Chat Completions URL.
+ */
+internal fun conversationTarget(
+    config: AgentConfig,
+    modelId: String,
+    openRouterUrl: String = SIDE_OPENROUTER_URL,
+): ConversationTarget {
     val id = modelId.trim()
     conversationSideError(config, id)?.let { throw ConversationSetupException(it) }
     if (isOpenAiModel(id)) {
@@ -166,7 +174,7 @@ internal fun conversationTarget(config: AgentConfig, modelId: String): Conversat
         return ConversationTarget("$base/chat/completions", provider.apiKey.trim(), custom.second, provider.name,
             openRouter = false, includeUsageInStream = false)
     }
-    return ConversationTarget(SIDE_OPENROUTER_URL, config.apiKey.trim(), id, "OpenRouter",
+    return ConversationTarget(openRouterUrl, config.apiKey.trim(), id, "OpenRouter",
         openRouter = true, includeUsageInStream = false)
 }
 

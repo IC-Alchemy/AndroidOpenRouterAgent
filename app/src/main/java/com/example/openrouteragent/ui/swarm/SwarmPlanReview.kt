@@ -26,7 +26,7 @@ import com.example.openrouteragent.data.swarm.*
  * Budget, turns, hiring and the models are the launcher's own run settings ([form]), not part of the proposal.
  */
 @Composable internal fun SwarmPlanReviewContent(draft: SwarmDraft, form: LauncherForm, onForm: (LauncherForm) -> Unit,
-    defaultModel: String, hasKey: Boolean, busy: Boolean, notice: String?, onDraft: (SwarmDraft) -> Unit, onPickModel: (Int) -> Unit,
+    defaultModel: String, hasKey: Boolean, busy: Boolean, notice: String?, providerName: String = "OpenRouter", onDraft: (SwarmDraft) -> Unit, onPickModel: (Int) -> Unit,
     onPickAgentModel: () -> Unit = {}, onPickBackup: () -> Unit = {}, onStartOver: () -> Unit, onApprove: (SwarmLaunch, SwarmDraft) -> Unit) {
     val proposal = draft.proposal
     val team = proposal.agents
@@ -38,7 +38,7 @@ import com.example.openrouteragent.data.swarm.*
         proposal.toLaunch(proposal.improvedPlan, team, limits.budget, limits.turns, agentModel, form.hiring, limits.waitMinutes,
             form.backupModel ?: defaultModel)
     } else Result.failure(IllegalArgumentException("Budget, turns and wait must be positive numbers."))
-    val blocker = launch.exceptionOrNull()?.message ?: if (!hasKey) "Add an OpenRouter key to launch." else null
+    val blocker = launch.exceptionOrNull()?.message ?: if (!hasKey) "Add ${swarmKeyPhrase(providerName)} to launch." else null
     fun edit(agents: List<ProposedAgent>) = onDraft(draft.copy(proposal = proposal.copy(agents = agents)))
 
     LauncherColumn {
@@ -82,7 +82,7 @@ import com.example.openrouteragent.data.swarm.*
             enabled = !busy && blocker == null, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
             Icon(Icons.Default.PlayArrow, null); Spacer(Modifier.width(8.dp)); Text("Approve and launch")
         }
-        Text(blocker ?: "Starts a run with exactly this plan and team. Your OpenRouter key goes to your swarm server for this run only.",
+        Text(blocker ?: "Starts a run with exactly this plan and team. Your $providerName key goes to your swarm server for this run only.",
             style = MaterialTheme.typography.bodySmall, color = if (blocker != null) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant)
         notice?.let { LauncherNotice(it, error = true) }
         TextButton(enabled = !busy, onClick = onStartOver, modifier = Modifier.heightIn(min = 48.dp)) { Text("Start over from your request") }

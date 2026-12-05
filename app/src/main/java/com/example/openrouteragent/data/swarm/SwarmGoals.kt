@@ -30,7 +30,11 @@ fun mergeGoals(saved: List<SwarmGoal>): List<SwarmGoal> {
     return BUILTIN_GOALS.map { byTitle[it.title] ?: it } + saved.filter { s -> BUILTIN_GOALS.none { it.title == s.title } }
 }
 
-/** The Decisions model plans when the owner has Decisions on; otherwise the swarm's chat model does. */
+/**
+ * The Decisions model plans when the owner has Decisions on and the swarm runs on OpenRouter (Decisions is OpenRouter's);
+ * otherwise the swarm's chat model does.
+ */
 fun plannerFor(config: AgentConfig, chatModel: String): PlannerChoice =
-    if (config.decisionsTool && config.apiKey.isNotBlank()) PlannerChoice("decision", config.decisionModel.ifBlank { DEFAULT_DECISION_MODEL })
+    if (config.decisionsTool && config.apiKey.isNotBlank() && SwarmProvider.forConfig(config).isOpenRouter)
+        PlannerChoice("decision", config.decisionModel.ifBlank { DEFAULT_DECISION_MODEL })
     else PlannerChoice("chat", chatModel)
