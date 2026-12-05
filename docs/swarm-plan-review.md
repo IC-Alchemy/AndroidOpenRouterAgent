@@ -122,3 +122,10 @@ What the server should do with it:
 - The launcher's run settings are not part of the review, but every launch, an approved one included, also carries `hiring`, `questionWaitMinutes` and `backupModel` (the server ignores fields it doesn't use). They are edited on the same sheet, before and during the review, and `toLaunch` takes them as optional arguments.
 - If the server answers 404 or 405 to `/proposals`, the launcher opens its by-hand team builder (library agents, optional `POST /v1/swarms/plan` suggestion, direct launch with no `proposalId`).
 - Tests: `app/src/test/.../SwarmPlanReviewTest.kt` (wire and `toLaunch`) and `SwarmPlanReviewFlowTest.kt` (the launcher and review screens, failure states).
+
+
+## Initial assignments and sandbox access
+
+A proposal can return `shellAvailable` and each local agent can return `initialTask` and `enableShell`. Android shows the sandbox option when the server reports the broker is configured. The approved launch sends the task for each peer and the sandbox grant for selected agents. The server queues assigned peers at launch and gives only approved local agents the sandbox tools. Older clients and servers can omit these fields.
+
+The sandbox is a persistent per-run and per-agent workspace on the configured VPS. Python and npm package installs use the dedicated package tools. When the prompt specifies a team size, the lead counts as one local agent. The hosted workers are attached helpers.

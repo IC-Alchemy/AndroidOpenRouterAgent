@@ -43,7 +43,7 @@ In version 2.5 and later, a run continues when the user switches apps, locks the
 
 ## Cloud swarm
 
-Cloud swarm is a development feature for running a cooperative team on a trusted self-hosted server. It differs from normal agent mode (a chat run with tools/subagents) and Conversation mode (two models taking turns). One lead receives the goal; local peers wake on assignments or messages, have their own histories, communicate directly and record tasks/artifacts on the shared blackboard. The lead should integrate their contributions into a single result. Hosted OpenRouter subagents and advisors may appear under their parent; they are not independently steerable peers. The current server schedules one paid model request at a time per run, so don't promise simultaneous inference or faster completion.
+Cloud swarm is a development feature for running a cooperative team on a trusted self-hosted server. It differs from normal agent mode (a chat run with tools/subagents) and Conversation mode (two models taking turns). One lead receives the goal. Approved peers with initial assignments are queued when the run starts. Local peers have their own histories, communicate directly and record tasks and artifacts on the shared blackboard. The lead should integrate their contributions into a single result. Hosted OpenRouter subagents and advisors may appear under their parent; they are not independently steerable peers. The server uses the shared budget to decide when it can run paid model requests concurrently.
 
 ### Set up and launch
 
@@ -72,6 +72,12 @@ The server checks budget and per-agent turns before each paid request; in-flight
 ### Budget-aware completion
 
 With the updated swarm server, every agent receives live shared spend and remaining budget on every turn. At 50% they should cut optional scope; at 75% they consolidate and hiring stops; at 90% the server stops ordinary work and reserves one tool-free lead synthesis turn. The lead's last allowed turn is also reserved for delivery when work is unfinished. **Finish now** in the live swarm toolbar forces the same process immediately, instead of asking agents to negotiate another review. You can also send `/finish` to a local agent. The current paid request may finish first. Check the completion summary for unresolved or unverified work. If no affordable turn remains, the server saves the available work as a current-state delivery. The reserve is best effort, not a guaranteed price cap or wall-clock deadline; use a spending-limited key. Requires the updated server.
+
+### Persistent sandbox
+
+If the swarm server has a sandbox broker, enable **Sandbox shell** on the agents that need execution in their team editor. The Python Data Analyst, Python Automation Engineer, Node JS Prototype Builder and Build Verifier recommend it. Each selected agent has its own VPS workspace with Bash, Python and Node.js. It can install public PyPI wheels and npm packages with separate tools. Files and packages persist when you continue the same run. Publish text deliverables through the run's result file tool to make them available to download.
+
+Name the agents or say how many local agents should start, then check the initial assignments and names in the proposed team. The lead counts toward that number. Hosted helpers are attached to an agent.
 
 ### Write a good swarm goal
 

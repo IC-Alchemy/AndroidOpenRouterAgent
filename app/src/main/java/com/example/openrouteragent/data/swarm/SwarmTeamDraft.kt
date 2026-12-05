@@ -5,7 +5,7 @@ import kotlinx.serialization.json.put
 
 /** One agent on the team being approved. [attachTo] set means a hosted worker attached to that local agent. */
 data class DraftAgent(val catalogId: String, val name: String, val model: String, val why: String = "",
-    val lead: Boolean = false, val attachTo: String? = null) {
+    val lead: Boolean = false, val attachTo: String? = null, val enableShell: Boolean = false) {
     val isWorker: Boolean get() = attachTo != null
 }
 
@@ -16,11 +16,11 @@ data class TeamDraft(val agents: List<DraftAgent>, val note: String? = null) {
     fun workersOf(catalogId: String): List<DraftAgent> = agents.filter { it.attachTo == catalogId }
 
     /** Workers attach to the lead; a local agent becomes lead when the team has none. Duplicates are ignored. */
-    fun add(entry: LibraryAgent, model: String): TeamDraft {
+    fun add(entry: LibraryAgent, model: String, shellAvailable: Boolean = false): TeamDraft {
         if (agents.any { it.catalogId == entry.id }) return this
         val agent = if (entry.kind == "worker") {
             DraftAgent(entry.id, entry.name, model, attachTo = lead?.catalogId ?: return this)
-        } else DraftAgent(entry.id, entry.name, model, lead = lead == null)
+        } else DraftAgent(entry.id, entry.name, model, lead = lead == null, enableShell = shellAvailable && entry.shellRecommended)
         return copy(agents = ordered(agents + agent))
     }
 
@@ -37,6 +37,9 @@ data class TeamDraft(val agents: List<DraftAgent>, val note: String? = null) {
     fun setModel(catalogId: String, model: String): TeamDraft =
         copy(agents = agents.map { if (it.catalogId == catalogId) it.copy(model = model) else it })
 
+    fun setShell(catalogId: String, enabled: Boolean): TeamDraft =
+        copy(agents = agents.map { if (it.catalogId == catalogId && !it.isWorker) it.copy(enableShell = enabled) else it })
+
     fun makeLead(catalogId: String): TeamDraft {
         val target = agents.firstOrNull { it.catalogId == catalogId } ?: return this
         if (target.isWorker || target.lead) return this
@@ -47,6 +50,9 @@ data class TeamDraft(val agents: List<DraftAgent>, val note: String? = null) {
     fun toLaunch(goal: String, budget: Double, turns: Int, hiring: Hiring, waitMinutes: Int, backupModel: String? = null): SwarmLaunch =
         SwarmLaunch(goal.trim(), budget, turns, locals.map { a ->
             SwarmAgentSpec(a.catalogId, a.name, a.model, entrypoint = a.lead, instructions = "", catalogId = a.catalogId,
+                initialTask = a.why.takeUnless { it.isBlank() || it.endsWith("% match") || it.startsWith("starter ") }
+                    ?.take(2000) ?: "Begin your part of the goal using your library role. Deliver one useful result and report to the lead.",
+                enableShell = a.enableShell,
                 tools = workersOf(a.catalogId).map { w -> buildJsonObject {
                     put("type", "openrouter:subagent"); put("catalogId", w.catalogId); put("model", w.model)
                 } })
@@ -63,15 +69,16 @@ data class TeamDraft(val agents: List<DraftAgent>, val note: String? = null) {
             val byId = library.agents.associateBy { it.id }
             val leadEntry = byId[plan.lead.id]?.takeIf { it.kind == "local" }
                 ?: return fallback(library, model, EMPTY_PLAN_NOTE)
-            val lead = DraftAgent(leadEntry.id, leadEntry.name, model, plan.lead.why, lead = true)
+            val lead = DraftAgent(leadEntry.id, leadEntry.name, model, plan.lead.why, lead = true,
+                enableShell = library.shellAvailable && leadEntry.shellRecommended)
             val members = plan.members.mapNotNull { p -> byId[p.id]?.takeIf { it.kind == "local" && it.id != lead.catalogId }
-                ?.let { DraftAgent(it.id, it.name, model, p.why) } }.distinctBy { it.catalogId }
+                ?.let { DraftAgent(it.id, it.name, model, p.why, enableShell = library.shellAvailable && it.shellRecommended) } }.distinctBy { it.catalogId }
             val team = setOf(lead.catalogId) + members.map { it.catalogId }
             val workers = plan.workers.mapNotNull { p -> byId[p.id]?.takeIf { it.kind == "worker" }
                 ?.let { DraftAgent(it.id, it.name, model, p.why, attachTo = p.attachTo?.takeIf(team::contains) ?: lead.catalogId) } }
                 .distinctBy { it.catalogId }
             // A lead with nobody to delegate to isn't a team (a cautious planner keeps nothing): use the starter team.
-            if (members.isEmpty()) return fallback(library, model, EMPTY_PLAN_NOTE)
+            if (members.isEmpty() && plan.requestedAgentCount != 1) return fallback(library, model, EMPTY_PLAN_NOTE)
             return TeamDraft(listOf(lead) + members + workers)
         }
 
