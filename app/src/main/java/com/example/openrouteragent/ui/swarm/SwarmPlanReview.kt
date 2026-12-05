@@ -125,31 +125,29 @@ private val examplePrimary = mapOf("document" to "report.md", "website" to "inde
 @Composable private fun DeliverableSection(deliverable: Deliverable, plannedType: String, shellAvailable: Boolean, resetKey: Any,
     onChange: (Deliverable) -> Unit) {
     SwarmSectionHeader("Deliverable")
-    run {
-        // The line lists keep their own text, so a blank line or a half-typed entry survives while typing.
-        var files by remember(resetKey, deliverable.type) { mutableStateOf(deliverable.files.joinToString("\n")) }
-        var commands by remember(resetKey, deliverable.type) { mutableStateOf(deliverable.commands.mapNotNull { it.command }.joinToString("\n")) }
-        val mono = LocalTextStyle.current.copy(fontFamily = FontFamily.Monospace)
-        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            deliverableTypes.forEach { (type, label) ->
-                FilterChip(deliverable.type == type, { if (type != deliverable.type) onChange(deliverableFor(type, deliverable)) }, label = { Text(label) })
-            }
+    // The line lists keep their own text, so a blank line or a half-typed entry survives while typing.
+    var files by remember(resetKey, deliverable.type) { mutableStateOf(deliverable.files.joinToString("\n")) }
+    var commands by remember(resetKey, deliverable.type) { mutableStateOf(deliverable.commands.mapNotNull { it.command }.joinToString("\n")) }
+    val mono = LocalTextStyle.current.copy(fontFamily = FontFamily.Monospace)
+    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        deliverableTypes.forEach { (type, label) ->
+            FilterChip(deliverable.type == type, { if (type != deliverable.type) onChange(deliverableFor(type, deliverable)) }, label = { Text(label) })
         }
-        if (deliverable.type != plannedType) Text("The plan was written for a ${deliverableTypes.firstOrNull { it.first == plannedType }?.second ?: plannedType}. Start over to plan for this output.",
-            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.tertiary)
-        OutlinedTextField(deliverable.primary.orEmpty(), { onChange(deliverable.copy(primary = it)) }, label = { Text("Main file") },
-            placeholder = { Text(examplePrimary[deliverable.type] ?: "index.html") }, singleLine = true, textStyle = mono, modifier = Modifier.fillMaxWidth(),
-            supportingText = if (deliverable.type == "miniapp") { { Text("manifest.json is added for you.") } } else null)
-        OutlinedTextField(files, { files = it; onChange(deliverable.withFileLines(it)) }, label = { Text("Files, one per line") },
-            minLines = 2, maxLines = 6, textStyle = mono, modifier = Modifier.fillMaxWidth())
-        OutlinedTextField(deliverable.acceptance.orEmpty(), { onChange(deliverable.copy(acceptance = it)) }, label = { Text("Done means") },
-            minLines = 2, maxLines = 5, modifier = Modifier.fillMaxWidth())
-        if (shellAvailable || deliverable.commands.isNotEmpty())
-            OutlinedTextField(commands, { commands = it; onChange(deliverable.withCommandLines(it)) }, label = { Text("Check commands, one per line") },
-                minLines = 1, maxLines = 6, textStyle = mono, modifier = Modifier.fillMaxWidth(),
-                supportingText = { Text(if (shellAvailable) "Each runs in the sandbox when the lead finishes and must exit with 0."
-                    else "This server has no sandbox, so these will be skipped.") })
     }
+    if (deliverable.type != plannedType) Text("The plan was written for a ${deliverableTypes.firstOrNull { it.first == plannedType }?.second ?: plannedType}. Start over to plan for this output.",
+        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.tertiary)
+    OutlinedTextField(deliverable.primary.orEmpty(), { onChange(deliverable.copy(primary = it)) }, label = { Text("Main file") },
+        placeholder = { Text(examplePrimary[deliverable.type] ?: "index.html") }, singleLine = true, textStyle = mono, modifier = Modifier.fillMaxWidth(),
+        supportingText = if (deliverable.type == "miniapp") { { Text("manifest.json is added for you.") } } else null)
+    OutlinedTextField(files, { files = it; onChange(deliverable.withFileLines(it)) }, label = { Text("Files, one per line") },
+        minLines = 2, maxLines = 6, textStyle = mono, modifier = Modifier.fillMaxWidth())
+    OutlinedTextField(deliverable.acceptance.orEmpty(), { onChange(deliverable.copy(acceptance = it)) }, label = { Text("Done means") },
+        minLines = 2, maxLines = 5, modifier = Modifier.fillMaxWidth())
+    if (shellAvailable || deliverable.commands.isNotEmpty())
+        OutlinedTextField(commands, { commands = it; onChange(deliverable.withCommandLines(it)) }, label = { Text("Check commands, one per line") },
+            minLines = 1, maxLines = 6, textStyle = mono, modifier = Modifier.fillMaxWidth(),
+            supportingText = { Text(if (shellAvailable) "Each runs in the sandbox when the lead finishes and must exit with 0."
+                else "This server has no sandbox, so these will be skipped.") })
 }
 
 /**
