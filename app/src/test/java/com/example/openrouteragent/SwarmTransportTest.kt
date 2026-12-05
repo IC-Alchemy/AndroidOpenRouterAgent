@@ -3,6 +3,8 @@ package com.example.openrouteragent
 import com.example.openrouteragent.data.swarm.*
 import com.example.openrouteragent.ui.swarm.checkDetailPreview
 import com.example.openrouteragent.ui.swarm.checksHeadline
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -22,6 +24,16 @@ class SwarmTransportTest {
         assertEquals("42",api.request("v1","swarms","r","stream",after=42).build().url.queryParameter("afterEventId"))
         assertFalse(api.http.followRedirects)
         assertFalse(api.http.retryOnConnectionFailure)
+    }
+    @Test fun launchRequestCarriesEachAgentsSkills() {
+        val api = SwarmApiClient(SwarmServer("https://example.com/swarm","test-secret"))
+        val spec = SwarmLaunch("goal", agents = listOf(SwarmAgentSpec("lead", "Lead", "m", entrypoint = true, skills = listOf("python")),
+            SwarmAgentSpec("helper", "Helper", "m", skills = emptyList()), SwarmAgentSpec("other", "Other", "m")))
+        val body = okio.Buffer().also { requireNotNull(api.launchRequest(spec, "test-router-key").body).writeTo(it) }.readUtf8()
+        val agents = kotlinx.serialization.json.Json.parseToJsonElement(body).jsonObject.getValue("agents").jsonArray
+        assertEquals("[\"python\"]", agents[0].jsonObject["skills"].toString())
+        assertEquals("[]", agents[1].jsonObject["skills"].toString())
+        assertFalse("skills" in agents[2].jsonObject)
     }
     @Test fun resultRequestsCarryTheSecretButNoKey() {
         val api = SwarmApiClient(SwarmServer("https://example.com/swarm","test-secret"))

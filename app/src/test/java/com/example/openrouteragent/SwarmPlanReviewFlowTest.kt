@@ -216,6 +216,37 @@ class SwarmPlanReviewFlowTest {
         assertEquals(1, started)
     }
 
+    @Test fun skillsShowAsChipsAndCanBeRemovedAndAdded() {
+        draft = draft.copy(proposal = proposal.copy(shellAvailable = true, skills = listOf(SwarmSkill("python", "Python", "Writes and runs Python"),
+            SwarmSkill("code_review", "Code review", "Reviews diffs"), SwarmSkill("shell", "Sandbox shell", "Automatic", auto = true)),
+            agents = listOf(proposal.agents[0].copy(skills = listOf("code_review")), proposal.agents[1].copy(skills = emptyList(), enableShell = true))))
+        showReview()
+        // The shell agent shows the automatic shell skill, which has no remove control.
+        compose.onNodeWithContentDescription("Sandbox shell, added automatically").performScrollTo().assertExists()
+        compose.onNodeWithContentDescription("Remove skill Sandbox shell").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Remove skill Code review").performScrollTo().performClick()
+        assertEquals(emptyList<String>(), draft.proposal.agents[0].skills)
+        compose.onAllNodesWithText("Add skill")[0].performScrollTo().performClick()
+        compose.onNodeWithText("Writes and runs Python").assertExists()
+        compose.onNodeWithText("Python").performClick()
+        assertEquals(listOf("python"), draft.proposal.agents[0].skills)
+        compose.onNodeWithText("Approve and launch").performScrollTo().assertIsEnabled().performClick()
+        val launch = requireNotNull(launched)
+        assertEquals(listOf(listOf("python"), emptyList()), launch.agents.map { it.skills })
+        assertEquals(listOf(false, true), launch.agents.map { it.enableShell })
+    }
+
+    @Test fun givingOneAgentTheShellTakesItFromTheOther() {
+        draft = draft.copy(proposal = proposal.copy(shellAvailable = true,
+            agents = listOf(proposal.agents[0], proposal.agents[1].copy(enableShell = true))))
+        showReview()
+        compose.onNodeWithContentDescription("Edit Producer").performScrollTo().performClick()
+        compose.onNode(isToggleable() and hasAnyAncestor(isDialog())).performClick()
+        compose.onNodeWithText("Saving turns it off for UX Writer", substring = true).assertExists()
+        compose.onNodeWithText("Save").performClick()
+        assertEquals(listOf(true, false), draft.proposal.agents.map { it.enableShell })
+    }
+
     // --- the wire and the failure states ---
 
     private fun withServer(vararg responses: MockResponse, block: (SwarmApiClient, MockWebServer) -> Unit) = MockWebServer().use { server ->

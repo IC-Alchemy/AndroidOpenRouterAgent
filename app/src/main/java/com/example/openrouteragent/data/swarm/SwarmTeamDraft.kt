@@ -15,12 +15,16 @@ data class TeamDraft(val agents: List<DraftAgent>, val note: String? = null) {
     val locals: List<DraftAgent> get() = agents.filterNot { it.isWorker }
     fun workersOf(catalogId: String): List<DraftAgent> = agents.filter { it.attachTo == catalogId }
 
-    /** Workers attach to the lead; a local agent becomes lead when the team has none. Duplicates are ignored. */
+    /**
+     * Workers attach to the lead; a local agent becomes lead when the team has none. Duplicates are ignored. A newcomer that
+     * recommends the shell gets it only while nobody else has it, since one agent per run may use the shell.
+     */
     fun add(entry: LibraryAgent, model: String, shellAvailable: Boolean = false): TeamDraft {
         if (agents.any { it.catalogId == entry.id }) return this
         val agent = if (entry.kind == "worker") {
             DraftAgent(entry.id, entry.name, model, attachTo = lead?.catalogId ?: return this)
-        } else DraftAgent(entry.id, entry.name, model, lead = lead == null, enableShell = shellAvailable && entry.shellRecommended)
+        } else DraftAgent(entry.id, entry.name, model, lead = lead == null,
+            enableShell = shellAvailable && entry.shellRecommended && agents.none { it.enableShell })
         return copy(agents = ordered(agents + agent))
     }
 
@@ -37,8 +41,17 @@ data class TeamDraft(val agents: List<DraftAgent>, val note: String? = null) {
     fun setModel(catalogId: String, model: String): TeamDraft =
         copy(agents = agents.map { if (it.catalogId == catalogId) it.copy(model = model) else it })
 
-    fun setShell(catalogId: String, enabled: Boolean): TeamDraft =
-        copy(agents = agents.map { if (it.catalogId == catalogId && !it.isWorker) it.copy(enableShell = enabled) else it })
+    /** Turning the shell on for one local agent turns it off for every other one: one agent per run may use the shell. */
+    fun setShell(catalogId: String, enabled: Boolean): TeamDraft {
+        if (agents.none { it.catalogId == catalogId && !it.isWorker }) return this
+        return copy(agents = agents.map {
+            when {
+                it.catalogId == catalogId -> it.copy(enableShell = enabled)
+                enabled && it.enableShell -> it.copy(enableShell = false)
+                else -> it
+            }
+        })
+    }
 
     fun makeLead(catalogId: String): TeamDraft {
         val target = agents.firstOrNull { it.catalogId == catalogId } ?: return this
@@ -71,8 +84,14 @@ data class TeamDraft(val agents: List<DraftAgent>, val note: String? = null) {
                 ?: return fallback(library, model, EMPTY_PLAN_NOTE)
             val lead = DraftAgent(leadEntry.id, leadEntry.name, model, plan.lead.why, lead = true,
                 enableShell = library.shellAvailable && leadEntry.shellRecommended)
-            val members = plan.members.mapNotNull { p -> byId[p.id]?.takeIf { it.kind == "local" && it.id != lead.catalogId }
-                ?.let { DraftAgent(it.id, it.name, model, p.why, enableShell = library.shellAvailable && it.shellRecommended) } }.distinctBy { it.catalogId }
+            var shellTaken = lead.enableShell
+            // Only one agent per run may use the shell: the lead if it recommends it, else the first member that does.
+            val members = plan.members.mapNotNull { p -> byId[p.id]?.takeIf { it.kind == "local" && it.id != lead.catalogId } }
+                .distinctBy { it.id }.map { entry ->
+                    val shell = !shellTaken && library.shellAvailable && entry.shellRecommended
+                    if (shell) shellTaken = true
+                    DraftAgent(entry.id, entry.name, model, plan.members.first { it.id == entry.id }.why, enableShell = shell)
+                }
             val team = setOf(lead.catalogId) + members.map { it.catalogId }
             val workers = plan.workers.mapNotNull { p -> byId[p.id]?.takeIf { it.kind == "worker" }
                 ?.let { DraftAgent(it.id, it.name, model, p.why, attachTo = p.attachTo?.takeIf(team::contains) ?: lead.catalogId) } }

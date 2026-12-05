@@ -169,3 +169,16 @@ When the run has ended and `miniApp` is true, the card offers **Add to mini apps
 A proposal can return `shellAvailable` and each local agent can return `initialTask` and `enableShell`. Android shows the sandbox option when the server reports the broker is configured. The approved launch sends the task for each peer and the sandbox grant for selected agents. The server queues assigned peers at launch and gives only approved local agents the sandbox tools. Older clients and servers can omit these fields.
 
 The sandbox is a persistent per-run and per-agent workspace on the configured VPS. Python and npm package installs use the dedicated package tools. When the prompt specifies a team size, the lead counts as one local agent. The hosted workers are attached helpers.
+
+## Skills and the single shell agent
+
+A skill is a short block of instructions the server adds to an agent's prompt for one part of its role (Python, code review, embedded C++ …). The server keeps the list; the app only shows names and summaries and sends ids.
+
+- `GET /v1/catalog` and every proposal carry `skills: [{"id", "name", "summary", "auto"?}]`. `auto: true` marks the built-in `shell` skill: nobody assigns it, it goes by itself to the agent with `enableShell`. A catalog agent may carry `skills: ["id", ...]`, its defaults.
+- Each proposed agent carries `skills: ["id", ...]`: a library agent's defaults plus the planner's picks.
+- The launch sends each agent's `skills` as the owner left them (at most 6, never `shell`), replacing the agent's skills. It sends them only when the proposal had a skill list, so a server from before skills gets none. An agent with no list at all (one the owner added and gave none) sends none: a library agent then keeps its defaults and a new agent gets none. An unknown id fails with 400 `agents.N.skills.M: unknown skill`.
+- Only one agent per run may have `enableShell`; a second one fails with 400 `agents.N.enableShell: only one agent can use the shell`. The proposal never turns it on for more than one, and if one does, the app keeps only the first.
+
+In the review, each agent shows its skills as small chips under its description. Tapping a chip (or its ×) removes it; **Add skill** lists the server's other skills with their summaries, leaving out `auto` ones and those the agent has, and disappears at 6. The shell agent also shows a **Sandbox shell** chip marked *auto* with a lock: it can't be removed there, because it follows the shell. Turning the shell on for one agent, from its menu or its editor, turns it off for every other agent (the editor says which one loses it). The by-hand team builder follows the same one-shell rule and sends no skills, so its library agents keep their defaults.
+
+A launch refused for one agent names it in the notice, e.g. "this server has no skill "rust" for UX Writer; remove it" or "only one agent can use the sandbox shell; turn it off for Coder" (`launchRefusal` in `SwarmModels.kt`). Tests: `SwarmPlanReviewTest.kt` (decoding, the launch body, the six-skill limit, the shell rule, the refusals), `SwarmTeamDraftTest.kt` and `SwarmPlanReviewFlowTest.kt` (the chips and the shell switch).

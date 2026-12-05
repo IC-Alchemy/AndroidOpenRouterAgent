@@ -192,7 +192,7 @@ internal class SwarmViewModel(application: Application) : AndroidViewModel(appli
             }
             _draft.value = SwarmDraft(request, proposal.copy(
                 originalPrompt = proposal.originalPrompt.ifBlank { request.prompt },
-                improvedPlan = proposal.improvedPlan.ifBlank { request.prompt }, agents = proposal.agents.withOneLead()))
+                improvedPlan = proposal.improvedPlan.ifBlank { request.prompt }, agents = proposal.agents.withOneLead().withOneShell()))
             _review.value = PlanReview.Idle
         } catch (e: CancellationException) { throw e }
         catch (e: Exception) { _review.value = planReviewFailure(e) }
@@ -219,8 +219,9 @@ internal class SwarmViewModel(application: Application) : AndroidViewModel(appli
         provider.problem?.let { _notice.value = it; return@work }
         val run = try { client.launch(spec, provider) } catch (e: CancellationException) { throw e }
         catch (e: SwarmHttpException) {
-            // A 400 is a validation answer: the server started nothing, so say what it refused (e.g. a deliverable path).
-            _notice.value = if (e.code == 400) "The server didn't accept the launch (${(e.detail ?: e.reason ?: e.error ?: "HTTP 400").take(200)}). Nothing was launched."
+            // A 400 is a validation answer: the server started nothing, so say what it refused (e.g. a deliverable path, an
+            // unknown skill or a second shell agent, named by agent).
+            _notice.value = if (e.code == 400) "The server didn't accept the launch (${(e.detail?.let { launchRefusal(it, spec) } ?: e.reason ?: e.error ?: "HTTP 400").take(200)}). Nothing was launched."
                 else "Launch was not confirmed. Check server runs before retrying to avoid a duplicate paid run."
             return@work
         }

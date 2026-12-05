@@ -143,6 +143,113 @@ class SwarmPlanReviewTest {
         assertFalse(proposal.toLaunch("plan", selected, .75, 8, "default/model").agents[1].enableShell)
     }
 
+    // --- skills and the single shell agent ---
+
+    private val skillList = listOf(SwarmSkill("python", "Python", "Writes and runs Python"), SwarmSkill("code_review", "Code review", "Reviews diffs"),
+        SwarmSkill("shell", "Sandbox shell", "Given automatically", auto = true))
+
+    @Test fun decodesSkillsOnTheProposalAndItsAgentsAndToleratesTheirAbsence() {
+        val decoded = swarmJson.decodeFromString<SwarmProposal>("""
+            {"improvedPlan":"y","agents":[{"id":"a","name":"A","skills":["python","code_review"]},{"id":"b","name":"B","skills":[]},{"id":"c"}],
+             "skills":[{"id":"python","name":"Python","summary":"Writes and runs Python"},
+                       {"id":"shell","name":"Sandbox shell","summary":"Given automatically","auto":true,"extra":1}]}
+        """.trimIndent())
+        assertEquals(listOf("python", "code_review"), decoded.agents[0].skills)
+        assertEquals(emptyList<String>(), decoded.agents[1].skills)
+        assertNull(decoded.agents[2].skills)
+        assertEquals(listOf(false, true), decoded.skills.map { it.auto })
+        assertEquals(listOf("python"), decoded.skills.assignable().map { it.id })
+        // A server from before skills sends neither.
+        val old = swarmJson.decodeFromString<SwarmProposal>("""{"improvedPlan":"y","agents":[{"id":"a"}]}""")
+        assertTrue(old.skills.isEmpty())
+        assertNull(old.agents.single().skills)
+    }
+
+    @Test fun decodesSkillsInTheCatalog() {
+        val catalog = swarmJson.decodeFromString<SwarmLibrary>("""
+            {"version":"v2","shellAvailable":true,
+             "agents":[{"id":"coder","name":"Coder","group":"General","kind":"local","summary":"Code","suggestedRole":"member","skills":["python"]}],
+             "skills":[{"id":"python","name":"Python","summary":"s"},{"id":"shell","name":"Sandbox shell","summary":"s","auto":true}]}
+        """.trimIndent())
+        assertEquals(listOf("python"), catalog.agents.single().skills)
+        assertEquals(listOf("python", "shell"), catalog.skills.map { it.id })
+        val old = swarmJson.decodeFromString<SwarmLibrary>("""
+            {"version":"v1","agents":[{"id":"coder","name":"Coder","group":"General","kind":"local","summary":"Code","suggestedRole":"member"}]}
+        """.trimIndent())
+        assertTrue(old.skills.isEmpty())
+        assertTrue(old.agents.single().skills.isEmpty())
+    }
+
+    @Test fun launchSendsEachAgentsSkillsWhenTheServerHasThem() {
+        val team = listOf(proposal.agents[0].copy(skills = listOf(" python ", "shell", "python", "")),
+            proposal.agents[1].copy(skills = emptyList()), ProposedAgent("added", "Added", isNew = true))
+        val launch = proposal.copy(skills = skillList).toLaunch("plan", team, .5, 12, "m")
+        assertEquals(listOf(listOf("python"), emptyList(), null), launch.agents.map { it.skills })
+        val agents = Json.parseToJsonElement(swarmJson.encodeToString(launch)).jsonObject.getValue("agents").jsonArray
+        assertEquals(listOf("python"), agents[0].jsonObject.getValue("skills").jsonArray.map { it.jsonPrimitive.content })
+        assertTrue(agents[1].jsonObject.getValue("skills").jsonArray.isEmpty())
+        // No list: the agent keeps its library defaults (or none, if new), so nothing is sent.
+        assertFalse("skills" in agents[2].jsonObject)
+    }
+
+    @Test fun aServerWithoutSkillsGetsNone() {
+        val team = listOf(proposal.agents[0].copy(skills = listOf("python")), proposal.agents[1])
+        val agents = Json.parseToJsonElement(swarmJson.encodeToString(proposal.toLaunch("plan", team, .5, 12, "m")))
+            .jsonObject.getValue("agents").jsonArray
+        assertTrue(agents.none { "skills" in it.jsonObject })
+    }
+
+    @Test fun atMostSixSkillsPerAgent() {
+        val supported = proposal.copy(skills = (1..8).map { SwarmSkill("s$it", "Skill $it") })
+        val seven = proposal.agents[1].copy(skills = (1..7).map { "s$it" })
+        val refused = runCatching { supported.toLaunch("plan", listOf(proposal.agents[0], seven), .5, 12, "m") }.exceptionOrNull()
+        assertEquals("UX Writer can have at most 6 skills. Remove one.", refused?.message)
+        var agent = ProposedAgent("a", "A")
+        for (skill in supported.skills) agent = agent.withSkill(skill.id)
+        assertEquals((1..6).map { "s$it" }, agent.skills)
+        assertTrue(agent.skillsToAdd(supported.skills).isEmpty())
+        assertEquals(listOf("s2", "s3", "s4", "s5", "s6"), agent.withoutSkill("s1").skills)
+        assertEquals(agent, agent.withSkill("s1"))
+    }
+
+    @Test fun theSkillsToAddLeaveOutTheShellAndTheOnesTheAgentHas() {
+        val agent = ProposedAgent("a", "A", skills = listOf("python"))
+        assertEquals(listOf("code_review"), agent.skillsToAdd(skillList).map { it.id })
+        assertEquals(listOf("python", "code_review"), ProposedAgent("b", "B").skillsToAdd(skillList).map { it.id })
+        // A server that leaves out auto still never offers its shell skill.
+        assertTrue(ProposedAgent("c", "C").skillsToAdd(listOf(SwarmSkill("shell", "Sandbox shell"))).isEmpty())
+    }
+
+    @Test fun turningTheShellOnForOneAgentTurnsItOffForTheOthers() {
+        val team = listOf(ProposedAgent("a", "A", enableShell = true), ProposedAgent("b", "B"), ProposedAgent("c", "C"))
+        assertEquals(listOf(false, true, false), team.withShell(1, true).map { it.enableShell })
+        assertEquals(listOf(false, false, false), team.withShell(0, false).map { it.enableShell })
+        // Turning one off leaves the others as they were.
+        assertEquals(listOf(true, false, false), team.withShell(2, false).map { it.enableShell })
+    }
+
+    @Test fun aProposalWithSeveralShellAgentsKeepsOnlyTheFirst() {
+        val team = listOf(ProposedAgent("a", "A"), ProposedAgent("b", "B", enableShell = true), ProposedAgent("c", "C", enableShell = true))
+        assertEquals(listOf(false, true, false), team.withOneShell().map { it.enableShell })
+        assertEquals(team.take(1), team.take(1).withOneShell())
+        val launch = proposal.copy(shellAvailable = true).toLaunch("plan", team, .5, 12, "m")
+        assertEquals(listOf(false, true, false), launch.agents.map { it.enableShell })
+        assertFalse(proposal.toLaunch("plan", team, .5, 12, "m").agents.any { it.enableShell })
+    }
+
+    @Test fun launchRefusalsAboutAnAgentNameIt() {
+        val spec = proposal.copy(skills = skillList).toLaunch("plan",
+            listOf(proposal.agents[0], proposal.agents[1].copy(skills = listOf("python", "rust"))), .5, 12, "m")
+        assertEquals("this server has no skill \"rust\" for UX Writer; remove it", launchRefusal("agents.1.skills.1: unknown skill", spec))
+        assertEquals("this server has no skill number 4 for Lead; remove it", launchRefusal("agents.0.skills.3: unknown skill", spec))
+        assertEquals("only one agent can use the sandbox shell; turn it off for UX Writer",
+            launchRefusal("agents.1.enableShell: only one agent can use the shell", spec))
+        assertEquals("Lead, catalogId: unknown library agent", launchRefusal("agents.0.catalogId: unknown library agent", spec))
+        // Anything not about one of these agents comes back as it was.
+        assertEquals("agents.9.enableShell: only one agent can use the shell", launchRefusal("agents.9.enableShell: only one agent can use the shell", spec))
+        assertEquals("deliverable.files.0: use a relative path", launchRefusal("deliverable.files.0: use a relative path", spec))
+    }
+
     @Test fun exactlyOneLeadAndUniqueIds() {
         val team = listOf(ProposedAgent("", "Helper", isNew = true), ProposedAgent("", "Helper_", isNew = true, entrypoint = true),
             ProposedAgent("x", "X", entrypoint = true))
