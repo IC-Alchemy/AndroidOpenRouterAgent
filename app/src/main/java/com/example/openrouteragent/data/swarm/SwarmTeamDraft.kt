@@ -60,7 +60,8 @@ data class TeamDraft(val agents: List<DraftAgent>, val note: String? = null) {
     }
 
     /** Library agents launch by catalogId; the server fills in their prompts. Workers ride under their agent's tools. */
-    fun toLaunch(goal: String, budget: Double, turns: Int, hiring: Hiring, waitMinutes: Int, backupModel: String? = null): SwarmLaunch =
+    fun toLaunch(goal: String, budget: Double, turns: Int, hiring: Hiring, waitMinutes: Int, backupModel: String? = null,
+        output: String = DEFAULT_OUTPUT): SwarmLaunch =
         SwarmLaunch(goal.trim(), budget, turns, locals.map { a ->
             SwarmAgentSpec(a.catalogId, a.name, a.model, entrypoint = a.lead, instructions = "", catalogId = a.catalogId,
                 initialTask = a.why.takeUnless { it.isBlank() || it.endsWith("% match") || it.startsWith("starter ") }
@@ -69,7 +70,7 @@ data class TeamDraft(val agents: List<DraftAgent>, val note: String? = null) {
                 tools = workersOf(a.catalogId).map { w -> buildJsonObject {
                     put("type", "openrouter:subagent"); put("catalogId", w.catalogId); put("model", w.model)
                 } })
-        }, hiring, waitMinutes, backupModel?.takeIf { it.isNotBlank() })
+        }, hiring, waitMinutes, backupModel?.takeIf { it.isNotBlank() }, deliverable = deliverableFor(output))
 
     companion object {
         const val EMPTY_PLAN_NOTE = "Planner returned no usable team; using the starter team."

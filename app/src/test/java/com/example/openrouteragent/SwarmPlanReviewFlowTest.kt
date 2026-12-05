@@ -50,6 +50,33 @@ class SwarmPlanReviewFlowTest {
         assertNull("nothing launches before the review is approved", launched)
     }
 
+    @Test fun miniAppIsTheOutputUntilTheOwnerPicksAnother() {
+        showLauncher()
+        compose.onNodeWithText("Mini app").performScrollTo().assertIsSelected()
+        compose.onNodeWithText("One app you can add to Mini apps and open on this phone.").assertExists()
+        compose.onNodeWithText("Website").performScrollTo().performClick()
+        assertEquals("website", form.output)
+        compose.onNodeWithText("Web files. Several files arrive as a zip you unpack on a computer.").assertExists()
+        compose.onNodeWithText("Plan and review team").performScrollTo().performClick()
+        assertEquals("website", planned?.outputType)
+    }
+
+    @Test fun theByHandLaunchCarriesTheOutput() {
+        team = TeamDraft.fromPlan(TeamPlan(PlanPick("producer"), listOf(PlanPick("filter_designer"))), testLibrary, "deepseek/v4")
+        showLauncher()
+        compose.onNodeWithText("Launch swarm").performScrollTo().performClick()
+        assertEquals("miniapp", launched?.deliverable?.type)
+        assertNull(launched?.deliverable?.acceptance)
+    }
+
+    @Test fun aBuiltInGoalBringsItsOwnOutput() {
+        showLauncher()
+        compose.onNodeWithText("Choose a goal").performScrollTo().performClick()
+        compose.onNodeWithText("Filter Lab").performClick()
+        assertEquals("code", form.output)
+        compose.onNodeWithText("Code").performScrollTo().assertIsSelected()
+    }
+
     @Test fun planningFallsBackToTheDefaultModelAndNeedsAGoalAndAKey() {
         form = form.copy(goal = "")
         showLauncher()

@@ -70,6 +70,12 @@ class SwarmTeamDraftTest {
         assertEquals("s", draft.agents.first { it.catalogId == "skeptic" }.model)
         assertEquals(draft, draft.makeLead("web_researcher"))
     }
+    @Test fun theByHandLaunchSendsTheChosenOutputMiniAppByDefault() {
+        val draft = TeamDraft.fallback(null, "m", null)
+        assertEquals(deliverableFor("miniapp"), draft.toLaunch("goal", 1.0, 10, Hiring.OFF, 5).deliverable)
+        assertEquals(Deliverable("code"), draft.toLaunch("goal", 1.0, 10, Hiring.OFF, 5, output = "code").deliverable)
+    }
+
     @Test fun toLaunchShape() {
         val draft = TeamDraft.fromPlan(TeamPlan(PlanPick("producer"), listOf(PlanPick("filter_designer")),
             listOf(PlanPick("datasheet_reader", attachTo = "filter_designer"), PlanPick("web_researcher", attachTo = "producer"))), testLibrary, "m")

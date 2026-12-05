@@ -46,6 +46,12 @@ class SwarmPlanReviewTest {
         assertEquals("Splits a bill.", deliverableFor("miniapp", Deliverable("miniapp", acceptance = "Splits a bill.")).acceptance)
     }
 
+    @Test fun theChosenOutputWinsOverWhateverTheServerProposed() {
+        val site = proposal.copy(deliverable = Deliverable("website", "index.html", listOf("index.html")))
+        assertEquals(deliverableFor("miniapp"), site.withOutput("miniapp").deliverable)
+        assertEquals(deliverableFor("miniapp"), proposal.withOutput("miniapp").deliverable)
+    }
+
     @Test fun theProposalRequestSaysWhichOutputWasChosen() {
         val api = SwarmApiClient(SwarmServer("https://example.com/swarm", "test-secret"))
         val request = api.proposeRequest(SwarmProposalRequest("x", .5, 12, "a/model"), "k")

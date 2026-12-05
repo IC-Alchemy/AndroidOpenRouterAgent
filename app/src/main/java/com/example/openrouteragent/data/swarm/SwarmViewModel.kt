@@ -194,7 +194,8 @@ internal class SwarmViewModel(application: Application) : AndroidViewModel(appli
             }
             _draft.value = SwarmDraft(request, proposal.copy(
                 originalPrompt = proposal.originalPrompt.ifBlank { request.prompt },
-                improvedPlan = proposal.improvedPlan.ifBlank { request.prompt }, agents = proposal.agents.withOneLead().withOneShell()))
+                improvedPlan = proposal.improvedPlan.ifBlank { request.prompt }, agents = proposal.agents.withOneLead().withOneShell())
+                .withOutput(request.outputType))
             _review.value = PlanReview.Idle
         } catch (e: CancellationException) { throw e }
         catch (e: Exception) { _review.value = planReviewFailure(e) }

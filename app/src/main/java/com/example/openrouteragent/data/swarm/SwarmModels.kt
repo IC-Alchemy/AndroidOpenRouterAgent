@@ -220,6 +220,8 @@ internal fun List<SwarmSkill>.assignable(): List<SwarmSkill> = filterNot { it.au
     val deliverable: Deliverable? = null,
     /** Every skill the server has, the automatic shell skill included. Empty from a server from before skills. */
     val skills: List<SwarmSkill> = emptyList())
+/** The proposal with its deliverable set to the output the owner chose, whatever the server answered (an older one ignores the choice). */
+internal fun SwarmProposal.withOutput(type: String): SwarmProposal = copy(deliverable = deliverableFor(type, deliverable))
 /** A proposal plus the request that produced it, kept so the review survives the sheet being closed. */
 data class SwarmDraft(val request: SwarmProposalRequest, val proposal: SwarmProposal)
 

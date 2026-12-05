@@ -109,7 +109,7 @@ import com.example.openrouteragent.data.swarm.*
     }
 }
 
-private val deliverableTypes = listOf("document" to "Document", "website" to "Website", "miniapp" to "Mini app", "code" to "Code", "data" to "Data")
+internal val deliverableTypes = listOf("miniapp" to "Mini app", "website" to "Website", "document" to "Document", "code" to "Code", "data" to "Data")
 /** An example main file for each type, shown while the field is empty. */
 private val examplePrimary = mapOf("document" to "report.md", "website" to "index.html", "miniapp" to "index.html", "code" to "src/main.py",
     "data" to "data.csv")
