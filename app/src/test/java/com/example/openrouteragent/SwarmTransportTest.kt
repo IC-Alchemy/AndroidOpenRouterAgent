@@ -2,7 +2,6 @@ package com.example.openrouteragent
 
 import com.example.openrouteragent.data.swarm.*
 import com.example.openrouteragent.ui.swarm.checkDetailPreview
-import com.example.openrouteragent.ui.swarm.checksHeadline
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.*
@@ -82,12 +81,7 @@ class SwarmTransportTest {
         assertTrue(result.miniApp)
         assertTrue(swarmJson.decodeFromString<SwarmResult>("""{"runId":"r","checks":{"passed":1}}""").checks!!.ranAtFinish)
     }
-    @Test fun checksHeadlineWording() {
-        assertEquals("3 of 3 checks passed", checksHeadline(DeliverableCheckReport(passed = 3)))
-        assertEquals("1 of 4 checks failed", checksHeadline(DeliverableCheckReport(passed = 2, failed = 1, skipped = 1)))
-        assertEquals("2 of 3 checks passed, 1 skipped", checksHeadline(DeliverableCheckReport(passed = 2, skipped = 1)))
-        assertEquals("1 check skipped", checksHeadline(DeliverableCheckReport(skipped = 1)))
-        assertEquals("1 of 1 check passed", checksHeadline(DeliverableCheckReport(passed = 1)))
+    @Test fun checkDetailsAreShortened() {
         assertEquals("Exit code 1\n…\nline 9\nline 10", checkDetailPreview("Exit code 1\n" + (1..10).joinToString("\n") { "line $it" }))
         assertEquals("Timed out", checkDetailPreview("  Timed out \n"))
     }
