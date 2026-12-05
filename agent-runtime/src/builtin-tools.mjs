@@ -1,5 +1,6 @@
 import { tool } from '@openrouter/agent';
 import { z } from 'zod';
+import { HTTP_REQUEST_DESCRIPTION, formatHttpResponse, httpRequestSchema, prepareHttpRequest } from './http-request.mjs';
 
 export const builtinNames = ['ask_user', 'read_document', 'memory_write', 'memory_search', 'http_request', 'notify', 'view_image', 'share_out', 'calendar'];
 export const reservedBuiltinNames = builtinNames;
@@ -31,15 +32,13 @@ export function builtinTools(options, events) {
     add('memory_write', 'Save or replace a durable user-approved note. Never save secrets, tokens, passwords or sensitive data without explicit user request.',
       z.object({ key: z.string().min(1).max(100), text: z.string().min(1).max(2000), scope: z.enum(['project', 'global']).optional() }),
       args => approved('memory_write', args, ''));
-    add('http_request', 'Send an explicitly approved HTTPS GET or POST to a public host. Accept, Content-Type and Authorization headers supported. No redirects, cookies or automatic retries. Response is bounded.',
-      z.object({ url: z.string().max(2000), method: z.enum(['GET', 'POST']), headers: z.record(z.string(), z.string().max(4000)).optional(), body: z.string().max(32000).optional() }),
-      args => {
-        const url = new URL(args.url);
-        if (url.protocol !== 'https:' || url.username || url.password || url.hash || (url.port && url.port !== '443')) return { ok: false, error: 'Only HTTPS on port 443 is supported.' };
-        // Do not display bearer tokens in approval notifications.
-        const headers = Object.fromEntries(Object.entries(args.headers ?? {}).map(([k,v]) => [k, k.toLowerCase() === 'authorization' ? '[redacted]' : v]));
-        return approved('http_request', args, args.url, { ...args, headers });
-      });
+    add('http_request', HTTP_REQUEST_DESCRIPTION, httpRequestSchema(z), async args => {
+      let prepared;
+      try { prepared = prepareHttpRequest(args); } catch (error) { return { ok: false, error: error.message }; }
+      // The approval shows the request as it will be sent, with tokens, cookies and keys hidden.
+      const raw = await approved('http_request', prepared.request, prepared.preview.url, prepared.preview);
+      return formatHttpResponse(raw, prepared.request);
+    });
     add('share_out', 'Open Android’s share chooser for one project file. The user chooses the destination; opening the chooser is not confirmation of delivery.',
       z.object({ path: z.string().min(1).max(255) }), args => approved('share_out', args, ''));
     add('calendar', 'Read a bounded date range of Android calendar events, or open the calendar editor to create one event. The user must grant read permission or save the new event. Start and end are Unix epoch milliseconds. No updates or deletions.',
