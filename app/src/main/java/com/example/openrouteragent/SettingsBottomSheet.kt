@@ -83,6 +83,8 @@ internal fun SettingsBottomSheet(
     onOpenCustomization: (() -> Unit)? = null,
     /** The page to open on, such as "keys"; null picks [firstSettingsSection]. */
     initialSection: String? = null,
+    /** Opens the swarm screen after the swarm server is saved and answers; Settings saves and closes first. */
+    onOpenSwarm: (() -> Unit)? = null,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var section by rememberSaveable {
@@ -548,7 +550,8 @@ internal fun SettingsBottomSheet(
                     }
                     "followup" -> FollowUpSettings(sdkState, choices)
                     "limits" -> RunLimitSettings(sdkState)
-                    "swarm" -> com.example.openrouteragent.ui.swarm.SwarmSettings()
+                    "swarm" -> com.example.openrouteragent.ui.swarm.SwarmSettings(
+                        onSaved = onOpenSwarm?.let { open -> { save(then = open) } })
                     "display" -> {
                         OutlinedSection(title = "Appearance", highlighted = true) {
                             val labels = LocalControlLabels.current

@@ -43,7 +43,8 @@ import com.example.openrouteragent.data.swarm.*
 private val tabs = listOf("Team", "Timeline", "Stats")
 
 @OptIn(ExperimentalMaterial3Api::class)
-@Composable internal fun SwarmScreen(agent: AgentViewModel, onBack: () -> Unit, onSettings: () -> Unit, vm: SwarmViewModel = viewModel()) {
+@Composable internal fun SwarmScreen(agent: AgentViewModel, onBack: () -> Unit, onSettings: () -> Unit, serverSaves: Int = 0,
+    vm: SwarmViewModel = viewModel()) {
     val ui by vm.state.collectAsState()
     val busy by vm.busy.collectAsState()
     val notice by vm.notice.collectAsState()
@@ -61,6 +62,8 @@ private val tabs = listOf("Team", "Timeline", "Stats")
         if (owner == null) vm.resume()
         onDispose { owner?.lifecycle?.removeObserver(observer) }
     }
+    // Settings is a sheet over this screen, so closing it is no ON_RESUME: reread the server after each save.
+    LaunchedEffect(serverSaves) { if (serverSaves > 0) vm.resume() }
     var launch by remember { mutableStateOf(false) }
     var tab by rememberSaveable { mutableIntStateOf(0) }
     var selected by remember { mutableStateOf<String?>(null) }
