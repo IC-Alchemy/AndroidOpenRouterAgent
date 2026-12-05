@@ -101,6 +101,8 @@ fun OpenRouterAgentScreen(agent: AgentViewModel = viewModel()) {
         }
     }
     var showSwarm by rememberSaveable { mutableStateOf(false) }
+    // Counts swarm server saves from Settings, so an open swarm screen rereads the server it just got.
+    var swarmServerSaves by rememberSaveable { mutableStateOf(0) }
     var showUsage by rememberSaveable { mutableStateOf(false) }
     var showHub by rememberSaveable { mutableStateOf(false) }
     var showSettings by rememberSaveable { mutableStateOf(false) }
@@ -291,7 +293,7 @@ fun OpenRouterAgentScreen(agent: AgentViewModel = viewModel()) {
             ConversationModeScreen(agent, listen)
         } else if (showSwarm) {
             com.example.openrouteragent.ui.swarm.SwarmScreen(agent, onBack = { showSwarm = false },
-                onSettings = { settingsSection = "swarm"; showSettings = true })
+                onSettings = { settingsSection = "swarm"; showSettings = true }, serverSaves = swarmServerSaves)
         } else if (showUsage) {
             UsageScreen(
                 client = agent.client,
@@ -619,7 +621,8 @@ fun OpenRouterAgentScreen(agent: AgentViewModel = viewModel()) {
             agent.client::validateKey, agent,
             routedPrice = { sdk -> model?.let { agent.routedPriceFor(it.id, sdk) } },
             onOpenCustomization = { customizeTab = "tools" },
-            initialSection = settingsSection)
+            initialSection = settingsSection,
+            onOpenSwarm = { swarmServerSaves++; showSwarm = true })
     }
     if (showWorkspaces) {
         WorkspacesSheet(agent) { showWorkspaces = false }

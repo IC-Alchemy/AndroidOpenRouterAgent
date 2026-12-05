@@ -11,7 +11,12 @@ import com.example.openrouteragent.AgentStorage
 import com.example.openrouteragent.data.swarm.*
 import kotlinx.coroutines.*
 
-@Composable internal fun SwarmSettings() {
+/**
+ * Settings > Swarm (Dev): the user's swarm server address and dev secret. Save stores them, then checks the server once
+ * with the saved secret; when it answers, [onSaved] takes the user to the swarm screen. A refused secret or no answer
+ * keeps them here with the reason.
+ */
+@Composable internal fun SwarmSettings(onSaved: (() -> Unit)? = null) {
     val context = LocalContext.current
     val storage = remember(context) { AgentStorage(context) }
     val scope = rememberCoroutineScope()
@@ -49,9 +54,11 @@ import kotlinx.coroutines.*
             scope.launch {
                 try {
                     val server = SwarmServer(url.trim(), secret)
-                    SwarmApiClient(server)
+                    val client = SwarmApiClient(server)
                     withContext(Dispatchers.IO) { storage.saveSwarmServer(server) }
-                    note = "Swarm settings saved."
+                    val problem = savedServerProblem(client)
+                    note = problem ?: "Swarm settings saved."
+                    if (problem == null) onSaved?.invoke()
                 } catch (e: CancellationException) { throw e }
                 catch (_: Exception) { note = "Could not save. Use a valid HTTPS URL and secret." }
                 finally { busy = false }
@@ -60,3 +67,21 @@ import kotlinx.coroutines.*
     }
     note?.let { Text(it) }
 }
+
+private const val SAVED_NO_ANSWER = "Saved, but the swarm server didn't answer. Check the address, then save again."
+
+/**
+ * One signed GET (the agent library) against the server just saved. It runs and spends nothing. Null means the server
+ * took the secret: any answer but 401/403 shows that, including 404 from an older server without the library.
+ */
+internal suspend fun savedServerProblem(client: SwarmApiClient): String? = try {
+    client.library()
+    null
+} catch (e: CancellationException) { throw e }
+catch (e: SwarmHttpException) {
+    when (e.code) {
+        401, 403 -> "Saved, but the swarm server refused the dev secret (HTTP ${e.code}). Check it, then save again."
+        in 400..499 -> null
+        else -> SAVED_NO_ANSWER
+    }
+} catch (_: Exception) { SAVED_NO_ANSWER }
