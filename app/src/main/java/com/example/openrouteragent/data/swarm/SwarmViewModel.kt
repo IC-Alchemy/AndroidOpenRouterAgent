@@ -4,6 +4,9 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.openrouteragent.AgentStorage
+import com.example.openrouteragent.MINI_APP_MAX_CHARS
+import com.example.openrouteragent.MiniApp
+import com.example.openrouteragent.miniAppRepository
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
 import kotlinx.serialization.SerializationException
@@ -215,6 +218,12 @@ internal class SwarmViewModel(application: Application) : AndroidViewModel(appli
         val client = SwarmSession.client(server)
         provider.problem?.let { _notice.value = it; return@work }
         val run = try { client.launch(spec, provider) } catch (e: CancellationException) { throw e }
+        catch (e: SwarmHttpException) {
+            // A 400 is a validation answer: the server started nothing, so say what it refused (e.g. a deliverable path).
+            _notice.value = if (e.code == 400) "The server didn't accept the launch (${(e.detail ?: e.reason ?: e.error ?: "HTTP 400").take(200)}). Nothing was launched."
+                else "Launch was not confirmed. Check server runs before retrying to avoid a duplicate paid run."
+            return@work
+        }
         catch (_: Exception) {
             _notice.value = "Launch was not confirmed. Check server runs before retrying to avoid a duplicate paid run."
             return@work
@@ -261,6 +270,52 @@ internal class SwarmViewModel(application: Application) : AndroidViewModel(appli
             _resultNotice.value = if (e.code == 404) "The server no longer has that file. Pull the result again." else "Couldn't download it (server HTTP ${e.code})."
             null
         } catch (e: Exception) { _resultNotice.value = "Couldn't download it. ${e.message?.take(120) ?: "Check the connection."}"; null }
+        finally { _resultWork.value = null }
+    }
+
+    /** Mini apps made from results here, by [miniAppKey], so a second tap opens the app instead of installing a copy. */
+    private val _resultMiniApps = MutableStateFlow<Map<String, String>>(emptyMap())
+    val resultMiniApps = _resultMiniApps.asStateFlow()
+
+    /**
+     * Downloads the result as a `.miniapp` and installs it as a mini app (saved with network off, like any import). Returns the
+     * app for the screen to open, or null after saying why on the card. Runs once at a time; when this result was already added
+     * and the app still exists, returns that app instead of installing it again.
+     */
+    suspend fun addResultMiniApp(): MiniApp? {
+        val res = result.value.result ?: return null
+        if (!res.miniApp || _resultWork.value != null) return null
+        val key = miniAppKey(res)
+        val context = getApplication<Application>()
+        _resultWork.value = MINI_APP_RESULT
+        _resultNotice.value = null
+        return try {
+            withContext(Dispatchers.IO) {
+                val repo = miniAppRepository(context)
+                _resultMiniApps.value[key]?.let(repo::find)?.let { return@withContext it }
+                val target = swarmResultCacheFile(context, res.runId, "miniapp", "result.miniapp")
+                    ?: throw IOException("Couldn't make room for the mini app on this phone.")
+                SwarmSession.client(storage.loadSwarmServer()).downloadResultMiniApp(res.runId, target)
+                val bytes = try {
+                    require(target.length() <= MINI_APP_MAX_CHARS * 2L) { "The mini app is too large to add." }
+                    target.readBytes()
+                } finally { target.delete() }
+                val app = repo.installImport(repo.inspectImport(bytes, "result.miniapp"))
+                // Recorded before anything else can cancel, so a cancelled caller still can't install it twice.
+                _resultMiniApps.update { it + (key to app.id) }
+                _resultNotice.value = "Added ${app.name} to your mini apps. It runs offline."
+                app
+            }
+        } catch (e: CancellationException) { throw e }
+        catch (e: SwarmHttpException) {
+            _resultNotice.value = when {
+                e.code == 404 && e.error == "not_a_miniapp" -> "The server says this result isn't a mini app."
+                e.code == 404 -> "The server no longer has this result. Pull the result again."
+                else -> "Couldn't download the mini app (server HTTP ${e.code})."
+            }
+            null
+        } catch (e: IllegalArgumentException) { _resultNotice.value = "Couldn't add the mini app. ${e.message?.take(160) ?: ""}".trim(); null }
+        catch (e: Exception) { _resultNotice.value = "Couldn't add the mini app. ${e.message?.take(120) ?: "Check the connection."}"; null }
         finally { _resultWork.value = null }
     }
 

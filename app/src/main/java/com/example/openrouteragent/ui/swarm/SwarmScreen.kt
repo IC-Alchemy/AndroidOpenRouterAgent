@@ -37,6 +37,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.openrouteragent.AgentViewModel
+import com.example.openrouteragent.MiniAppActivity
 import com.example.openrouteragent.StudioHairlineWidth
 import com.example.openrouteragent.data.swarm.*
 
@@ -54,6 +55,7 @@ private val tabs = listOf("Team", "Timeline", "Stats")
     val result by vm.result.collectAsState()
     val resultWork by vm.resultWork.collectAsState()
     val resultNotice by vm.resultNotice.collectAsState()
+    val resultMiniApps by vm.resultMiniApps.collectAsState()
     val owner = LocalContext.current as? LifecycleOwner
     DisposableEffect(owner, vm) {
         val observer = LifecycleEventObserver { _, event -> if (event == Lifecycle.Event.ON_RESUME) vm.resume() }
@@ -83,7 +85,9 @@ private val tabs = listOf("Team", "Timeline", "Stats")
             onShare = { path -> scope.launch { vm.prepareResult(path)?.let { shareResultCopy(context, it) { msg -> vm.resultNotice(msg) } } } },
             onSave = { vm.result.value.result?.download?.filename?.let { name ->
                 try { saveResult.launch(name) } catch (_: ActivityNotFoundException) { vm.resultNotice("No file manager on this phone can save a file. Use Share instead.") } } },
-            onRetry = { vm.refreshResult() }, onDismissNotice = { vm.resultNotice(null) })
+            onRetry = { vm.refreshResult() }, onDismissNotice = { vm.resultNotice(null) },
+            onAddMiniApp = { scope.launch { vm.addResultMiniApp()?.let { app ->
+                try { MiniAppActivity.open(context, app) } catch (_: ActivityNotFoundException) { vm.resultNotice("Added ${app.name}. Open it from Mini apps.") } } } })
     }
     BackHandler(enabled = !showRuns, onBack = onBack)
     // Questions reach the phone as notifications, so ask for the permission once a run is live.
@@ -121,7 +125,8 @@ private val tabs = listOf("Team", "Timeline", "Stats")
             }
             // The run's end result sits above everything else once there is one, so nobody has to dig for it.
             if (live != null && ui.replayIndex == null && showResultCard(result, ui.ended))
-                SwarmResultCard(result, ui.ended, resultWork, resultNotice, resultActions)
+                SwarmResultCard(result, ui.ended, resultWork, resultNotice, resultActions,
+                    miniAppAdded = result.result?.let { miniAppKey(it) in resultMiniApps } == true)
             if (snap != null && live != null) {
                 if (ui.replayIndex == null) SwarmQuestionsBanner(live.pending, live.nodes.associate { it.id to it.name },
                     onOpen = { selected = it; edge = null })

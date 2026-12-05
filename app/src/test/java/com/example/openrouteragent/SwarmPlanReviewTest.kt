@@ -37,6 +37,84 @@ class SwarmPlanReviewTest {
         assertFalse(decoded.agents[1].isNew)
     }
 
+    @Test fun decodesProposalWithAndWithoutDeliverable() {
+        val none = swarmJson.decodeFromString<SwarmProposal>("""{"improvedPlan":"y","agents":[]}""")
+        assertNull(none.deliverable)
+        assertNull(swarmJson.decodeFromString<SwarmProposal>("""{"improvedPlan":"y","deliverable":null}""").deliverable)
+        val decoded = swarmJson.decodeFromString<SwarmProposal>("""
+            {"improvedPlan":"y","shellAvailable":true,"deliverable":{"type":"miniapp","primary":null,"files":["index.html","manifest.json"],
+             "checks":[{"kind":"command","command":"node --check app.js","timeoutSeconds":120,"label":null},
+                       {"kind":"json","path":"manifest.json"},{"kind":"lint","path":"x","rules":["a"]}],
+             "acceptance":"Splits a bill.","extra":1}}
+        """.trimIndent())
+        val d = requireNotNull(decoded.deliverable)
+        assertEquals("miniapp", d.type)
+        assertNull(d.primary)
+        assertEquals(listOf("index.html", "manifest.json"), d.files)
+        assertEquals(listOf("command", "json", "lint"), d.checks.map { it.kind })
+        assertEquals(120, d.checks[0].timeoutSeconds)
+        assertEquals(listOf("node --check app.js"), d.commands.map { it.command })
+        assertEquals("Splits a bill.", d.acceptance)
+        // Missing fields fall back to their defaults.
+        val bare = requireNotNull(swarmJson.decodeFromString<SwarmProposal>("""{"deliverable":{"type":"code"}}""").deliverable)
+        assertEquals(listOf<String>(), bare.files)
+        assertTrue(bare.checks.isEmpty())
+    }
+
+    @Test fun approvedDeliverableGoesInTheLaunchCleaned() {
+        val deliverable = Deliverable("website", primary = " ", files = listOf(" index.html ", "", "INDEX.html", "css/site.css"),
+            checks = listOf(DeliverableCheck("command", command = "  npx html-validate index.html ", timeoutSeconds = 60),
+                DeliverableCheck("command", command = "   "), DeliverableCheck("exists", path = "css/site.css")),
+            acceptance = "  A one-page site.  ")
+        val launch = proposal.copy(deliverable = deliverable).toLaunch("plan", proposal.agents, .5, 12, "m")
+        val sent = requireNotNull(launch.deliverable)
+        assertNull(sent.primary)
+        assertEquals(listOf("index.html", "css/site.css"), sent.files)
+        assertEquals(listOf("npx html-validate index.html", null), sent.checks.map { it.command })
+        assertEquals(60, sent.checks[0].timeoutSeconds)
+        assertEquals("A one-page site.", sent.acceptance)
+        val json = Json.parseToJsonElement(swarmJson.encodeToString(launch)).jsonObject.getValue("deliverable").jsonObject
+        assertEquals("website", json["type"]?.jsonPrimitive?.content)
+        assertFalse("primary" in json)
+        val checks = json.getValue("checks").jsonArray
+        assertEquals(setOf("kind", "command", "timeoutSeconds"), checks[0].jsonObject.keys)
+        assertEquals(setOf("kind", "path"), checks[1].jsonObject.keys)
+    }
+
+    @Test fun noDeliverableMeansNoneIsSent() {
+        val launch = proposal.toLaunch("plan", proposal.agents, .5, 12, "m")
+        assertNull(launch.deliverable)
+        assertFalse("deliverable" in Json.parseToJsonElement(swarmJson.encodeToString(launch)).jsonObject)
+    }
+
+    @Test fun deliverableRefusesWhatTheServerWould() {
+        for (path in listOf("/etc/passwd", "../secret.txt", "site/../../x", "C:\\app\\index.html")) {
+            val bad = proposal.copy(deliverable = Deliverable("code", files = listOf(path)))
+            assertThrows(path, IllegalArgumentException::class.java) { bad.toLaunch("plan", proposal.agents, .5, 12, "m") }
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            proposal.copy(deliverable = Deliverable("slides")).toLaunch("plan", proposal.agents, .5, 12, "m")
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            proposal.copy(deliverable = Deliverable("data", files = (1..41).map { "f$it.csv" })).toLaunch("plan", proposal.agents, .5, 12, "m")
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            proposal.copy(deliverable = Deliverable("document", acceptance = "x".repeat(1001))).toLaunch("plan", proposal.agents, .5, 12, "m")
+        }
+    }
+
+    @Test fun editingCommandsKeepsTheOtherChecks() {
+        val start = Deliverable("code", checks = listOf(DeliverableCheck("exists", path = "src/app.py"),
+            DeliverableCheck("command", command = "pytest -q", timeoutSeconds = 300, label = "tests pass")))
+        val edited = start.withCommandLines("pytest -q\n\n  python -m py_compile src/app.py  \n")
+        assertEquals(listOf("exists", "command", "command"), edited.checks.map { it.kind })
+        assertEquals(DeliverableCheck("command", command = "pytest -q", timeoutSeconds = 300, label = "tests pass"), edited.checks[1])
+        assertEquals("python -m py_compile src/app.py", edited.checks[2].command)
+        assertNull(edited.checks[2].timeoutSeconds)
+        assertEquals(listOf("exists"), start.withCommandLines("").checks.map { it.kind })
+        assertEquals(listOf("a.md", "b/c.md"), start.withFileLines(" a.md \n\nb/c.md\n").files)
+    }
+
     @Test fun approvedPlanAndTeamBecomeTheLaunch() {
         val launch = proposal.toLaunch(" Edited plan ", proposal.agents, .75, 8, "default/model")
         assertEquals("Edited plan", launch.goal)

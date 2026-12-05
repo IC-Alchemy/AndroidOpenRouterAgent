@@ -79,7 +79,79 @@ internal object EventTypeSerializer : TolerantEnumSerializer<EventType>("EventTy
 @Serializable data class SwarmLaunch(val goal: String, val maxBudget: Double = .5, val maxTurns: Int = 12, val agents: List<SwarmAgentSpec>,
     val hiring: Hiring = Hiring.OFF, val questionWaitMinutes: Int = 10, val backupModel: String? = null,
     @EncodeDefault(EncodeDefault.Mode.NEVER) val proposalId: String? = null,
-    @EncodeDefault(EncodeDefault.Mode.NEVER) val originalPrompt: String? = null)
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val originalPrompt: String? = null,
+    /** What the run must hand over, as approved in plan review; left out when there is none. */
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val deliverable: Deliverable? = null)
+/** The deliverable types the server knows, in the order the review offers them. */
+internal val DELIVERABLE_TYPES = listOf("document", "website", "miniapp", "code", "data")
+/**
+ * One check the server runs on the deliverable when the lead finishes. [kind] is "command" ([command] runs in the sandbox and
+ * passes on exit 0) or "exists", "json" or "miniapp" (on [path]). It stays text, so a kind a newer server adds still decodes and
+ * is sent back unchanged. Unset fields are left out of the JSON.
+ */
+@OptIn(ExperimentalSerializationApi::class)
+@Serializable data class DeliverableCheck(val kind: String = "command",
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val command: String? = null,
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val timeoutSeconds: Int? = null,
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val label: String? = null,
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val path: String? = null) {
+    val isCommand: Boolean get() = kind == "command"
+}
+/**
+ * What a run promises to hand over (see docs/swarm-plan-review.md). [type] is one of [DELIVERABLE_TYPES]; [primary] is the file
+ * to open first (the server picks index.html for a website or mini app when it is null); [files] are relative paths;
+ * [acceptance] says what done means.
+ */
+@OptIn(ExperimentalSerializationApi::class)
+@Serializable data class Deliverable(val type: String = "document",
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val primary: String? = null,
+    val files: List<String> = emptyList(), val checks: List<DeliverableCheck> = emptyList(),
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val acceptance: String? = null) {
+    val commands: List<DeliverableCheck> get() = checks.filter { it.isCommand }
+}
+
+/** The files as the review's text field holds them: one per line, blank lines dropped. */
+internal fun Deliverable.withFileLines(text: String): Deliverable = copy(files = text.lines().map { it.trim() }.filter { it.isNotEmpty() })
+/**
+ * Replaces the command checks with one per non-blank line of [text]. Other checks stay as they were, and a command left unchanged
+ * keeps its timeout and label.
+ */
+internal fun Deliverable.withCommandLines(text: String): Deliverable {
+    val earlier = commands.toMutableList()
+    val next = text.lines().map { it.trim() }.filter { it.isNotEmpty() }.map { line ->
+        earlier.firstOrNull { it.command?.trim() == line }?.also { earlier.remove(it) } ?: DeliverableCheck("command", command = line)
+    }
+    return copy(checks = checks.filterNot { it.isCommand } + next)
+}
+
+/** Relative, like "index.html" or "src/app.py": no leading slash, no drive and no ".." anywhere. */
+internal fun isRelativeResultPath(path: String): Boolean {
+    val p = path.trim().replace('\\', '/')
+    return p.isNotEmpty() && !p.startsWith("/") && ':' !in p && p.split('/').none { it.trim() == ".." }
+}
+
+/**
+ * The deliverable as the launch sends it: trimmed, blank lines and empty commands dropped, duplicate files (ignoring case) removed.
+ * Refuses what the server would reject, with a message the review shows in place of Approve.
+ */
+internal fun Deliverable.forLaunch(): Deliverable {
+    require(type in DELIVERABLE_TYPES) { "Choose what the deliverable is." }
+    val main = primary?.trim()?.ifEmpty { null }
+    val list = files.map { it.trim() }.filter { it.isNotEmpty() }.distinctBy { it.lowercase() }
+    (listOfNotNull(main) + list).firstOrNull { !isRelativeResultPath(it) }?.let {
+        throw IllegalArgumentException("\"${it.take(60)}\" isn't a relative file path. Use one like index.html or src/app.py.")
+    }
+    require(list.size <= 40) { "A deliverable can list at most 40 files." }
+    val kept = checks.mapNotNull { c ->
+        if (!c.isCommand) c else c.command?.trim()?.ifEmpty { null }?.let { c.copy(command = it) }
+    }
+    require(kept.size <= 12) { "A deliverable can have at most 12 checks." }
+    require(kept.none { (it.command?.length ?: 0) > 2000 }) { "Keep each check command under 2000 characters." }
+    val done = acceptance?.trim()?.ifEmpty { null }
+    require((done?.length ?: 0) <= 1000) { "Keep \"Done means\" under 1000 characters." }
+    return Deliverable(type, main, list, kept, done)
+}
+
 /** Continue an ended run: raise limits, change the backup model, or leave the lead a note. Null fields keep the run's values. */
 @Serializable data class ContinueRequest(val maxBudget: Double? = null, val maxTurns: Int? = null, val backupModel: String? = null, val message: String? = null)
 /** The server's agent library (prompts stay on the server). [kind] is "local" or "worker". */
@@ -103,7 +175,9 @@ internal object EventTypeSerializer : TolerantEnumSerializer<EventType>("EventTy
     val catalogId: String? = null, val initialTask: String = "", val enableShell: Boolean = false)
 /** Response of POST /v1/swarms/proposals: the improved plan and the proposed team, shown to the user once. */
 @Serializable data class SwarmProposal(val proposalId: String? = null, val originalPrompt: String = "",
-    val improvedPlan: String = "", val agents: List<ProposedAgent> = emptyList(), val shellAvailable: Boolean = false)
+    val improvedPlan: String = "", val agents: List<ProposedAgent> = emptyList(), val shellAvailable: Boolean = false,
+    /** The end product the server proposes; the review edits it here, and null means the run states none. */
+    val deliverable: Deliverable? = null)
 /** A proposal plus the request that produced it, kept so the review survives the sheet being closed. */
 data class SwarmDraft(val request: SwarmProposalRequest, val proposal: SwarmProposal)
 
@@ -128,6 +202,7 @@ internal fun List<ProposedAgent>.withOneLead(): List<ProposedAgent> {
  * rule (letters, digits, spaces, _ and -) and are unique ignoring case. A library agent ([ProposedAgent.catalogId])
  * keeps its server-side prompt, so only the user's own instructions are sent and blank means none.
  * [hiring], [questionWaitMinutes] and [backupModel] are the run settings from the launcher; they aren't part of the review.
+ * The proposal's [SwarmProposal.deliverable], as the user left it, goes along cleaned by [forLaunch]; none is sent when it is null.
  */
 internal fun SwarmProposal.toLaunch(plan: String, team: List<ProposedAgent>, maxBudget: Double, maxTurns: Int,
     defaultModel: String, hiring: Hiring = Hiring.OFF, questionWaitMinutes: Int = 10, backupModel: String? = null): SwarmLaunch {
@@ -163,7 +238,8 @@ internal fun SwarmProposal.toLaunch(plan: String, team: List<ProposedAgent>, max
             enableShell = shellAvailable && agent.enableShell)
     }
     return SwarmLaunch(plan.trim(), maxBudget, maxTurns, specs, hiring, questionWaitMinutes, backupModel?.takeIf { it.isNotBlank() },
-        proposalId = proposalId?.takeIf { it.isNotBlank() }, originalPrompt = originalPrompt.trim().ifEmpty { null })
+        proposalId = proposalId?.takeIf { it.isNotBlank() }, originalPrompt = originalPrompt.trim().ifEmpty { null },
+        deliverable = deliverable?.forLaunch())
 }
 @Serializable data class SwarmInterject(val action: String, val nodeId: String? = null, val text: String? = null,
     val requestId: String? = null, val model: String? = null)
@@ -187,8 +263,25 @@ internal fun SwarmProposal.toLaunch(plan: String, team: List<ProposedAgent>, max
  */
 @Serializable data class SwarmResult(val runId: String, val goal: String = "", val status: String = "", val ended: Boolean = false,
     val source: String = "none", val primary: String? = null, val files: List<SwarmResultFile> = emptyList(), val totalBytes: Long = 0,
-    val download: SwarmResultDownload? = null, val summary: String? = null) {
+    val download: SwarmResultDownload? = null, val summary: String? = null,
+    /** What the run was meant to hand over, when it stated it. */
+    val deliverable: Deliverable? = null,
+    /** How the deliverable fared against its checks; null without a deliverable or files. */
+    val checks: DeliverableCheckReport? = null,
+    /** True when GET .../result/miniapp can hand the result over as a .miniapp. */
+    val miniApp: Boolean = false) {
     val primaryFile: SwarmResultFile? get() = files.firstOrNull { it.path == primary } ?: files.firstOrNull()
+}
+/** One check's outcome. [status] is "passed", "failed" or "skipped"; [detail] says why it failed or was skipped. */
+@Serializable data class DeliverableCheckResult(val kind: String = "", val label: String = "", val path: String? = null,
+    val command: String? = null, val status: String = "", val detail: String? = null)
+/**
+ * The server's check of the deliverable. [ranAtFinish] false means the run ended some other way and the file checks were worked
+ * out afterwards, with command checks skipped.
+ */
+@Serializable data class DeliverableCheckReport(val checkedAt: Long = 0, val attempt: Int = 0, val passed: Int = 0, val failed: Int = 0,
+    val skipped: Int = 0, val results: List<DeliverableCheckResult> = emptyList(), val ranAtFinish: Boolean = true) {
+    val total: Int get() = passed + failed + skipped
 }
 /** Where the result card stands. [unsupported]: the server has no result endpoint yet (an older server). */
 data class SwarmResultState(val runId: String? = null, val result: SwarmResult? = null, val loading: Boolean = false,

@@ -3,6 +3,7 @@ package com.example.openrouteragent.ui.swarm
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
@@ -76,6 +77,9 @@ import com.example.openrouteragent.data.swarm.*
                 }
             }
         }
+        DeliverableSection(proposal.deliverable, proposal.shellAvailable, resetKey = draft.request) {
+            onDraft(draft.copy(proposal = proposal.copy(deliverable = it)))
+        }
         SwarmRunSettings(form, onForm, defaultModel, onPickAgentModel, onPickBackup)
 
         Button(onClick = { launch.getOrNull()?.let { onApprove(it, draft.copy(request = draft.request.copy(maxBudget = it.maxBudget, maxTurns = it.maxTurns))) } },
@@ -93,6 +97,50 @@ import com.example.openrouteragent.data.swarm.*
             edit(if (i in team.indices) team.mapIndexed { j, a -> if (j == i) edited else a } else team + edited)
             editing = null
         }
+    }
+}
+
+private val deliverableTypes = listOf("document" to "Document", "website" to "Website", "miniapp" to "Mini app", "code" to "Code", "data" to "Data")
+/** An example main file for each type, shown while the field is empty. */
+private val examplePrimary = mapOf("document" to "report.md", "website" to "index.html", "miniapp" to "index.html", "code" to "src/main.py",
+    "data" to "data.csv")
+
+/**
+ * What the run must hand over: its type, the main file, the files, what done means and, when the server has a sandbox (or the
+ * proposal already has some), commands that must succeed at the end. Every edit goes into the draft at once; Remove sends no
+ * deliverable. Checks other than commands stay as the server proposed them. [resetKey] is the proposal, so a new one starts fresh.
+ */
+@Composable private fun DeliverableSection(deliverable: Deliverable?, shellAvailable: Boolean, resetKey: Any, onChange: (Deliverable?) -> Unit) {
+    SwarmSectionHeader("Deliverable") {
+        if (deliverable == null) TextButton(onClick = { onChange(Deliverable()) }, modifier = Modifier.heightIn(min = 48.dp)) {
+            Icon(Icons.Default.Add, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Add")
+        } else TextButton(onClick = { onChange(null) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Remove") }
+    }
+    if (deliverable == null) {
+        Text("None. The team decides what to hand over, and nothing is checked at the end.", style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant)
+    } else {
+        // The line lists keep their own text, so a blank line or a half-typed entry survives while typing.
+        var files by remember(resetKey) { mutableStateOf(deliverable.files.joinToString("\n")) }
+        var commands by remember(resetKey) { mutableStateOf(deliverable.commands.mapNotNull { it.command }.joinToString("\n")) }
+        val mono = LocalTextStyle.current.copy(fontFamily = FontFamily.Monospace)
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            deliverableTypes.forEach { (type, label) ->
+                FilterChip(deliverable.type == type, { onChange(deliverable.copy(type = type)) }, label = { Text(label) })
+            }
+        }
+        OutlinedTextField(deliverable.primary.orEmpty(), { onChange(deliverable.copy(primary = it)) }, label = { Text("Main file") },
+            placeholder = { Text(examplePrimary[deliverable.type] ?: "index.html") }, singleLine = true, textStyle = mono, modifier = Modifier.fillMaxWidth(),
+            supportingText = if (deliverable.type == "miniapp") { { Text("manifest.json is added for you.") } } else null)
+        OutlinedTextField(files, { files = it; onChange(deliverable.withFileLines(it)) }, label = { Text("Files, one per line") },
+            minLines = 2, maxLines = 6, textStyle = mono, modifier = Modifier.fillMaxWidth())
+        OutlinedTextField(deliverable.acceptance.orEmpty(), { onChange(deliverable.copy(acceptance = it)) }, label = { Text("Done means") },
+            minLines = 2, maxLines = 5, modifier = Modifier.fillMaxWidth())
+        if (shellAvailable || deliverable.commands.isNotEmpty())
+            OutlinedTextField(commands, { commands = it; onChange(deliverable.withCommandLines(it)) }, label = { Text("Check commands, one per line") },
+                minLines = 1, maxLines = 6, textStyle = mono, modifier = Modifier.fillMaxWidth(),
+                supportingText = { Text(if (shellAvailable) "Each runs in the sandbox when the lead finishes and must exit with 0."
+                    else "This server has no sandbox, so these will be skipped.") })
     }
 }
 
