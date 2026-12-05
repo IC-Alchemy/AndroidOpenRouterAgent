@@ -110,12 +110,7 @@ class ModelProvidersTest {
         assertFalse(options.has("imageGeneration"))
         assertEquals(0, options.getJSONArray("extraTools").length())
         assertEquals(0, options.getJSONArray("customTools").length())
-        assertEquals(0, options.getJSONArray("bodyBuilderModels").length())
         assertEquals(setOf(model.id), options.getJSONObject("modelDetails").keys().asSequence().toSet())
-
-        val routerOptions = runtimeOptions(config, Workspace(), "Hi", router, listOf(router, model, openAi), appActions = true)
-        assertEquals(1, routerOptions.getJSONArray("bodyBuilderModels").length())
-        assertEquals(router.id, routerOptions.getJSONArray("bodyBuilderModels").getString(0))
     }
 
     @Test

@@ -753,9 +753,6 @@ internal fun runtimeOptions(
         .put("dateTime", config.enableDateTime).put("webFetch", config.webFetch).put("deviceTools", config.deviceTools)
         .put("workspaceFiles", config.enableWorkspaceFiles).put("projectFolder", files.projectFolder)
         .put("appActions", appActions).put("github", appActions && files.github)
-        // Body Builder sends its requests to OpenRouter.
-        .put("bodyBuilderModels", JSONArray(if (appActions && model.supportsTools && !custom && !isOpenAiModel(model.id))
-            catalog.map { it.id }.filterNot { isCustomModel(it) || isOpenAiModel(it) } else emptyList()))
         .put("fileIds", JSONArray(attachments.map { it.id }))
         .put("attachmentNames", JSONArray(attachments.map { it.id.takeLast(8) + "-" + it.filename.substringAfterLast('/') }))
         .put("attachments", JSONArray(files.media.map { (item, text) ->

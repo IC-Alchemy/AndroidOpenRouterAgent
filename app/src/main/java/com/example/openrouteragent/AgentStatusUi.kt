@@ -57,11 +57,6 @@ private val QUICK_PROMPTS = listOf(
         "Check the Linux OS, Python, and Node.js versions in my sandbox.",
     ),
     QuickPrompt(
-        StudioSymbols.Models,
-        "Compare models",
-        "Use Body Builder to compare Claude and Gemini on why stars shine.",
-    ),
-    QuickPrompt(
         Icons.Default.Search,
         "Search the web",
         "Search the web for the latest OpenRouter server tools updates and summarize them.",
@@ -201,8 +196,7 @@ internal fun EmptyAgentState(
 ) {
     val starters = listOfNotNull(
         QUICK_PROMPTS[0].takeIf { tools?.enableShellSandbox == true },
-        QUICK_PROMPTS[1].takeIf { tools?.enableShellSandbox == true },
-        QUICK_PROMPTS[2].takeIf { tools?.enableWebSearch == true },
+        QUICK_PROMPTS[1].takeIf { tools?.enableWebSearch == true },
     ).ifEmpty {
         listOf(
             QuickPrompt(StudioSymbols.Agent, "Plan a project", "Help me turn a project idea into a realistic plan."),

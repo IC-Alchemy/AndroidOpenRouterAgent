@@ -23,7 +23,7 @@ class ReplySourcesSummaryTest {
 
     @Test
     fun hostDropsWwwAndIgnoresAddressesWithoutOne() {
-        assertEquals("openrouter.ai", sourceHost("https://www.openrouter.ai/docs/body-builder"))
+        assertEquals("openrouter.ai", sourceHost("https://www.openrouter.ai/docs/quick-start"))
         assertEquals("oke.omqkhafi.dev", sourceHost("https://oke.omqkhafi.dev/docs/recipes/openrouter"))
         assertNull(sourceHost("not a url"))
     }
@@ -41,11 +41,11 @@ class ReplySourcesTest {
             OpenRouterAgentTheme {
                 AgentResponseCard(
                     entry = ChatEntry(
-                        id = "r1", isUser = false, text = "Body Builder sends one request per model.",
-                        searchQueries = listOf("OpenRouter Body Builder compare models"),
+                        id = "r1", isUser = false, text = "OpenRouter returned two sources for this answer.",
+                        searchQueries = listOf("OpenRouter web search results"),
                         citations = listOf(
-                            WebCitation("Body Builder - Generate Parallel API Requests", "https://openrouter.ai/bb"),
-                            WebCitation("Body Builder (beta) - API Pricing", "https://www.openrouter.ai/pricing"),
+                            WebCitation("OpenRouter Docs - Web Search", "https://openrouter.ai/docs/features/server-tools"),
+                            WebCitation("OpenRouter Pricing", "https://www.openrouter.ai/pricing"),
                         ),
                     ),
                     onCopyText = {},
@@ -54,16 +54,16 @@ class ReplySourcesTest {
             }
         }
 
-        composeRule.onNodeWithText("Body Builder sends one request per model.").assertIsDisplayed()
-        composeRule.onNodeWithText("Body Builder - Generate Parallel API Requests").assertDoesNotExist()
-        composeRule.onNodeWithText("Searched: OpenRouter Body Builder compare models").assertDoesNotExist()
+        composeRule.onNodeWithText("OpenRouter returned two sources for this answer.").assertIsDisplayed()
+        composeRule.onNodeWithText("OpenRouter Docs - Web Search").assertDoesNotExist()
+        composeRule.onNodeWithText("Searched: OpenRouter web search results").assertDoesNotExist()
 
         composeRule.onNodeWithText("2 sources · 1 search").performClick()
-        composeRule.onNodeWithText("Searched: OpenRouter Body Builder compare models").assertIsDisplayed()
-        composeRule.onNodeWithText("Body Builder - Generate Parallel API Requests").assertIsDisplayed()
-        composeRule.onNodeWithText("Body Builder (beta) - API Pricing").assertIsDisplayed()
+        composeRule.onNodeWithText("Searched: OpenRouter web search results").assertIsDisplayed()
+        composeRule.onNodeWithText("OpenRouter Docs - Web Search").assertIsDisplayed()
+        composeRule.onNodeWithText("OpenRouter Pricing").assertIsDisplayed()
 
         composeRule.onNodeWithText("2 sources · 1 search").performClick()
-        composeRule.onNodeWithText("Body Builder - Generate Parallel API Requests").assertDoesNotExist()
+        composeRule.onNodeWithText("OpenRouter Docs - Web Search").assertDoesNotExist()
     }
 }

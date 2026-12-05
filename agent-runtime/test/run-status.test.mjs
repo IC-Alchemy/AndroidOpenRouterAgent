@@ -12,7 +12,7 @@ test('status line formats step, cost and time', () => {
 });
 
 test('results from app tools get a status line; server tools and disabled runs are untouched', async () => {
-  const meter = { started: Date.now() - 65_000, cost: 0.2, workerUsage: { cost: 0.05 } };
+  const meter = { started: Date.now() - 65_000, cost: 0.25 };
   const options = { maxSteps: 20, maxCost: 0.5 };
   const plain = tool({ name: 'plain', description: 'd', inputSchema: z.object({}), execute: async () => ({ ok: true }) });
   const typed = tool({ name: 'typed', description: 'd', inputSchema: z.object({}),

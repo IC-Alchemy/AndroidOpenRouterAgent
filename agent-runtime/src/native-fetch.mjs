@@ -1,4 +1,4 @@
-import { chatCompletionsUrl } from './body-builder.mjs';
+const chatCompletionsUrl = 'https://openrouter.ai/api/v1/chat/completions';
 
 export function createNativeTransport(id, bridge, onPhase) {
   let sequence = 0;

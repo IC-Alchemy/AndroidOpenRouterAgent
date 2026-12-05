@@ -11,7 +11,6 @@ import { discardUnfinishedSubagents, subagentConfig, subagentType } from './suba
 import { fileInstructions, projectFileTools } from './project-files.mjs';
 import { resourceActionNames, resourceActionTools } from './resource-actions.mjs';
 import { githubToolNames, githubTools } from './github-tools.mjs';
-import { bodyBuilderName, bodyBuilderTool } from './body-builder.mjs';
 import { createMCPTools } from '@openrouter/mcp';
 import { promptContent } from './media.mjs';
 import { runCheckpoint } from './checkpoint.mjs';
@@ -41,7 +40,7 @@ export function imageGenerationTool(settings) {
 // The run meter for each tool list, kept off the array itself so the list stays a plain array.
 const meters = new WeakMap();
 
-export function buildTools(options, events, signal, onWorkerUsage, meter = { started: Date.now(), cost: 0 }) {
+export function buildTools(options, events, signal, meter = { started: Date.now(), cost: 0 }) {
   const tools = [];
   meters.set(tools, meter);
   if (options.sdk?.toolChoice === 'none') return tools;
@@ -93,8 +92,6 @@ export function buildTools(options, events, signal, onWorkerUsage, meter = { sta
   }
   const skill = skillLoader(options);
   if (skill) tools.push(skill);
-  const hasBodyBuilder = options.appActions && events.fetcher && options.bodyBuilderModels?.length &&
-    options.modelDetails?.[options.model]?.tools !== false;
   for (const spec of options.customTools ?? []) {
     if (githubToolNames.includes(spec.name) || reservedBuiltinNames.includes(spec.name)) continue;
     // One bad saved tool is left out with a warning; it never stops the run.
@@ -103,9 +100,6 @@ export function buildTools(options, events, signal, onWorkerUsage, meter = { sta
     } catch (error) {
       console.warn(`Skipped custom tool ${spec?.name}: ${error?.message ?? error}`);
     }
-  }
-  if (hasBodyBuilder && !tools.some(item => item.function?.name === bodyBuilderName)) {
-    tools.push(bodyBuilderTool(options, events.fetcher, signal, onWorkerUsage));
   }
   if (options.appActions && events.appAction && options.modelDetails?.[options.model]?.tools !== false) {
     const names = new Set(tools.map(item => item.function?.name));
@@ -120,15 +114,15 @@ export function buildTools(options, events, signal, onWorkerUsage, meter = { sta
   return withRunStatus(tools, meter, options);
 }
 
-export function buildCall(options, tools, approval, signal, observe, workerUsage = {}) {
+export function buildCall(options, tools, approval, signal, observe) {
   const stopWhen = [stepCountIs(options.maxSteps)];
   const stopServerToolsWhen = [{ type: 'step_count_is', stepCount: options.maxSteps }];
   if (options.maxCost != null) {
-    stopWhen.push(context => maxCost(options.maxCost - (workerUsage.cost ?? 0))(context));
+    stopWhen.push(maxCost(options.maxCost));
     stopServerToolsWhen.push({ type: 'max_cost', maxCostInDollars: options.maxCost });
   }
   if (options.sdk?.maxRunTokens) {
-    stopWhen.push(context => maxTokensUsed(options.sdk.maxRunTokens - (workerUsage.totalTokens ?? 0))(context));
+    stopWhen.push(maxTokensUsed(options.sdk.maxRunTokens));
     stopServerToolsWhen.push({ type: 'max_tokens_used', maxTokens: options.sdk.maxRunTokens });
   }
   if (options.sdk?.stopOnTool) stopWhen.push(hasToolCall(options.sdk.stopOnTool));
@@ -227,22 +221,8 @@ function eventLabel(item) {
 }
 
 export async function runAgent(options, events, signal, createClient = opts => new OpenRouter(opts)) {
-  const workerUsage = {};
-  const meter = { started: Date.now(), cost: 0, workerUsage };
-  const tools = buildTools(options, events, signal, usage => {
-    const inputTokens = usage?.prompt_tokens;
-    const outputTokens = usage?.completion_tokens;
-    for (const [key, value] of Object.entries({
-      inputTokens,
-      outputTokens,
-      totalTokens: usage?.total_tokens ?? ((inputTokens ?? 0) + (outputTokens ?? 0)),
-      cost: usage?.cost,
-      cachedTokens: usage?.prompt_tokens_details?.cached_tokens,
-      reasoningTokens: usage?.completion_tokens_details?.reasoning_tokens,
-    })) {
-      if (Number.isFinite(value) && value >= 0) workerUsage[key] = (workerUsage[key] ?? 0) + value;
-    }
-  }, meter);
+  const meter = { started: Date.now(), cost: 0 };
+  const tools = buildTools(options, events, signal, meter);
   const observe = streamObserver(events);
   let mcp;
   let result;
@@ -287,13 +267,12 @@ export async function runAgent(options, events, signal, createClient = opts => n
           status: 'incomplete',
           model: options.model,
           output: Array.from(items.values()),
-          usage: Object.keys(workerUsage).length ? workerUsage : undefined,
         }),
       };
     });
     observe.phase('requesting');
     result = client.callModel({
-      ...buildCall({ ...options, history: previousMessages }, tools, events.approval, signal, observe, workerUsage),
+      ...buildCall({ ...options, history: previousMessages }, tools, events.approval, signal, observe),
       state,
     }, { signal, retries: { strategy: 'none' } });
     events.register?.(result);
@@ -328,7 +307,6 @@ export async function runAgent(options, events, signal, createClient = opts => n
           ...Array.from(items.values()).filter(item => item.type === 'message')];
     const conversation = discardUnfinishedSubagents({ ...finalState, messages: history });
     const totals = { ...usage, totalTokens: usage.totalTokens ?? usage.inputTokens + usage.outputTokens };
-    for (const [key, value] of Object.entries(workerUsage)) totals[key] = (totals[key] ?? 0) + value;
     return {
       response: normalize({
         status: response.status,

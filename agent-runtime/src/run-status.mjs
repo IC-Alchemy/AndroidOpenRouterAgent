@@ -24,7 +24,7 @@ export function withRunStatus(tools, meter, options) {
   if (!options.maxSteps || options.sdk?.runFooter === false) return tools;
   const status = context => formatStatus({
     step: Math.min((context?.numberOfTurns ?? 0) + 1, options.maxSteps), maxSteps: options.maxSteps,
-    cost: meter.cost + (meter.workerUsage?.cost ?? 0), maxCost: options.maxCost, elapsedMs: Date.now() - meter.started,
+    cost: meter.cost, maxCost: options.maxCost, elapsedMs: Date.now() - meter.started,
   });
   const stamp = (result, context) => {
     if (typeof result === 'string') return `${result}\n${status(context)}`;

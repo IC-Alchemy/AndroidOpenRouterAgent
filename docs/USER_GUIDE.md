@@ -131,7 +131,6 @@ Drafts and cached files are available offline. Use **Refresh** to check for upst
 
 ## Agent controls
 
-- **Body Builder** runs a text task across up to five OpenRouter models in parallel. In **Agent** mode, choose a model that supports tools and ask, for example, “Use Body Builder to compare Claude and Gemini on why stars shine.” The agent receives each reply or error and can compare the results. Generating the requests is free. Each model call is billed at its usual rate and contributes its reported usage to the run totals. [OpenRouter Body Builder](https://openrouter.ai/docs/guides/features/body-builder)
 - **Settings → Tools** controls hosted shell, search, date and time, web fetch, image generation, the advisor, fusion, decisions, and the local device time-zone tool. The SDK dispatches local tools and feeds their results back to the model. Turn on **Advisor** to choose the advisor model. Without a choice, OpenRouter uses the chat's model.
 - **Settings → Limits** includes a step limit and an optional USD stop threshold. The SDK and provider check the threshold between steps. A step in progress can take the total above the threshold.
 - Every setting that takes a model (fallback models, the advisor, the decision model, the image model, the follow-up model and subagent models) opens the model list. You tap a model instead of typing its ID. The list is the one OpenRouter returns for your account, so it follows the provider and model preferences you set on openrouter.ai.

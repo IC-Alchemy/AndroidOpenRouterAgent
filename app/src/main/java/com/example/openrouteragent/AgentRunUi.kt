@@ -296,7 +296,7 @@ internal fun liveBlockRuns(blocks: List<LiveBlock>, absorbThinking: Boolean): Li
 
 /** "7 tool calls · shell ×6, web search · 1 running": the folded row over back-to-back tool calls. */
 internal fun toolGroupSummary(tools: List<LiveTool>): String {
-    val names = tools.groupingBy { toolLabel(it.name) }.eachCount().entries
+    val names = tools.groupingBy { it.name }.eachCount().entries
         .joinToString(", ") { (name, count) -> if (count > 1) "$name ×$count" else name }
     val running = tools.count { it.status !in finishedToolStatuses }
     val failed = tools.count { it.status in failedToolStatuses }
@@ -355,7 +355,7 @@ private fun LiveToolRow(tool: LiveTool) {
             }
         }
         Column(Modifier.weight(1f)) {
-            Text("${toolLabel(tool.name)} · ${tool.status.replace('_', ' ')}", style = MaterialTheme.typography.labelMedium,
+            Text("${tool.name} · ${tool.status.replace('_', ' ')}", style = MaterialTheme.typography.labelMedium,
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
             tool.detail?.takeIf { it.isNotBlank() }?.let { detail ->
                 val mono = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace)
@@ -424,14 +424,12 @@ internal fun RunActivityDialog(
 
 @Composable
 internal fun ToolActivityRow(activity: ToolActivity) {
-    OutlinedSection(title = "${toolLabel(activity.name)} · ${activity.status.replace('_', ' ')}") {
+    OutlinedSection(title = "${activity.name} · ${activity.status.replace('_', ' ')}") {
         activity.detail?.takeIf { it.isNotBlank() }?.let {
             CopyableText(it, style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace))
         }
     }
 }
-
-private fun toolLabel(name: String): String = if (name == "openrouter_body_builder") "Body Builder" else name
 
 internal fun compactCount(value: Int): String = when {
     value >= 1_000_000 -> String.format(Locale.US, "%.1fM", value / 1_000_000.0)
@@ -490,7 +488,7 @@ internal fun AgentProgress.status(providerName: String = "OpenRouter"): String =
     "reasoning" -> if (detail == "hidden") "Model is reasoning privately" else "Model is reasoning"
     "tools" -> {
         val active = tools.lastOrNull { it.status in setOf("preparing", "in_progress", "searching", "running", "running in background") }
-        active?.let { "Tool · ${toolLabel(it.name)}" } ?: "Processing tools"
+        active?.let { "Tool · ${it.name}" } ?: "Processing tools"
     }
     "answering" -> "Streaming reply"
     "finishing" -> "Saving reply"
