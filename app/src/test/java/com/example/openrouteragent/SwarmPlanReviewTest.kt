@@ -37,6 +37,27 @@ class SwarmPlanReviewTest {
         assertFalse(decoded.agents[1].isNew)
     }
 
+    @Test fun miniAppReplacesWhateverWasProposed() {
+        val site = Deliverable("website", "index.html", listOf("index.html", "a.css"), listOf(DeliverableCheck(command = "serve")), "on 8080")
+        assertEquals(Deliverable("miniapp", "index.html", listOf("index.html", "manifest.json")), deliverableFor("miniapp", site))
+        assertEquals(site, deliverableFor("website", site))
+        assertEquals(Deliverable("document"), deliverableFor("document", site))
+        assertEquals(Deliverable("website", "index.html", listOf("index.html")), deliverableFor("website"))
+        assertEquals("Splits a bill.", deliverableFor("miniapp", Deliverable("miniapp", acceptance = "Splits a bill.")).acceptance)
+    }
+
+    @Test fun theProposalRequestSaysWhichOutputWasChosen() {
+        val api = SwarmApiClient(SwarmServer("https://example.com/swarm", "test-secret"))
+        val request = api.proposeRequest(SwarmProposalRequest("x", .5, 12, "a/model"), "k")
+        val body = Buffer().also { requireNotNull(request.body).writeTo(it) }.readUtf8()
+        assertEquals("miniapp", Json.parseToJsonElement(body).jsonObject["outputType"]?.jsonPrimitive?.content)
+    }
+
+    @Test fun theResultCarriesTheOwnerReportWhenThereIsOne() {
+        assertEquals("What you got", swarmJson.decodeFromString<SwarmResult>("""{"runId":"r","report":"What you got"}""").report)
+        assertNull(swarmJson.decodeFromString<SwarmResult>("""{"runId":"r"}""").report)
+    }
+
     @Test fun decodesProposalWithAndWithoutDeliverable() {
         val none = swarmJson.decodeFromString<SwarmProposal>("""{"improvedPlan":"y","agents":[]}""")
         assertNull(none.deliverable)

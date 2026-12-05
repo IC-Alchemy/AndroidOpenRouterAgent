@@ -67,7 +67,9 @@ internal data class LauncherForm(val title: String? = null, val goal: String = "
     /** Null until chosen: the launcher then offers the swarm's default model. Blank means no backup. */
     val backupModel: String? = null,
     /** Null until chosen: the model new and unspecified agents use, offered as the swarm's default model. */
-    val agentModel: String? = null)
+    val agentModel: String? = null,
+    /** What the run should hand over: one of [DELIVERABLE_TYPES]. */
+    val output: String = DEFAULT_OUTPUT)
 
 internal class SwarmViewModel(application: Application) : AndroidViewModel(application) {
     private val storage = AgentStorage(application)
