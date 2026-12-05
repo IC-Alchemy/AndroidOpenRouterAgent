@@ -16,11 +16,9 @@ import androidx.core.content.FileProvider
 import java.io.ByteArrayOutputStream
 import android.os.Build
 import android.os.ParcelFileDescriptor
-import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
-import java.util.Base64
 import java.util.Locale
 import java.security.MessageDigest
 
@@ -29,7 +27,7 @@ internal val builtinToolNames = builtinAppActions + "ask_user"
 
 internal class BuiltinPhoneTools(private val context: Context) {
     private val memory = context.getSharedPreferences("agent_builtin_memory", Context.MODE_PRIVATE)
-    private val http = NativeWebhook()
+    private val http = NativeHttpRequest()
 
     fun handle(area: ProjectFileArea, store: ProjectFileStore, name: String, args: JSONObject): JSONObject =
         when (name) {
@@ -161,36 +159,11 @@ internal class BuiltinPhoneTools(private val context: Context) {
         })).put("totalMatches", matches.size)
     }
 
-    private fun request(args: JSONObject): JSONObject {
-        val url = requireNotNull(args.getString("url").toHttpUrlOrNull()) { "Invalid URL." }
-        val method = args.getString("method")
-        require(method in setOf("GET", "POST"))
-        require(args.optString("body").length <= 32_000)
-        require(method != "GET" || !args.has("body")) { "GET cannot include a body." }
-        val headers = JSONObject()
-        val incoming = args.optJSONObject("headers") ?: JSONObject()
-        for (key in incoming.keys()) {
-            val canonical = when (key.lowercase(Locale.ROOT)) {
-                "authorization" -> "Authorization"
-                "accept" -> "Accept"
-                "content-type" -> "Content-Type"
-                else -> error("Unsupported request header.")
-            }
-            val value = incoming.getString(key)
-            require(value.length <= 4000 && value.none { it == '\r' || it == '\n' })
-            headers.put(canonical, value)
-        }
-        val payload = JSONObject().put("url", url.toString()).put("method", method).put("headers", headers)
-            .put("maxBytes", 16_000).put("timeoutMs", 30_000)
-        if (method == "POST") payload.put("body", args.optString("body"))
-        val reply = http.call(payload, setOf(url.host.lowercase(Locale.ROOT)), allowAuthorization = true)
-        if (reply.optBoolean("ok")) {
-            val bytes = Base64.getDecoder().decode(reply.getString("bodyBase64"))
-            reply.remove("bodyBase64")
-            reply.put("body", bytes.toString(Charsets.UTF_8))
-        }
-        return reply
-    }
+    /**
+     * The runtime shaped and the user approved this request; NativeHttpRequest checks it again and sends it. The raw
+     * reply (headers as pairs, body as base64) goes back to the runtime, which turns it into the tool result.
+     */
+    private fun request(args: JSONObject): JSONObject = http.send(args)
 
     private fun notifyUser(args: JSONObject): JSONObject {
         val title = args.getString("title")

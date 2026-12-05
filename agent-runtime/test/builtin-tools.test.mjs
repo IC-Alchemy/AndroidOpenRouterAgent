@@ -29,3 +29,28 @@ test('HTTP approval masks authorization but passes original only after approval'
   assert.equal(preview.headers.Authorization, '[redacted]');
   assert.equal(actual.headers.Authorization, 'Bearer secret');
 });
+test('HTTP request returns the status, headers and parsed body the app sent back', async () => {
+  let approvalUrl, sent;
+  const tools = builtinTools({ appActions: true }, {
+    approval: async (_name, _args, url) => { approvalUrl = url; return true; },
+    appAction: async (_name, args) => {
+      sent = args;
+      return { ok: true, status: 201, statusText: 'Created', url: args.url, redirects: [], headers: [['Content-Type', 'application/json'], ['X-Rate-Limit', '9']],
+        bodyBase64: Buffer.from('{"id":7}').toString('base64'), truncated: false };
+    },
+  });
+  const reply = await find(tools, 'http_request')({ url: 'https://example.com/items', method: 'PUT', query: { token: 'abc' }, json: { name: 'x' } });
+  assert.equal(sent.method, 'PUT');
+  assert.equal(sent.headers['Content-Type'], 'application/json');
+  assert.equal(approvalUrl, 'https://example.com/items?token=%5Bredacted%5D');
+  assert.equal(reply.status, 201);
+  assert.equal(reply.headers['x-rate-limit'], '9');
+  assert.deepEqual(reply.json, { id: 7 });
+});
+test('HTTP request refuses a connection header without asking', async () => {
+  let asked = false;
+  const tools = builtinTools({ appActions: true }, { approval: async () => { asked = true; return true; }, appAction: async () => ({ ok: true }) });
+  const reply = await find(tools, 'http_request')({ url: 'https://example.com', headers: { Host: 'other.example' } });
+  assert.equal(reply.ok, false);
+  assert.equal(asked, false);
+});
