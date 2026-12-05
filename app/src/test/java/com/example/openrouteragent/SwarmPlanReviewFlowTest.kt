@@ -197,6 +197,33 @@ class SwarmPlanReviewFlowTest {
         assertEquals(1.5, draft.request.maxBudget, 0.0)
     }
 
+    private fun planned(type: String, deliverable: Deliverable?) {
+        draft = SwarmDraft(SwarmProposalRequest("make me an app", .5, 12, "a/model", type), proposal.copy(deliverable = deliverable))
+    }
+
+    @Test fun switchingTheOutputResetsItsFiles() {
+        planned("document", Deliverable("document", "report.md", listOf("report.md")))
+        showReview()
+        compose.onAllNodes(hasSetTextAction() and hasText("report.md")).assertCountEquals(2)
+        // The chips sit in a sideways row, so scroll the sheet to the section first.
+        compose.onNodeWithText("Main file").performScrollTo()
+        compose.onNodeWithText("Mini app").performClick()
+        assertEquals(deliverableFor("miniapp"), draft.proposal.deliverable)
+        compose.onAllNodes(hasSetTextAction() and hasText("report.md")).assertCountEquals(0)
+        compose.onNode(hasSetTextAction() and hasText(listOf("index.html", "manifest.json").joinToString(System.lineSeparator().takeLast(1)))).assertExists()
+        compose.onNodeWithText("The plan was written for a Document. Start over to plan for this output.").assertExists()
+        compose.onNodeWithText("Approve and launch").performScrollTo().performClick()
+        assertEquals(deliverableFor("miniapp"), launched?.deliverable)
+    }
+
+    @Test fun everyRunHasAnOutputEvenWhenTheServerSentNone() {
+        planned("miniapp", null)
+        showReview()
+        compose.onNodeWithText("Remove").assertDoesNotExist()
+        compose.onNodeWithText("Approve and launch").performScrollTo().performClick()
+        assertEquals(deliverableFor("miniapp"), launched?.deliverable)
+    }
+
     @Test fun addingAnAgentLaunchesItAsNewWithAnIdFromItsName() {
         showReview()
         compose.onNodeWithText("Add agent").performScrollTo().performClick()

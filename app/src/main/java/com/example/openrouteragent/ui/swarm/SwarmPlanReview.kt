@@ -38,8 +38,10 @@ import com.example.openrouteragent.data.swarm.*
     var editing by remember { mutableStateOf<Int?>(null) }
     var showOriginal by remember(draft.request) { mutableStateOf(false) }
     val limits = form.limits()
+    // Every run states an output: the proposal's, else the one chosen on New swarm.
+    val deliverable = proposal.deliverable ?: deliverableFor(draft.request.outputType)
     val launch: Result<SwarmLaunch> = if (limits != null) runCatching {
-        proposal.toLaunch(proposal.improvedPlan, team, limits.budget, limits.turns, agentModel, form.hiring, limits.waitMinutes,
+        proposal.copy(deliverable = deliverable).toLaunch(proposal.improvedPlan, team, limits.budget, limits.turns, agentModel, form.hiring, limits.waitMinutes,
             form.backupModel ?: defaultModel)
     } else Result.failure(IllegalArgumentException("Budget, turns and wait must be positive numbers."))
     val blocker = launch.exceptionOrNull()?.message ?: if (!hasKey) "Add ${swarmKeyPhrase(providerName)} to launch." else null
@@ -83,7 +85,7 @@ import com.example.openrouteragent.data.swarm.*
                 }
             }
         }
-        DeliverableSection(proposal.deliverable, proposal.shellAvailable, resetKey = draft.request) {
+        DeliverableSection(deliverable, draft.request.outputType, proposal.shellAvailable, resetKey = draft.request) {
             onDraft(draft.copy(proposal = proposal.copy(deliverable = it)))
         }
         SwarmRunSettings(form, onForm, defaultModel, onPickAgentModel, onPickBackup)
@@ -116,28 +118,25 @@ private val examplePrimary = mapOf("document" to "report.md", "website" to "inde
 
 /**
  * What the run must hand over: its type, the main file, the files, what done means and, when the server has a sandbox (or the
- * proposal already has some), commands that must succeed at the end. Every edit goes into the draft at once; Remove sends no
- * deliverable. Checks other than commands stay as the server proposed them. [resetKey] is the proposal, so a new one starts fresh.
+ * proposal already has some), commands that must succeed at the end. Every edit goes into the draft at once. Picking another
+ * type starts that type's files afresh. Checks other than commands stay as the server proposed them. [plannedType] is what the
+ * plan was written for; [resetKey] is the proposal, so a new one starts fresh.
  */
-@Composable private fun DeliverableSection(deliverable: Deliverable?, shellAvailable: Boolean, resetKey: Any, onChange: (Deliverable?) -> Unit) {
-    SwarmSectionHeader("Deliverable") {
-        if (deliverable == null) TextButton(onClick = { onChange(Deliverable()) }, modifier = Modifier.heightIn(min = 48.dp)) {
-            Icon(Icons.Default.Add, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Add")
-        } else TextButton(onClick = { onChange(null) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Remove") }
-    }
-    if (deliverable == null) {
-        Text("None. The team decides what to hand over, and nothing is checked at the end.", style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant)
-    } else {
+@Composable private fun DeliverableSection(deliverable: Deliverable, plannedType: String, shellAvailable: Boolean, resetKey: Any,
+    onChange: (Deliverable) -> Unit) {
+    SwarmSectionHeader("Deliverable")
+    run {
         // The line lists keep their own text, so a blank line or a half-typed entry survives while typing.
-        var files by remember(resetKey) { mutableStateOf(deliverable.files.joinToString("\n")) }
-        var commands by remember(resetKey) { mutableStateOf(deliverable.commands.mapNotNull { it.command }.joinToString("\n")) }
+        var files by remember(resetKey, deliverable.type) { mutableStateOf(deliverable.files.joinToString("\n")) }
+        var commands by remember(resetKey, deliverable.type) { mutableStateOf(deliverable.commands.mapNotNull { it.command }.joinToString("\n")) }
         val mono = LocalTextStyle.current.copy(fontFamily = FontFamily.Monospace)
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             deliverableTypes.forEach { (type, label) ->
-                FilterChip(deliverable.type == type, { onChange(deliverable.copy(type = type)) }, label = { Text(label) })
+                FilterChip(deliverable.type == type, { if (type != deliverable.type) onChange(deliverableFor(type, deliverable)) }, label = { Text(label) })
             }
         }
+        if (deliverable.type != plannedType) Text("The plan was written for a ${deliverableTypes.firstOrNull { it.first == plannedType }?.second ?: plannedType}. Start over to plan for this output.",
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.tertiary)
         OutlinedTextField(deliverable.primary.orEmpty(), { onChange(deliverable.copy(primary = it)) }, label = { Text("Main file") },
             placeholder = { Text(examplePrimary[deliverable.type] ?: "index.html") }, singleLine = true, textStyle = mono, modifier = Modifier.fillMaxWidth(),
             supportingText = if (deliverable.type == "miniapp") { { Text("manifest.json is added for you.") } } else null)
