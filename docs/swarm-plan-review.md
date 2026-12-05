@@ -56,6 +56,7 @@ Response body (`200`):
 - Hosted workers come as `openrouter:subagent` entries in `tools` on the agent that uses them, with `catalogId` and a `model`. The app passes them through unchanged.
 - Names use only letters, digits, spaces, `_` and `-`, and are unique ignoring case, because the launch rejects anything else.
 - Mark one agent `entrypoint: true`. If none is marked, the app makes the first agent the lead.
+- `deliverable` (optional, may be `null`): the end product the server proposes for the run. See [Deliverable](#deliverable) below.
 - Unknown fields are ignored. A missing `originalPrompt` or `improvedPlan` falls back to the user's prompt.
 - Proposing must not start a run or spend beyond the planning call.
 - If the server answers 404 or 405, the app tells the user this server can't review plans yet and offers the fixed team.
@@ -111,21 +112,73 @@ What the server should do with it:
 - Exactly one agent has `entrypoint: true`. Ids are unique; the app adds `-2`, `-3` to duplicates. Agents the user added have ids made from their name.
 - An agent with `isNew: false` keeps its library `id`, but its name, role, description, instructions or model may have been edited for this run.
 - Saving approved new agents to the server's library is up to the server; the app doesn't ask for it.
+- `deliverable` (optional): the approved, possibly edited, end product. It is left out when the proposal had none or the user removed it, and on every direct launch.
 - Response is a `SwarmRun`, as today.
+- A `400` (`invalid_run_config`, `invalid_approval`) started nothing. The app shows the first entry of `details` (`path: message`, e.g. `deliverable.files.0: use a relative path such as index.html or src/app.py`) and keeps the review, so the user can fix it and approve again.
 
 ## Where it lives in the app
 
-- `data/swarm/SwarmModels.kt`: `SwarmProposalRequest`, `ProposedAgent`, `SwarmProposal`, `SwarmDraft`, and `SwarmProposal.toLaunch()`, which turns the approved plan and team into the launch body.
+- `data/swarm/SwarmModels.kt`: `SwarmProposalRequest`, `ProposedAgent`, `SwarmProposal`, `SwarmDraft`, `Deliverable`, `DeliverableCheck`, and `SwarmProposal.toLaunch()`, which turns the approved plan, team and deliverable into the launch body.
 - `data/swarm/SwarmApiClient.kt`: `propose()` / `proposeRequest()`.
 - `data/swarm/SwarmViewModel.kt`: `propose()`, `discardDraft()`, and `launch(spec, key, approved)`. A pending proposal stays in the view model until a run is confirmed, so edits survive closing the sheet or a failed launch.
 - `ui/swarm/SwarmLauncherSheet.kt` and `ui/swarm/SwarmPlanReview.kt`: the prompt, then the one-time review.
 - The launcher's run settings are not part of the review, but every launch, an approved one included, also carries `hiring`, `questionWaitMinutes` and `backupModel` (the server ignores fields it doesn't use). They are edited on the same sheet, before and during the review, and `toLaunch` takes them as optional arguments.
 - If the server answers 404 or 405 to `/proposals`, the launcher opens its by-hand team builder (library agents, optional `POST /v1/swarms/plan` suggestion, direct launch with no `proposalId`).
-- Tests: `app/src/test/.../SwarmPlanReviewTest.kt` (wire and `toLaunch`) and `SwarmPlanReviewFlowTest.kt` (the launcher and review screens, failure states).
+- Tests: `app/src/test/.../SwarmPlanReviewTest.kt` (wire, `toLaunch` and the deliverable) and `SwarmPlanReviewFlowTest.kt` (the launcher and review screens, failure states).
 
+
+## Deliverable
+
+What a run promises to hand over. The proposal may carry one, the review lets the user edit or remove it, and the launch sends it back.
+
+```json
+{
+  "type": "miniapp",
+  "primary": "index.html",
+  "files": ["index.html", "manifest.json"],
+  "checks": [
+    {"kind": "command", "command": "node --check app.js", "timeoutSeconds": 120, "label": "app.js parses"},
+    {"kind": "json", "path": "manifest.json"}
+  ],
+  "acceptance": "A tip calculator that splits a bill between up to 8 people."
+}
+```
+
+- `type`: `document`, `website`, `miniapp`, `code` or `data`.
+- `primary` (may be `null`): the file to open first. The server uses `index.html` for a website or mini app when it is `null`, else the first file.
+- `files`: relative paths such as `index.html` or `src/app.py` (no leading `/`, no `..`), at most 40. A mini app always gets `manifest.json` added by the server.
+- `checks`, at most 12: `{"kind": "command", "command", "timeoutSeconds"?, "label"?}` runs in the server's sandbox when the lead finishes and passes on exit 0 (command up to 2000 characters, timeout 1 to 600 s). `{"kind": "exists" | "json" | "miniapp", "path"}` checks a file. The planner normally proposes only command checks, and only when `shellAvailable` is true. The app keeps `kind` as text, so a kind it doesn't know still decodes and is sent back unchanged.
+- `acceptance` (may be `null`): what done means, up to 1000 characters.
+
+In the review (`ui/swarm/SwarmPlanReview.kt`), the **Deliverable** section has type chips (Document, Website, Mini app, Code, Data), **Main file**, **Files, one per line**, **Done means** and, when the proposal says `shellAvailable` or already has command checks, **Check commands, one per line**. Editing the commands replaces only the command checks; a command left unchanged keeps its `timeoutSeconds` and `label`, and the other checks stay as the server proposed them. **Remove** drops the deliverable, so the launch sends none; **Add** starts an empty document deliverable. Before Approve is enabled, `Deliverable.forLaunch()` trims everything, drops blank lines, and refuses paths and sizes the server would reject.
+
+### The deliverable in the result
+
+`GET /v1/swarms/:runId/result` adds three fields:
+
+- `deliverable`: the run's deliverable as the server normalized it, or `null`.
+- `checks`: `null`, or `{"checkedAt", "attempt", "passed", "failed", "skipped", "results": [{"kind", "label", "path"?, "command"?, "status": "passed" | "failed" | "skipped", "detail"?}], "ranAtFinish"}`. `ranAtFinish: false` means the run ended some other way and the server worked out the file checks afterwards, skipping the command checks.
+- `miniApp`: `true` when the result can be downloaded as a mini app.
+
+The result card shows one line such as "3 of 3 checks passed" or "1 of 4 checks failed" ("Worked out after the run ended" under it when `ranAtFinish` is false). Tapping it lists each check with Passed, Failed or Skipped, and a failed check's `detail` in a few monospace lines.
+
+When the run has ended and `miniApp` is true, the card offers **Add to mini apps**. It downloads `GET /v1/swarms/:runId/result/miniapp` (an `application/zip` `.miniapp`: `manifest.json`, `index.html` and maybe a few more files; `404 {"error": "not_a_miniapp"}` otherwise; same secret header as the other result calls, no key), installs it with `MiniAppRepository.inspectImport` and `installImport` (saved with network off, like any import), and opens it. The view model remembers which result version it installed, so a second tap says **Open mini app** and opens the same app instead of installing a copy.
 
 ## Initial assignments and sandbox access
 
 A proposal can return `shellAvailable` and each local agent can return `initialTask` and `enableShell`. Android shows the sandbox option when the server reports the broker is configured. The approved launch sends the task for each peer and the sandbox grant for selected agents. The server queues assigned peers at launch and gives only approved local agents the sandbox tools. Older clients and servers can omit these fields.
 
 The sandbox is a persistent per-run and per-agent workspace on the configured VPS. Python and npm package installs use the dedicated package tools. When the prompt specifies a team size, the lead counts as one local agent. The hosted workers are attached helpers.
+
+## Skills and the single shell agent
+
+A skill is a short block of instructions the server adds to an agent's prompt for one part of its role (Python, code review, embedded C++ …). The server keeps the list; the app only shows names and summaries and sends ids.
+
+- `GET /v1/catalog` and every proposal carry `skills: [{"id", "name", "summary", "auto"?}]`. `auto: true` marks the built-in `shell` skill: nobody assigns it, it goes by itself to the agent with `enableShell`. A catalog agent may carry `skills: ["id", ...]`, its defaults.
+- Each proposed agent carries `skills: ["id", ...]`: a library agent's defaults plus the planner's picks.
+- The launch sends each agent's `skills` as the owner left them (at most 6, never `shell`), replacing the agent's skills. It sends them only when the proposal had a skill list, so a server from before skills gets none. An agent with no list at all (one the owner added and gave none) sends none: a library agent then keeps its defaults and a new agent gets none. An unknown id fails with 400 `agents.N.skills.M: unknown skill`.
+- Only one agent per run may have `enableShell`; a second one fails with 400 `agents.N.enableShell: only one agent can use the shell`. The proposal never turns it on for more than one, and if one does, the app keeps only the first.
+
+In the review, each agent shows its skills as small chips under its description. Tapping a chip (or its ×) removes it; **Add skill** lists the server's other skills with their summaries, leaving out `auto` ones and those the agent has, and disappears at 6. The shell agent also shows a **Sandbox shell** chip marked *auto* with a lock: it can't be removed there, because it follows the shell. Turning the shell on for one agent, from its menu or its editor, turns it off for every other agent (the editor says which one loses it). The by-hand team builder follows the same one-shell rule and sends no skills, so its library agents keep their defaults.
+
+A launch refused for one agent names it in the notice, e.g. "this server has no skill "rust" for UX Writer; remove it" or "only one agent can use the sandbox shell; turn it off for Coder" (`launchRefusal` in `SwarmModels.kt`). Tests: `SwarmPlanReviewTest.kt` (decoding, the launch body, the six-skill limit, the shell rule, the refusals), `SwarmTeamDraftTest.kt` and `SwarmPlanReviewFlowTest.kt` (the chips and the shell switch).

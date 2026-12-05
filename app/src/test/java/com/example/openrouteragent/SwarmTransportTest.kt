@@ -1,6 +1,10 @@
 package com.example.openrouteragent
 
 import com.example.openrouteragent.data.swarm.*
+import com.example.openrouteragent.ui.swarm.checkDetailPreview
+import com.example.openrouteragent.ui.swarm.checksHeadline
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -20,6 +24,16 @@ class SwarmTransportTest {
         assertEquals("42",api.request("v1","swarms","r","stream",after=42).build().url.queryParameter("afterEventId"))
         assertFalse(api.http.followRedirects)
         assertFalse(api.http.retryOnConnectionFailure)
+    }
+    @Test fun launchRequestCarriesEachAgentsSkills() {
+        val api = SwarmApiClient(SwarmServer("https://example.com/swarm","test-secret"))
+        val spec = SwarmLaunch("goal", agents = listOf(SwarmAgentSpec("lead", "Lead", "m", entrypoint = true, skills = listOf("python")),
+            SwarmAgentSpec("helper", "Helper", "m", skills = emptyList()), SwarmAgentSpec("other", "Other", "m")))
+        val body = okio.Buffer().also { requireNotNull(api.launchRequest(spec, "test-router-key").body).writeTo(it) }.readUtf8()
+        val agents = kotlinx.serialization.json.Json.parseToJsonElement(body).jsonObject.getValue("agents").jsonArray
+        assertEquals("[\"python\"]", agents[0].jsonObject["skills"].toString())
+        assertEquals("[]", agents[1].jsonObject["skills"].toString())
+        assertFalse("skills" in agents[2].jsonObject)
     }
     @Test fun resultRequestsCarryTheSecretButNoKey() {
         val api = SwarmApiClient(SwarmServer("https://example.com/swarm","test-secret"))
@@ -42,6 +56,48 @@ class SwarmTransportTest {
         assertEquals("zip", result.download!!.kind)
         assertEquals(16L, result.totalBytes)
         assertNull(swarmJson.decodeFromString<SwarmResult>("""{"runId":"r"}""").primaryFile)
+        // A server from before deliverables sends none of the new fields.
+        assertNull(result.deliverable)
+        assertNull(result.checks)
+        assertFalse(result.miniApp)
+    }
+    @Test fun resultWithDeliverableChecksAndMiniAppDecodes() {
+        val result = swarmJson.decodeFromString<SwarmResult>("""{"runId":"r","ended":true,"source":"files","primary":"index.html",
+            "files":[{"path":"index.html","size":10,"mime":"text/html"},{"path":"manifest.json","size":5,"mime":"application/json"}],
+            "deliverable":{"type":"miniapp","primary":"index.html","files":["index.html","manifest.json"],"checks":[],"acceptance":null},
+            "checks":{"checkedAt":7,"attempt":1,"passed":2,"failed":1,"skipped":1,"ranAtFinish":false,"results":[
+              {"kind":"exists","label":"index.html exists","path":"index.html","status":"passed"},
+              {"kind":"json","label":"manifest.json is valid JSON","path":"manifest.json","status":"passed"},
+              {"kind":"miniapp","label":"index.html follows the mini app rules","path":"index.html","status":"failed","detail":"Add a non-empty <title>."},
+              {"kind":"command","label":"`node --check app.js` succeeds","command":"node --check app.js","status":"skipped","detail":"No sandbox."},
+              {"kind":"future","label":"something new","status":"passed","extra":true}]},
+            "miniApp":true}""")
+        assertEquals("miniapp", result.deliverable!!.type)
+        val checks = result.checks!!
+        assertEquals(4, checks.total)
+        assertFalse(checks.ranAtFinish)
+        assertEquals(listOf("passed", "passed", "failed", "skipped", "passed"), checks.results.map { it.status })
+        assertEquals("node --check app.js", checks.results[3].command)
+        assertEquals("Add a non-empty <title>.", checks.results[2].detail)
+        assertTrue(result.miniApp)
+        assertTrue(swarmJson.decodeFromString<SwarmResult>("""{"runId":"r","checks":{"passed":1}}""").checks!!.ranAtFinish)
+    }
+    @Test fun checksHeadlineWording() {
+        assertEquals("3 of 3 checks passed", checksHeadline(DeliverableCheckReport(passed = 3)))
+        assertEquals("1 of 4 checks failed", checksHeadline(DeliverableCheckReport(passed = 2, failed = 1, skipped = 1)))
+        assertEquals("2 of 3 checks passed, 1 skipped", checksHeadline(DeliverableCheckReport(passed = 2, skipped = 1)))
+        assertEquals("1 check skipped", checksHeadline(DeliverableCheckReport(skipped = 1)))
+        assertEquals("1 of 1 check passed", checksHeadline(DeliverableCheckReport(passed = 1)))
+        assertEquals("Exit code 1\n…\nline 9\nline 10", checkDetailPreview("Exit code 1\n" + (1..10).joinToString("\n") { "line $it" }))
+        assertEquals("Timed out", checkDetailPreview("  Timed out \n"))
+    }
+    @Test fun miniAppRequestCarriesTheSecretButNoKey() {
+        val api = SwarmApiClient(SwarmServer("https://example.com/swarm","test-secret"))
+        val request = api.resultMiniAppRequest("r")
+        assertEquals("/swarm/v1/swarms/r/result/miniapp", request.url.encodedPath)
+        assertEquals("GET", request.method)
+        assertEquals("test-secret", request.header("X-Swarm-Dev-Secret"))
+        assertNull(request.header("X-OpenRouter-Key"))
     }
     @Test(expected = IllegalArgumentException::class) fun rejectsCleartext() {
         SwarmApiClient(SwarmServer("http://example.com","test-secret"))

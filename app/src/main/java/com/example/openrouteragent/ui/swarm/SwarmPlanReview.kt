@@ -3,6 +3,7 @@ package com.example.openrouteragent.ui.swarm
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
@@ -13,6 +14,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -24,6 +27,7 @@ import com.example.openrouteragent.data.swarm.*
  * Approving launches a run with exactly what is on screen; nothing reaches the server as a run before that.
  * Every edit goes through [onDraft] into the view model, so the review survives closing the sheet or a failed launch.
  * Budget, turns, hiring and the models are the launcher's own run settings ([form]), not part of the proposal.
+ * Each agent shows its skills as chips the owner can add and remove, and only one agent at a time can have the sandbox shell.
  */
 @Composable internal fun SwarmPlanReviewContent(draft: SwarmDraft, form: LauncherForm, onForm: (LauncherForm) -> Unit,
     defaultModel: String, hasKey: Boolean, busy: Boolean, notice: String?, providerName: String = "OpenRouter", onDraft: (SwarmDraft) -> Unit, onPickModel: (Int) -> Unit,
@@ -70,11 +74,17 @@ import com.example.openrouteragent.data.swarm.*
                 if (team.isEmpty()) SwarmEmptyState("No agents", "Add at least one agent to approve this plan.")
                 team.forEachIndexed { i, member ->
                     if (i > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant, thickness = StudioHairlineWidth)
-                    ReviewRow(member, lead = i == team.leadIndex(), model = member.model.ifBlank { agentModel }, onModel = { onPickModel(i) },
+                    ReviewRow(member, lead = i == team.leadIndex(), model = member.model.ifBlank { agentModel }, skills = proposal.skills,
+                        shellAvailable = proposal.shellAvailable, onModel = { onPickModel(i) },
                         onEdit = { editing = i }, onLead = { edit(team.mapIndexed { j, a -> a.copy(entrypoint = j == i) }) },
+                        onShell = { edit(team.withShell(i, !member.enableShell)) },
+                        onSkills = { changed -> edit(team.mapIndexed { j, a -> if (j == i) changed else a }) },
                         onRemove = { edit(team.filterIndexed { j, _ -> j != i }) })
                 }
             }
+        }
+        DeliverableSection(proposal.deliverable, proposal.shellAvailable, resetKey = draft.request) {
+            onDraft(draft.copy(proposal = proposal.copy(deliverable = it)))
         }
         SwarmRunSettings(form, onForm, defaultModel, onPickAgentModel, onPickBackup)
 
@@ -89,16 +99,66 @@ import com.example.openrouteragent.data.swarm.*
     }
 
     editing?.let { i ->
-        AgentEditor(team.getOrNull(i), proposal.shellAvailable, onDismiss = { editing = null }) { edited ->
-            edit(if (i in team.indices) team.mapIndexed { j, a -> if (j == i) edited else a } else team + edited)
+        val shellHolder = team.withIndex().firstOrNull { (j, a) -> j != i && a.enableShell }?.value?.name
+        AgentEditor(team.getOrNull(i), proposal.shellAvailable, shellHolder, onDismiss = { editing = null }) { edited ->
+            val next = if (i in team.indices) team.mapIndexed { j, a -> if (j == i) edited else a } else team + edited
+            // Saving with the shell on takes it from whoever had it: one agent per run may use the shell.
+            edit(if (edited.enableShell) next.withShell(if (i in team.indices) i else next.lastIndex, true) else next)
             editing = null
         }
     }
 }
 
-/** One proposed agent: whether it is an existing library agent or new for this prompt, what it does, its model, and its controls. */
-@Composable private fun ReviewRow(a: ProposedAgent, lead: Boolean, model: String, onModel: () -> Unit, onEdit: () -> Unit, onLead: () -> Unit,
-    onRemove: () -> Unit) {
+private val deliverableTypes = listOf("document" to "Document", "website" to "Website", "miniapp" to "Mini app", "code" to "Code", "data" to "Data")
+/** An example main file for each type, shown while the field is empty. */
+private val examplePrimary = mapOf("document" to "report.md", "website" to "index.html", "miniapp" to "index.html", "code" to "src/main.py",
+    "data" to "data.csv")
+
+/**
+ * What the run must hand over: its type, the main file, the files, what done means and, when the server has a sandbox (or the
+ * proposal already has some), commands that must succeed at the end. Every edit goes into the draft at once; Remove sends no
+ * deliverable. Checks other than commands stay as the server proposed them. [resetKey] is the proposal, so a new one starts fresh.
+ */
+@Composable private fun DeliverableSection(deliverable: Deliverable?, shellAvailable: Boolean, resetKey: Any, onChange: (Deliverable?) -> Unit) {
+    SwarmSectionHeader("Deliverable") {
+        if (deliverable == null) TextButton(onClick = { onChange(Deliverable()) }, modifier = Modifier.heightIn(min = 48.dp)) {
+            Icon(Icons.Default.Add, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Add")
+        } else TextButton(onClick = { onChange(null) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Remove") }
+    }
+    if (deliverable == null) {
+        Text("None. The team decides what to hand over, and nothing is checked at the end.", style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant)
+    } else {
+        // The line lists keep their own text, so a blank line or a half-typed entry survives while typing.
+        var files by remember(resetKey) { mutableStateOf(deliverable.files.joinToString("\n")) }
+        var commands by remember(resetKey) { mutableStateOf(deliverable.commands.mapNotNull { it.command }.joinToString("\n")) }
+        val mono = LocalTextStyle.current.copy(fontFamily = FontFamily.Monospace)
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            deliverableTypes.forEach { (type, label) ->
+                FilterChip(deliverable.type == type, { onChange(deliverable.copy(type = type)) }, label = { Text(label) })
+            }
+        }
+        OutlinedTextField(deliverable.primary.orEmpty(), { onChange(deliverable.copy(primary = it)) }, label = { Text("Main file") },
+            placeholder = { Text(examplePrimary[deliverable.type] ?: "index.html") }, singleLine = true, textStyle = mono, modifier = Modifier.fillMaxWidth(),
+            supportingText = if (deliverable.type == "miniapp") { { Text("manifest.json is added for you.") } } else null)
+        OutlinedTextField(files, { files = it; onChange(deliverable.withFileLines(it)) }, label = { Text("Files, one per line") },
+            minLines = 2, maxLines = 6, textStyle = mono, modifier = Modifier.fillMaxWidth())
+        OutlinedTextField(deliverable.acceptance.orEmpty(), { onChange(deliverable.copy(acceptance = it)) }, label = { Text("Done means") },
+            minLines = 2, maxLines = 5, modifier = Modifier.fillMaxWidth())
+        if (shellAvailable || deliverable.commands.isNotEmpty())
+            OutlinedTextField(commands, { commands = it; onChange(deliverable.withCommandLines(it)) }, label = { Text("Check commands, one per line") },
+                minLines = 1, maxLines = 6, textStyle = mono, modifier = Modifier.fillMaxWidth(),
+                supportingText = { Text(if (shellAvailable) "Each runs in the sandbox when the lead finishes and must exit with 0."
+                    else "This server has no sandbox, so these will be skipped.") })
+    }
+}
+
+/**
+ * One proposed agent: whether it is an existing library agent or new for this prompt, what it does, its skills, its model, and its
+ * controls. [skills] is the server's whole skill list (empty from a server from before skills).
+ */
+@Composable private fun ReviewRow(a: ProposedAgent, lead: Boolean, model: String, skills: List<SwarmSkill>, shellAvailable: Boolean,
+    onModel: () -> Unit, onEdit: () -> Unit, onLead: () -> Unit, onShell: () -> Unit, onSkills: (ProposedAgent) -> Unit, onRemove: () -> Unit) {
     var menu by remember { mutableStateOf(false) }
     val name = a.name.ifBlank { "Unnamed agent" }
     Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically,
@@ -106,7 +166,7 @@ import com.example.openrouteragent.data.swarm.*
         AgentMonogram(name, size = 36.dp, lead = lead)
         Column(Modifier.weight(1f)) {
             Box {
-                Row(Modifier.heightIn(min = 32.dp).clickable(enabled = !lead, role = Role.Button, onClickLabel = "Agent options") { menu = true },
+                Row(Modifier.heightIn(min = 32.dp).clickable(enabled = !lead || shellAvailable, role = Role.Button, onClickLabel = "Agent options") { menu = true },
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(name, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
                     if (lead) SwarmPill("Lead", MaterialTheme.colorScheme.primary)
@@ -114,13 +174,15 @@ import com.example.openrouteragent.data.swarm.*
                     if (a.isNew) SwarmPill("New", MaterialTheme.colorScheme.tertiary) else SwarmPill("Existing", MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 DropdownMenu(menu, { menu = false }) {
-                    DropdownMenuItem(text = { Text("Make lead") }, leadingIcon = { Icon(Icons.Default.Star, null) }, onClick = { menu = false; onLead() })
+                    if (!lead) DropdownMenuItem(text = { Text("Make lead") }, leadingIcon = { Icon(Icons.Default.Star, null) }, onClick = { menu = false; onLead() })
+                    if (shellAvailable) DropdownMenuItem(text = { Text(if (a.enableShell) "Disable sandbox shell" else "Enable sandbox shell") },
+                        onClick = { menu = false; onShell() })
                 }
             }
             val sub = listOf(a.role, a.description).filter { it.isNotBlank() }.joinToString(" · ")
-            if (a.enableShell) SwarmPill("Sandbox shell", MaterialTheme.colorScheme.secondary)
             if (sub.isNotBlank()) Text(sub, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 2, overflow = TextOverflow.Ellipsis)
+            SkillChips(a, skills, onAdd = { onSkills(a.withSkill(it)) }, onRemove = { onSkills(a.withoutSkill(it)) })
             AssistChip(onClick = onModel, label = { Text(model.ifBlank { "Choose model" }, fontFamily = FontFamily.Monospace, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 trailingIcon = { Icon(Icons.Default.ArrowDropDown, null, Modifier.size(18.dp)) }, modifier = Modifier.heightIn(min = 40.dp))
         }
@@ -129,8 +191,67 @@ import com.example.openrouteragent.data.swarm.*
     }
 }
 
-/** Edits one agent, or adds one when [start] is null. An agent the user adds counts as new. */
-@Composable private fun AgentEditor(start: ProposedAgent?, shellAvailable: Boolean, onDismiss: () -> Unit, onSave: (ProposedAgent) -> Unit) {
+/**
+ * The agent's skills as compact chips. Tapping a skill removes it; Add skill offers the server's other skills, up to
+ * [MAX_AGENT_SKILLS]. The shell agent also shows the automatic sandbox shell skill, which can't be removed here: it follows the
+ * shell switch. A server from before skills ([all] empty) shows only that one.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable private fun SkillChips(a: ProposedAgent, all: List<SwarmSkill>, onAdd: (String) -> Unit, onRemove: (String) -> Unit) {
+    var adding by remember { mutableStateOf(false) }
+    val automatic = all.filter { it.auto }.map { it.id }.toSet() + SHELL_SKILL_ID
+    val shown = a.skills.orEmpty().filterNot { it in automatic }
+    val choices = if (all.isEmpty()) emptyList() else a.skillsToAdd(all)
+    if (!a.enableShell && shown.isEmpty() && choices.isEmpty()) return
+    val names = all.associate { it.id to it.name }
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        if (a.enableShell) AutoSkillChip(all.firstOrNull { it.id in automatic }?.name ?: "Sandbox shell")
+        shown.forEach { id ->
+            val name = names[id] ?: id
+            InputChip(selected = false, onClick = { onRemove(id) },
+                label = { Text(name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                trailingIcon = { Icon(Icons.Default.Close, "Remove skill $name", Modifier.size(14.dp)) })
+        }
+        if (choices.isNotEmpty()) Box {
+            AssistChip(onClick = { adding = true }, label = { Text("Add skill") },
+                leadingIcon = { Icon(Icons.Default.Add, null, Modifier.size(16.dp)) })
+            DropdownMenu(adding, { adding = false }) {
+                choices.forEach { skill ->
+                    DropdownMenuItem(onClick = { adding = false; onAdd(skill.id) }, text = {
+                        Column {
+                            Text(skill.name)
+                            if (skill.summary.isNotBlank()) Text(skill.summary, style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        }
+                    })
+                }
+            }
+        }
+    }
+}
+
+/** A skill chip that can't be removed because the server gives it by itself, shaped like the others so the row lines up. */
+@Composable private fun AutoSkillChip(name: String) {
+    val color = MaterialTheme.colorScheme.secondary
+    Box(Modifier.heightIn(min = 48.dp), contentAlignment = Alignment.Center) {
+        Surface(shape = MaterialTheme.shapes.small, color = color.copy(alpha = .12f), contentColor = color,
+            border = BorderStroke(StudioHairlineWidth, color.copy(alpha = .35f)),
+            modifier = Modifier.height(32.dp).semantics(mergeDescendants = true) { contentDescription = "$name, added automatically" }) {
+            Row(Modifier.padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Icon(Icons.Default.Lock, null, Modifier.size(14.dp))
+                Text(name, style = MaterialTheme.typography.labelLarge, maxLines = 1)
+                Text("auto", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+    }
+}
+
+/**
+ * Edits one agent, or adds one when [start] is null. An agent the user adds counts as new. [shellHolder] is the other agent that
+ * has the sandbox shell, if any: saving with the shell on takes it from that agent.
+ */
+@Composable private fun AgentEditor(start: ProposedAgent?, shellAvailable: Boolean, shellHolder: String?, onDismiss: () -> Unit,
+    onSave: (ProposedAgent) -> Unit) {
     var name by remember(start) { mutableStateOf(start?.name.orEmpty()) }
     var role by remember(start) { mutableStateOf(start?.role.orEmpty()) }
     var description by remember(start) { mutableStateOf(start?.description.orEmpty()) }
@@ -152,7 +273,9 @@ import com.example.openrouteragent.data.swarm.*
                 if (shellAvailable) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text("Sandbox shell")
-                        Text("Persistent server workspace with Bash, Python, pip and npm.", style = MaterialTheme.typography.bodySmall)
+                        Text(if (enableShell && shellHolder != null) "Only one agent can use the shell. Saving turns it off for $shellHolder."
+                            else "Persistent server workspace with Bash, Python, pip and npm. Only one agent can use it.",
+                            style = MaterialTheme.typography.bodySmall)
                     }
                     Switch(checked = enableShell, onCheckedChange = { enableShell = it })
                 }

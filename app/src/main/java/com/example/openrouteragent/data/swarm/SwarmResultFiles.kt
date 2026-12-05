@@ -6,6 +6,14 @@ import java.io.IOException
 
 /** [SwarmViewModel.resultWork] while the whole result (not one file of it) is downloading. */
 internal const val WHOLE_RESULT = "\u0000whole"
+/** [SwarmViewModel.resultWork] while the result is being added as a mini app. */
+internal const val MINI_APP_RESULT = "\u0000miniapp"
+
+/**
+ * Which version of a result a mini app was made from: the run and its files' versions. A run continued later, with changed files,
+ * gets a new key, so its newer app can be added too.
+ */
+internal fun miniAppKey(result: SwarmResult): String = result.runId + "#" + result.files.joinToString(",") { "${it.path}@${it.version}" }.hashCode()
 
 /** A result file copied to the phone's share cache: [file] is handed to other apps through the app's FileProvider. */
 internal class SwarmResultCopy(val file: File, val mime: String, val name: String)

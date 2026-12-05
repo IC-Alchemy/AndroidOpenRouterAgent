@@ -13,6 +13,7 @@ import java.io.IOException
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.doubleOrNull
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
@@ -21,8 +22,10 @@ import kotlin.coroutines.resumeWithException
 
 /** A non-2xx reply from the swarm server; 409 means the run is no longer active, 404/405 mean the endpoint doesn't exist.
  *  [error] and [reason] are the server's `error` / `reason` fields when the body was JSON (e.g. 502 `proposal_failed`).
- *  [costUsd] is its `costUsd` when it sent one: a failed summary that was already billed says what it cost (null means nothing was billed). */
-internal class SwarmHttpException(val code: Int, val error: String? = null, val reason: String? = null, val costUsd: Double? = null) : IOException("Swarm server HTTP $code")
+ *  [costUsd] is its `costUsd` when it sent one: a failed summary that was already billed says what it cost (null means nothing was billed).
+ *  [detail] is the first of a 400's `details` as "path: message", e.g. "deliverable.files.0: use a relative path such as index.html". */
+internal class SwarmHttpException(val code: Int, val error: String? = null, val reason: String? = null, val costUsd: Double? = null,
+    val detail: String? = null) : IOException("Swarm server HTTP $code")
 
 internal class SwarmApiClient(private val server: SwarmServer, client: OkHttpClient = OkHttpClient(),
     allowHttpForTests: Boolean = false) {
@@ -49,7 +52,13 @@ internal class SwarmApiClient(private val server: SwarmServer, client: OkHttpCli
         val body = runCatching { swarmJson.parseToJsonElement(response.body.string()).jsonObject }.getOrNull()
         fun text(key: String) = runCatching { body?.get(key)?.jsonPrimitive?.contentOrNull }.getOrNull()
         val cost = runCatching { body?.get("costUsd")?.jsonPrimitive?.doubleOrNull }.getOrNull()?.takeIf { it.isFinite() && it >= 0 }
-        return SwarmHttpException(response.code, text("error"), text("reason"), cost)
+        val detail = runCatching {
+            body?.get("details")?.jsonArray?.firstOrNull()?.jsonObject?.let { d ->
+                listOf("path", "message").mapNotNull { d[it]?.jsonPrimitive?.contentOrNull?.trim()?.takeIf(String::isNotEmpty) }
+                    .joinToString(": ").take(200).ifEmpty { null }
+            }
+        }.getOrNull()
+        return SwarmHttpException(response.code, text("error"), text("reason"), cost, detail)
     }
     private suspend inline fun <reified T> execute(request: Request, client: OkHttpClient = http): T = withContext(Dispatchers.IO) {
         client.newCall(request).execute().use { response ->
@@ -133,6 +142,12 @@ internal class SwarmApiClient(private val server: SwarmServer, client: OkHttpCli
     /** The whole result (one file, or a zip of all of them) written to [target]. */
     suspend fun downloadResult(id: String, target: File) = download(resultDownloadRequest(id), target)
     internal fun resultDownloadRequest(id: String): Request = request("v1","swarms",id,"result","download").build()
+    /**
+     * The result as a `.miniapp` archive (manifest.json, index.html and the deliverable's other files) written to [target], for
+     * [com.example.openrouteragent.MiniAppRepository.inspectImport]. 404 `not_a_miniapp` when the result isn't one.
+     */
+    suspend fun downloadResultMiniApp(id: String, target: File) = download(resultMiniAppRequest(id), target)
+    internal fun resultMiniAppRequest(id: String): Request = request("v1","swarms",id,"result","miniapp").build()
     /** One file of the result by its path, written to [target]. */
     suspend fun downloadResultFile(id: String, path: String, target: File) = download(resultFileRequest(id, path), target)
     internal fun resultFileRequest(id: String, path: String): Request {
