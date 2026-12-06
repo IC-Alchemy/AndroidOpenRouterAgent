@@ -67,7 +67,9 @@ internal data class LauncherForm(val title: String? = null, val goal: String = "
     /** Null until chosen: the launcher then offers the swarm's default model. Blank means no backup. */
     val backupModel: String? = null,
     /** Null until chosen: the model new and unspecified agents use, offered as the swarm's default model. */
-    val agentModel: String? = null)
+    val agentModel: String? = null,
+    /** What the run should hand over: one of [DELIVERABLE_TYPES]. */
+    val output: String = DEFAULT_OUTPUT)
 
 internal class SwarmViewModel(application: Application) : AndroidViewModel(application) {
     private val storage = AgentStorage(application)
@@ -192,7 +194,8 @@ internal class SwarmViewModel(application: Application) : AndroidViewModel(appli
             }
             _draft.value = SwarmDraft(request, proposal.copy(
                 originalPrompt = proposal.originalPrompt.ifBlank { request.prompt },
-                improvedPlan = proposal.improvedPlan.ifBlank { request.prompt }, agents = proposal.agents.withOneLead().withOneShell()))
+                improvedPlan = proposal.improvedPlan.ifBlank { request.prompt }, agents = proposal.agents.withOneLead().withOneShell())
+                .withOutput(request.outputType))
             _review.value = PlanReview.Idle
         } catch (e: CancellationException) { throw e }
         catch (e: Exception) { _review.value = planReviewFailure(e) }

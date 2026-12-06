@@ -12,6 +12,12 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
 class SwarmGoalsTest {
+    @Test fun goalsSavedBeforeOutputLoadAsMiniApp() =
+        assertEquals("miniapp", swarmJson.decodeFromString<SwarmGoal>("""{"title":"t","goal":"g"}""").output)
+
+    @Test fun builtInGoalsPresetTheirNaturalOutput() =
+        assertEquals(listOf("code", "miniapp", "miniapp", "code", "document"), BUILTIN_GOALS.map { it.output })
+
     @Test fun goalsRoundTrip() {
         val storage = testAgentStorage(ApplicationProvider.getApplicationContext<Application>())
         assertEquals(emptyList<SwarmGoal>(), storage.loadSwarmGoals())

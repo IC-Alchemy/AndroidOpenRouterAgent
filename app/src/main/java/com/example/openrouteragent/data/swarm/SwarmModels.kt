@@ -87,8 +87,10 @@ internal object EventTypeSerializer : TolerantEnumSerializer<EventType>("EventTy
     @EncodeDefault(EncodeDefault.Mode.NEVER) val originalPrompt: String? = null,
     /** What the run must hand over, as approved in plan review; left out when there is none. */
     @EncodeDefault(EncodeDefault.Mode.NEVER) val deliverable: Deliverable? = null)
-/** The deliverable types the server knows, in the order the review offers them. */
-internal val DELIVERABLE_TYPES = listOf("document", "website", "miniapp", "code", "data")
+/** What a swarm aims at unless the owner picks something else: something that opens on this phone. */
+internal const val DEFAULT_OUTPUT = "miniapp"
+/** The deliverable types the server knows, in the order the launcher and the review offer them. */
+internal val DELIVERABLE_TYPES = listOf("miniapp", "website", "document", "code", "data")
 /**
  * One check the server runs on the deliverable when the lead finishes. [kind] is "command" ([command] runs in the sandbox and
  * passes on exit 0) or "exists", "json" or "miniapp" (on [path]). It stays text, so a kind a newer server adds still decodes and
@@ -113,6 +115,19 @@ internal val DELIVERABLE_TYPES = listOf("document", "website", "miniapp", "code"
     val files: List<String> = emptyList(), val checks: List<DeliverableCheck> = emptyList(),
     @EncodeDefault(EncodeDefault.Mode.NEVER) val acceptance: String? = null) {
     val commands: List<DeliverableCheck> get() = checks.filter { it.isCommand }
+}
+
+/**
+ * The deliverable for the chosen output [type]. [proposed] is kept only when it is that type: another type's files, checks and
+ * "done means" don't carry over. A mini app is always the one page and its manifest, with no command checks.
+ */
+internal fun deliverableFor(type: String, proposed: Deliverable? = null): Deliverable {
+    val same = proposed?.takeIf { it.type == type }
+    return when (type) {
+        "miniapp" -> Deliverable(type, "index.html", listOf("index.html", "manifest.json"), acceptance = same?.acceptance)
+        "website" -> same ?: Deliverable(type, "index.html", listOf("index.html"))
+        else -> same ?: Deliverable(type)
+    }
 }
 
 /** The files as the review's text field holds them: one per line, blank lines dropped. */
@@ -188,7 +203,9 @@ internal fun List<SwarmSkill>.assignable(): List<SwarmSkill> = filterNot { it.au
 
 /** Body of POST /v1/swarms/proposals. See docs/swarm-plan-review.md. */
 @Serializable data class SwarmProposalRequest(val prompt: String, val maxBudget: Double = .5, val maxTurns: Int = 12,
-    val defaultModel: String = "")
+    val defaultModel: String = "",
+    /** What the owner chose the run should hand over; the server plans for it. */
+    val outputType: String = DEFAULT_OUTPUT)
 /** One agent the server suggests: an existing agent it picked (isNew = false) or one it made for this prompt. */
 @Serializable data class ProposedAgent(val id: String = "", val name: String = id, val role: String = "",
     val description: String = "", val isNew: Boolean = false, val model: String = "", val instructions: String = "",
@@ -203,6 +220,8 @@ internal fun List<SwarmSkill>.assignable(): List<SwarmSkill> = filterNot { it.au
     val deliverable: Deliverable? = null,
     /** Every skill the server has, the automatic shell skill included. Empty from a server from before skills. */
     val skills: List<SwarmSkill> = emptyList())
+/** The proposal with its deliverable set to the output the owner chose, whatever the server answered (an older one ignores the choice). */
+internal fun SwarmProposal.withOutput(type: String): SwarmProposal = copy(deliverable = deliverableFor(type, deliverable))
 /** A proposal plus the request that produced it, kept so the review survives the sheet being closed. */
 data class SwarmDraft(val request: SwarmProposalRequest, val proposal: SwarmProposal)
 
@@ -344,7 +363,9 @@ internal fun launchRefusal(detail: String, spec: SwarmLaunch): String {
     /** How the deliverable fared against its checks; null without a deliverable or files. */
     val checks: DeliverableCheckReport? = null,
     /** True when GET .../result/miniapp can hand the result over as a .miniapp. */
-    val miniApp: Boolean = false) {
+    val miniApp: Boolean = false,
+    /** The lead's report to the owner, in full; null from a run that left none (or an older server). */
+    val report: String? = null) {
     val primaryFile: SwarmResultFile? get() = files.firstOrNull { it.path == primary } ?: files.firstOrNull()
 }
 /** One check's outcome. [status] is "passed", "failed" or "skipped"; [detail] says why it failed or was skipped. */

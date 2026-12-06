@@ -129,7 +129,8 @@ private val tabs = listOf("Team", "Timeline", "Stats")
             // The run's end result sits above everything else once there is one, so nobody has to dig for it.
             if (live != null && ui.replayIndex == null && showResultCard(result, ui.ended))
                 SwarmResultCard(result, ui.ended, resultWork, resultNotice, resultActions,
-                    miniAppAdded = result.result?.let { miniAppKey(it) in resultMiniApps } == true)
+                    miniAppAdded = result.result?.let { miniAppKey(it) in resultMiniApps } == true,
+                    canContinue = live.run.resumable)
             if (snap != null && live != null) {
                 if (ui.replayIndex == null) SwarmQuestionsBanner(live.pending, live.nodes.associate { it.id to it.name },
                     onOpen = { selected = it; edge = null })

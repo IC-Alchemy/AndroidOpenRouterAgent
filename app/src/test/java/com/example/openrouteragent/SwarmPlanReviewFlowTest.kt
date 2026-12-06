@@ -50,6 +50,33 @@ class SwarmPlanReviewFlowTest {
         assertNull("nothing launches before the review is approved", launched)
     }
 
+    @Test fun miniAppIsTheOutputUntilTheOwnerPicksAnother() {
+        showLauncher()
+        compose.onNodeWithText("Mini app").performScrollTo().assertIsSelected()
+        compose.onNodeWithText("One app you can add to Mini apps and open on this phone.").assertExists()
+        compose.onNodeWithText("Website").performScrollTo().performClick()
+        assertEquals("website", form.output)
+        compose.onNodeWithText("Web files. Several files arrive as a zip you unpack on a computer.").assertExists()
+        compose.onNodeWithText("Plan and review team").performScrollTo().performClick()
+        assertEquals("website", planned?.outputType)
+    }
+
+    @Test fun theByHandLaunchCarriesTheOutput() {
+        team = TeamDraft.fromPlan(TeamPlan(PlanPick("producer"), listOf(PlanPick("filter_designer"))), testLibrary, "deepseek/v4")
+        showLauncher()
+        compose.onNodeWithText("Launch swarm").performScrollTo().performClick()
+        assertEquals("miniapp", launched?.deliverable?.type)
+        assertNull(launched?.deliverable?.acceptance)
+    }
+
+    @Test fun aBuiltInGoalBringsItsOwnOutput() {
+        showLauncher()
+        compose.onNodeWithText("Choose a goal").performScrollTo().performClick()
+        compose.onNodeWithText("Filter Lab").performClick()
+        assertEquals("code", form.output)
+        compose.onNodeWithText("Code").performScrollTo().assertIsSelected()
+    }
+
     @Test fun planningFallsBackToTheDefaultModelAndNeedsAGoalAndAKey() {
         form = form.copy(goal = "")
         showLauncher()
@@ -168,6 +195,33 @@ class SwarmPlanReviewFlowTest {
         assertEquals("Edited plan", draft.proposal.improvedPlan)
         assertEquals(1, draft.proposal.agents.size)
         assertEquals(1.5, draft.request.maxBudget, 0.0)
+    }
+
+    private fun planned(type: String, deliverable: Deliverable?) {
+        draft = SwarmDraft(SwarmProposalRequest("make me an app", .5, 12, "a/model", type), proposal.copy(deliverable = deliverable))
+    }
+
+    @Test fun switchingTheOutputResetsItsFiles() {
+        planned("document", Deliverable("document", "report.md", listOf("report.md")))
+        showReview()
+        compose.onAllNodes(hasSetTextAction() and hasText("report.md")).assertCountEquals(2)
+        // The chips sit in a sideways row, so scroll the sheet to the section first.
+        compose.onNodeWithText("Main file").performScrollTo()
+        compose.onNodeWithText("Mini app").performClick()
+        assertEquals(deliverableFor("miniapp"), draft.proposal.deliverable)
+        compose.onAllNodes(hasSetTextAction() and hasText("report.md")).assertCountEquals(0)
+        compose.onNode(hasSetTextAction() and hasText(listOf("index.html", "manifest.json").joinToString(System.lineSeparator().takeLast(1)))).assertExists()
+        compose.onNodeWithText("The plan was written for a Document. Start over to plan for this output.").assertExists()
+        compose.onNodeWithText("Approve and launch").performScrollTo().performClick()
+        assertEquals(deliverableFor("miniapp"), launched?.deliverable)
+    }
+
+    @Test fun everyRunHasAnOutputEvenWhenTheServerSentNone() {
+        planned("miniapp", null)
+        showReview()
+        compose.onNodeWithText("Remove").assertDoesNotExist()
+        compose.onNodeWithText("Approve and launch").performScrollTo().performClick()
+        assertEquals(deliverableFor("miniapp"), launched?.deliverable)
     }
 
     @Test fun addingAnAgentLaunchesItAsNewWithAnIdFromItsName() {
