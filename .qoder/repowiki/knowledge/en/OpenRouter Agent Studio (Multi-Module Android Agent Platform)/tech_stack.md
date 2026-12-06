@@ -1,1 +1,0 @@
-Gradle Kotlin DSL with AGP 9.5.3 + Kotlin 2.4.21 (Compose + serialization plugins pinned centrally); Node.js 22+ required only to rebuild `agent-runtime`; Android SDK 37.1 / Build-Tools 36.0.0 for all Gradle builds; the Android app embeds the prebuilt `agent.js` bundle as a WebView asset; `agent_runtime` ships TypeScript skills code compiled alongside its streaming orchestration.

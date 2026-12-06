@@ -19,6 +19,7 @@ import android.webkit.CookieManager
 import android.webkit.JsPromptResult
 import android.webkit.JsResult
 import android.webkit.PermissionRequest
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
@@ -40,6 +41,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -51,6 +53,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -77,6 +80,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -173,12 +177,22 @@ internal class MiniAppWebViewClient(
     private val allowNetwork: Boolean,
     private val assetLoader: WebViewAssetLoader,
     private val entryPoint: String = MINI_APP_DEFAULT_ENTRY_POINT,
+    private val onRendererGone: () -> Unit = {},
     private val onOpenExternalUrl: (Uri) -> Unit,
 ) : WebViewClient() {
     private val virtualHost = miniAppHost(miniAppId)
 
     override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? =
         interceptUrl(request.url)
+
+    /**
+     * A dead renderer (usually memory pressure) would otherwise crash the whole app. Handle it and let the screen
+     * offer a fresh WebView: the killed one cannot be revived.
+     */
+    override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+        onRendererGone()
+        return true
+    }
 
     internal fun interceptUrl(url: Uri): WebResourceResponse? {
         val scheme = url.scheme?.lowercase()
@@ -540,6 +554,9 @@ fun MiniAppPlayerScreen(
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
     var reloadNonce by remember { mutableIntStateOf(0) }
     var jsDialog by remember { mutableStateOf<JsDialogState?>(null) }
+    /** Set when the renderer died; the killed WebView is replaced by a message and a fresh one on Restart. */
+    var rendererGone by remember { mutableStateOf(false) }
+    var webViewGeneration by remember { mutableIntStateOf(0) }
 
     fun replaceJsDialog(next: JsDialogState?) {
         jsDialog?.cancel()
@@ -625,10 +642,16 @@ fun MiniAppPlayerScreen(
                 )
                 IconButton(onClick = {
                     replaceJsDialog(null)
-                    reloadNonce++
-                    val current = webViewRef
-                    if (current != null) {
-                        if (current.url == entryUrl) current.reload() else current.loadUrl(entryUrl)
+                    // A killed renderer cannot be reloaded; build a fresh WebView instead (see rendererGone).
+                    if (rendererGone) {
+                        rendererGone = false
+                        webViewGeneration++
+                    } else {
+                        reloadNonce++
+                        val current = webViewRef
+                        if (current != null) {
+                            if (current.url == entryUrl) current.reload() else current.loadUrl(entryUrl)
+                        }
                     }
                 }) {
                     Icon(
@@ -647,10 +670,32 @@ fun MiniAppPlayerScreen(
             }
         }
 
-        if (webViewContent != null) {
+        if (rendererGone) {
+            Box(
+                modifier = Modifier.weight(1f).fillMaxWidth().padding(24.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text("This mini app stopped running.", style = MaterialTheme.typography.titleMedium)
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        "The phone may have run out of memory. Restart it to keep going.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        textAlign = TextAlign.Center,
+                    )
+                    Spacer(Modifier.height(16.dp))
+                    Button(onClick = {
+                        replaceJsDialog(null)
+                        rendererGone = false
+                        webViewGeneration++
+                    }) { Text("Restart") }
+                }
+            }
+        } else if (webViewContent != null) {
             webViewContent(Modifier.weight(1f).fillMaxWidth(), entryUrl, reloadNonce)
         } else {
-            key(app.id) {
+            // The generation changes only after a renderer death, so a normal Restart keeps the same view.
+            key(app.id, webViewGeneration) {
                 val assetLoader = remember(context, app.id) { createAssetLoader(context, app.id) }
                 AndroidView(
                     modifier = Modifier.weight(1f).fillMaxWidth(),
@@ -673,6 +718,10 @@ fun MiniAppPlayerScreen(
                                         )
                                     } catch (_: ActivityNotFoundException) {
                                     }
+                                },
+                                onRendererGone = {
+                                    replaceJsDialog(null)
+                                    rendererGone = true
                                 },
                             )
                             webChromeClient = object : WebChromeClient() {

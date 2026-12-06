@@ -1,6 +1,0 @@
-- Each feature group has a dedicated top-level file or small cohesive package (e.g., `data/swarm/`, `ui/swarm/`, `OpenRouter*.*`, `MiniApp*.*`, `GitHub*.*`) rather than deep nesting in sub-packages.
-- Networking is implemented as plain classes backed by `OkHttp` and exposed through thin repository-style wrappers, kept separate from the Compose UI layer.
-- HTTP requests are funneled through the `AgentHttpTransport` abstraction so production and test code share the same client surface.
-- User-visible string and key constants are collected under a dedicated file per concern (e.g., `AutoSaveKeys.kt`, `ControlSymbols.kt`) instead of being scattered inline.
-- Compose screens follow an MVVM pattern pairing an Activity/Screen composable with a ViewModel and a dedicated `*.kts` gradle build configuration for each screen (e.g., `AgentViewModel.kt`, `SwarmViewModel.kt`, `ReplayViewModel.kt`).
-- Assets intended to be consumed by agents (HTML, vocab, SKILL.md) are bundled under `app/src/main/assets/...` and accessed relative to those paths rather than packaged as generic `res/raw` resources.

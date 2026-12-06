@@ -1,1 +1,0 @@
-Agent-facing skill definitions that teach Claude how to use OpenRouter's Decisions API, TypeScript SDK, and a document-to-narration pipeline, plus project docs covering Superpowers plans, specs, handler references, Play Store assets, and privacy materials.

@@ -1,1 +1,0 @@
-Standalone, self-contained HTML/JS player that renders a serialized swarm run bundle as an interactive timeline, board, transcript and stats view without any external dependencies.

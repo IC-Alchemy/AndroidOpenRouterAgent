@@ -1,6 +1,0 @@
-- Tool definitions are composed declaratively: each feature module exports a factory function (e.g. `createSkillTools`, `customTool`, `skillLoader`, `miniAppTools`, `githubTools`) that returns `@openrouter/agent` `tool`/`serverTool` objects, which the caller merges into the final list.
-- External or expensive operations are gated behind explicit capability flags passed in `options` (e.g. `options.shell`, `options.webSearch`, `options.imageGeneration`, `options.appActions`, `options.sdk?.discoverSkills`), so disabled features never register their tools.
-- All model-provided input is validated with Zod schemas defined inline on `inputSchema`/`outputSchema`/`eventSchema`, rather than trusting raw JSON.
-- URLs, sizes and timeouts are declared as named constants at the top of a module (`DEFAULT_TIMEOUT_MS`, `MAX_BODY_BYTES`, `RATE_LIMIT`, …) and referenced by callers instead of being re-specified inline.
-- Progress and side-effect observability flows through a shallow `events` map (`text`, `update`, `toolStarted`, `local`, `appAction`, `approval`, `audit`) supplied by the host, keeping the runtime free of concrete UI or IPC coupling.
-- Errors that may occur during optional initialization (saved tools, webhooks) are caught per-item and logged via `console.warn` so a single bad spec leaves the rest of the run intact.

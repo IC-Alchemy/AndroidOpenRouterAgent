@@ -1,1 +1,0 @@
-Self-contained Node/Esm package that builds OpenRouter agent tool lists, drives streaming calls with approvals/webhooks/subagents, owns the TypeScript skills subsystem, and compiles a browser-facing bundle for the app's in-process asset.

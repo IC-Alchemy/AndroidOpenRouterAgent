@@ -1,1 +1,0 @@
-Gradle workspace that wires an Android Jetpack Compose client, a bundled Node-based OpenRouter agent runtime, a standalone replay player, and agent skills & docs into one buildable Android application.

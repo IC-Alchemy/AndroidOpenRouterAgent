@@ -1,1 +1,0 @@
-`npm test` runs `node --test` over `test/*.test.js`; `npm run build` executes `build.mjs` to emit `app/src/main/assets/replay/player.html`; `npm run smoke` runs `test-support/smoke.mjs`. To embed a specific run inline, use `node build.mjs --embed fixtures/x.json [--plain]`.

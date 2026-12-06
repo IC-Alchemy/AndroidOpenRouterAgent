@@ -1,5 +1,0 @@
-- View components are exported as factories (e.g. `createTeam`, `createBoard`, `createTranscript`) that take `(ix, actions)` and return an object exposing an `el` DOM node plus an `update(ctx)` method.
-- The engine layer is strictly pure: `engine.js` exposes only `index`, `stateAt`, `schedule`, `indexAtPlayTime`, `toolLabel`, and `toolDetail` — no DOM, no side effects, and node-state is derived from events rather than stored.
-- UI primitives go through the small `dom.js` helpers (`h`, `icon`, `setAttr`, `setClass`) instead of calling `createElement`/`setAttribute` directly.
-- Security-sensitive string content (injected CSS/JS, links rendered inside replays, dropped files) is validated or escaped via `safeInline`, `safeHref` or event-prevention guards before reaching the DOM.
-- Bundler-enforced imports require named imports (no default/side-effect imports); modules declare only `const/let/function/class` exports via declarations or a single `export {..}` list.

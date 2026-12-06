@@ -1,5 +1,0 @@
-- Each `.agents/skills/*` entry is a flat package described by a YAML frontmatter block in `SKILL.md` with `name`, `description`, `license`, `compatibility`, and `metadata` fields before any prose.
-- Skill directories follow a consistent internal layout of `SKILL.md` (manifest), optional `references/` for long-form docs, `scripts/` for runnable tooling, `data/` for static config, and an application-specific asset folder (e.g. `tts/`).
-- Documentation files under `docs/superpowers/` are paired by date prefix between a `plans/*.md` plan file and a corresponding `specs/<same-name>-design.md` design spec.
-- Markdown docs consistently open with a short title heading followed by sections introduced with `##`/`###` headings rather than TOC entries or link indexes.
-- Executable skill scripts keep types together — e.g. `lib.ts` holds shared request parsing/decision helpers while per-task entrypoints (`decide.ts`, `models.ts`) import them rather than reimplementing them.
