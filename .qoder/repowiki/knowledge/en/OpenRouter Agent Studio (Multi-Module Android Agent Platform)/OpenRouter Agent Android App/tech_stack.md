@@ -1,0 +1,1 @@
+Kotlin + Jetpack Compose BOM 2026.11.01, OkHttp 5.x (with `okhttp-sse` for streaming), kotlinx-serialization JSON, SnakeYAML, Google Play Services TFLite (`play-services-tflite-java:16.5.0`), CommonMark (+GFM tables/strikethrough), WebKit, AndroidSVG, Room-like SQLite via a hand-rolled database, Robolectric 4.18.1 and JUnit 4.13.2 for unit tests.

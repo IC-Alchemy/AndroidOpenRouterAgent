@@ -1,0 +1,8 @@
+The module bundles all ES modules into one self-contained HTML file via its custom bundler (`build.mjs`), which statically parses `import ... from` / `export` statements and rewrites them into an IIFE array of factories indexed by relative path. The runtime entrypoint (`src/app.js`) bootstraps the UI, owns the playhead (position, playing flag, speed) and delegates every state snapshot through pure functions in `src/engine.js` (`index`, `stateAt`, `schedule`, `indexAtPlayTime`). View components live under `src/ui/` as factories returning `{ el }` plus an `update(ctx)` method — each receives the immutable `ix`, schedule, current `state` and `pos`, producing a render tree built with the tiny `h`/`icon` helpers in `src/ui/dom.js`. Input/transport concerns are separated: `load.js` decodes the gzipped base64 bundle injected into the `<script id="bundle">` placeholder, `ui/transport.js` handles playback speed and scrubbing, `ui/runbar.js` shows the run header, while `markdown.js` provides link whitelisting and the CSP is hard-coded so the page never makes network requests.
+
+Key internal layers:
+- Packaging/build: `package.json` (ESM package, scripts `test`/`build`/`smoke`) → `build.mjs` (inline CSS + JS + CSP, gzip+base64 bundle embedding).
+- Boot: `src/load.js` reads & validates the bundle; `src/app.js` composes the app shell and lifecycle.
+- Engine: `src/engine.js` pure derivation (no DOM, no clock, no network) producing the index and per-position states.
+- Views: `src/ui/` — `args.js`, `board.js`, `derive.js`, `diff.js`, `dom.js`, `format.js`, `runbar.js`, `stats.js`, `summary.js`, `team.js`, `timeline.js`, `transcript.js`, `transport.js`.
+- Tests mirror the source tree under `test/` using Node's built-in test runner.

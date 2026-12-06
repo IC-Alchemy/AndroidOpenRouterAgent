@@ -1,0 +1,1 @@
+Plain ESM JavaScript (`"type": "module"`) with no framework; runs in Node for build/tests and in the browser for the player. Uses native `DecompressionStream('gzip')` for decompressing embedded runs, `requestAnimationFrame` for the play loop, and the native `--test` runner plus a hand-written regex-based module joiner in `build.mjs` (instead of a real bundler).

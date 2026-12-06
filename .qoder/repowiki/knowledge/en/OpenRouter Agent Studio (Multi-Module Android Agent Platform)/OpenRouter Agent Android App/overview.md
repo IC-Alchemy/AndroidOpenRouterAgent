@@ -1,0 +1,1 @@
+Android (Jetpack Compose) client application for OpenRouter's agent SDK, providing chat, swarm multi-agent orchestration, mini-apps, and skill/tool integrations.

@@ -1,0 +1,3 @@
+- Plugin and Android/Kotlin versions are declared once in root `build.gradle.kts` with `apply false`; child modules reference them without pinning versions themselves.
+- Repository coordinates are resolved exclusively through the root `dependencyResolutionManagement.repositories` block, keeping every child away from local `repositories {}` blocks.
+- Version and API parameters cross module boundaries via Gradle properties (e.g. `-PagentDebugKeystore=...`) rather than per-task configuration files.

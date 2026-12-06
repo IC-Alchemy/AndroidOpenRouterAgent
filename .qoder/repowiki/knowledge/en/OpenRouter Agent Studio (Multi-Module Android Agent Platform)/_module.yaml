@@ -1,0 +1,54 @@
+schema_version: 1
+module_path: root
+title: OpenRouter Agent Studio (Multi-Module Android Agent Platform)
+scope:
+    - README.md
+    - .gitignore
+    - settings.gradle.kts
+    - build.gradle.kts
+    - gradle.properties
+source_files: []
+depends_on: []
+related_to: []
+kk_module_id: d0394d5a-f5d1-4e79-b1d4-32ea31d21288
+kk_cards:
+    architecture_design:
+        id: 97e312f6-a69b-4edc-90b4-9698c2cdc3e6
+        title: OpenRouter Agent Studio (Multi-Module Android Agent Platform)
+    coding_conventions:
+        id: b10131ad-53cf-4777-a4f5-637adafc102f
+        title: OpenRouter Agent Studio (Multi-Module Android Agent Platform)
+    overview:
+        id: 4a1c780f-8562-483d-b4b3-30fb63cc9925
+        title: OpenRouter Agent Studio (Multi-Module Android Agent Platform)
+    tech_stack:
+        id: 1a9d2427-0fee-4fa2-95ae-4dce6971e558
+        title: OpenRouter Agent Studio (Multi-Module Android Agent Platform)
+    unique_setup_and_commands:
+        id: a08ff10f-75b4-4eed-bac7-e8204a8fe892
+        title: OpenRouter Agent Studio (Multi-Module Android Agent Platform)
+    build_system:
+        id: 644bd090-1ed8-4016-8c1e-d76f077769e1
+        title: Gradle + esbuild Multi-Module Build & Artifact Pipeline
+    configuration_system:
+        id: 95bda440-0038-488b-81a7-3f1b041cc67a
+        title: Android SharedPreferences + AES-encrypted Secret Storage for Agent Configuration
+    dependency_management:
+        id: 8ee7b99e-d5f2-4a08-b210-d6f2ce787b38
+        title: Multi-language Dependency Management (Gradle + npm + TypeScript, with pinned lockfiles)
+    error_handling:
+        id: 4cfcfc86-203f-4271-b88a-7ef02c1cd20e
+        title: "Error Handling: Kotlin Exceptions, Sealed-State Models, and Recovery Steps Across Android App + JS Runtime"
+    frontend_style:
+        id: 5a0b098d-3caf-4c2d-8cee-11ebf009e97f
+        title: Jetpack Compose (Material3) + Replay Player CSS Design System
+    logging_system:
+        id: 711aa793-1e33-4645-bb93-ba48003efb6a
+        title: Android-native `android.util.Log` + CrashLog file sink, no central logging framework
+kk_repo_cards:
+    - build_system
+    - configuration_system
+    - dependency_management
+    - error_handling
+    - frontend_style
+    - logging_system
