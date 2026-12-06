@@ -1,11 +1,28 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Requested only for an explicitly approved calendar read; creation uses the external editor. -->
+    <uses-permission android:name="android.permission.READ_CALENDAR" />
     <!-- Background runs: a data-sync foreground service streams the agent's network response while the app is
          not on screen, and notifications show progress, approvals and finished replies. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- A run keeps the CPU and Wi-Fi awake while it streams with the screen off, and notes network changes so a
+         dropped stream can say why it dropped. -->
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+
+    <queries>
+        <!-- Read aloud uses the phone's text-to-speech engine. -->
+        <intent>
+            <action android:name="android.intent.action.TTS_SERVICE" />
+        </intent>
+        <!-- Take a photo opens the camera app. -->
+        <intent>
+            <action android:name="android.media.action.IMAGE_CAPTURE" />
+        </intent>
+    </queries>
 
     <application
         android:name=".AgentApplication"
@@ -25,6 +42,22 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <!-- Text, photos, PDFs and recordings shared from other apps open in a new chat, ready to send. -->
+            <intent-filter android:label="@string/share_label">
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+                <data android:mimeType="image/*" />
+                <data android:mimeType="application/pdf" />
+                <data android:mimeType="audio/mpeg" />
+                <data android:mimeType="audio/wav" />
+            </intent-filter>
+            <intent-filter android:label="@string/share_label">
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="image/*" />
+                <data android:mimeType="application/pdf" />
+            </intent-filter>
         </activity>
         <service
             android:name=".AgentRunService"
@@ -32,6 +65,20 @@
             android:foregroundServiceType="dataSync" />
         <receiver
             android:name=".RunActionReceiver"
+            android:exported="false" />
+        <!-- Swarm runs: keeps the swarm connection alive so agents' questions reach the phone in the background. -->
+        <service
+            android:name=".data.swarm.SwarmRunService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+        <receiver
+            android:name=".data.swarm.SwarmAnswerReceiver"
+            android:exported="false" />
+        <!-- A swarm run replayed full screen: opened from the Runs library, or from Export replay on a live run. Rotating keeps the
+             replay where it was instead of reloading it. -->
+        <activity
+            android:name=".ui.swarm.ReplayActivity"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden"
             android:exported="false" />
         <!-- Each mini app opens as its own document in recents. -->
         <activity

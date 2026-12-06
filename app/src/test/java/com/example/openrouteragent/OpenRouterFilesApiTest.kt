@@ -70,7 +70,7 @@ class OpenRouterFilesApiTest {
             .removePrefix("multipart/form-data; boundary=")
         val expected = Buffer().writeUtf8(
             "--$boundary\r\nContent-Disposition: form-data; name=\"file\"; filename=\"Data/Résumé.csv\"\r\n" +
-                "Content-Type: application/octet-stream\r\nContent-Length: 11\r\n\r\n"
+                "Content-Type: application/octet-stream\r\n\r\n"
         ).write(bytes).writeUtf8("\r\n--$boundary--\r\n").readByteArray()
         assertArrayEquals(expected, request.body.readByteArray())
     }

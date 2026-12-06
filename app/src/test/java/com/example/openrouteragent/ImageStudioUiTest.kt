@@ -11,6 +11,7 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
@@ -65,8 +66,8 @@ class ImageStudioUiTest {
                 OpenRouterAgentClient(baseUrl = server.url("/v1/")), TestAgentSdkRuntime(app, server), storage)
             compose.setContent { OpenRouterAgentTheme { OpenRouterAgentScreen(agent) } }
             compose.waitUntil(5_000) { agent.selectedModel?.id == DEFAULT_MODEL }
-            assertNull(agent.config.imageModel)
-            compose.onNodeWithText("Images").performClick()
+            assertEquals("", agent.config.imageModel)
+            compose.onNodeWithContentDescription("Image studio").performClick()
             compose.onNodeWithText("Describe the image").performTextInput("A blue lighthouse")
             compose.onNode(hasText("Generate image") and SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
                 .performClick()

@@ -1,22 +1,13 @@
 package com.example.openrouteragent
 
-import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.serialization.json.JsonObject
-import okhttp3.Call
-import okhttp3.Callback
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
-import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
-import okhttp3.Request
-import okhttp3.RequestBody.Companion.toRequestBody
-import okhttp3.Response
 import org.json.JSONArray
 import org.json.JSONObject
-import java.io.IOException
 import java.util.UUID
 import java.util.concurrent.TimeUnit
-import kotlin.coroutines.resumeWithException
 
 internal enum class CustomizationKind(val label: String, val pluralLabel: String) {
     TOOL("tool", "tools"),
@@ -123,86 +114,27 @@ internal class CustomizationAssistant(
         systemPrompt: String,
         userPrompt: String,
     ): JSONObject {
-        val apiKey = config.apiKey.trim()
-        val providerLabel = "OpenRouter"
+        // The selected model's own provider and key: OpenRouter, OpenAI (direct) or a saved provider.
+        val target = try {
+            conversationTarget(config, model.id,
+                openRouterBaseUrl.newBuilder().addPathSegments("chat/completions").build().toString())
+        } catch (e: ConversationSetupException) {
+            throw IllegalArgumentException(e.message, e)
+        }
 
         val messages = JSONArray()
             .put(JSONObject().put("role", "system").put("content", systemPrompt))
             .put(JSONObject().put("role", "user").put("content", userPrompt))
 
-        require(apiKey.isNotBlank()) { "Add your OpenRouter API key in Settings first." }
-        val url = openRouterBaseUrl.newBuilder().addPathSegments("chat/completions").build()
         val body = JSONObject()
-            .put("model", model.id)
+            .put("model", target.model)
             .put("stream", false)
             .put("messages", messages)
         if ("response_format" in model.parameters) {
             body.put("response_format", JSONObject().put("type", "json_object"))
         }
-        val requestBuilder = Request.Builder()
-            .url(url)
-            .header("Authorization", "Bearer $apiKey")
-            .header("X-OpenRouter-Title", "OpenRouter Sandbox Agent")
-            .header("Accept", "application/json")
-
-        val request = requestBuilder.post(body.toString().toRequestBody(JSON_MEDIA_TYPE)).build()
-        val rawResponse = executeRequest(request, providerLabel, apiKey)
-        val payload = runCatching { JSONObject(rawResponse) }
-            .getOrElse { throw IOException("$providerLabel returned an invalid JSON response.", it) }
-        openRouterError(payload)?.let { throw IOException(redactSecret(it, apiKey)) }
-
-        val choice = payload.optJSONArray("choices")?.optJSONObject(0)
-            ?: throw IOException("$providerLabel returned no completion choices.")
-        val message = choice.optJSONObject("message")
-            ?: throw IOException("$providerLabel returned no completion message.")
-        val text = extractMessageText(message.opt("content")).ifBlank {
-            extractMessageText(message.opt("refusal")).also { refusal ->
-                if (refusal.isNotBlank()) throw IOException(redactSecret(refusal, apiKey))
-            }
-        }
-        if (text.isBlank()) throw IOException("$providerLabel returned an empty completion.")
-        return extractJsonObject(text)
-    }
-
-    private suspend fun executeRequest(request: Request, providerLabel: String, apiKey: String): String =
-        suspendCancellableCoroutine { continuation ->
-            val call = http.newCall(request)
-            continuation.invokeOnCancellation { call.cancel() }
-            call.enqueue(object : Callback {
-                override fun onFailure(call: Call, e: IOException) {
-                    if (!continuation.isActive) return
-                    val message = if (e is java.net.SocketTimeoutException) {
-                        "$providerLabel timed out."
-                    } else {
-                        "Could not connect to $providerLabel. Check your connection and settings."
-                    }
-                    continuation.resumeWithException(IOException(message, e))
-                }
-
-                override fun onResponse(call: Call, response: Response) {
-                    response.use { res ->
-                        if (!continuation.isActive) return
-                        val result = runCatching {
-                            if (!res.isSuccessful) {
-                                val peek = res.peekBody(8192).string()
-                                val detail = runCatching { openRouterError(JSONObject(peek)) }.getOrNull()
-                                val cleanDetail = redactSecret(detail ?: res.message, apiKey)
-                                throw IOException("$providerLabel HTTP ${res.code}. $cleanDetail")
-                            }
-                            readLimitedBody(res, providerLabel)
-                        }
-                        continuation.resumeWith(result)
-                    }
-                }
-            })
-        }
-
-    private fun readLimitedBody(response: Response, providerLabel: String, maxBytes: Long = 2_000_000): String {
-        val source = response.body?.source() ?: throw IOException("$providerLabel returned an empty response.")
-        if (source.request(maxBytes + 1)) {
-            throw IOException("$providerLabel response exceeded ${maxBytes / 1_000_000} MB.")
-        }
-        return source.readUtf8()
+        val request = plainChatRequest(target.url, target.apiKey, target.openRouter, body)
+        return extractJsonObject(completeChat(http, request, target.label, target.apiKey, maxBytes = 2_000_000))
     }
 
     private fun applyTool(
@@ -242,8 +174,9 @@ internal class CustomizationAssistant(
             handler = handler,
             value = value,
             enabled = enabled,
+            version = CUSTOM_TOOL_VERSION,
         )
-        tool.problem(strictSchema = true)?.let { throw IllegalArgumentException(it) }
+        tool.saveProblem(strictSchema = true)?.let { throw IllegalArgumentException(it) }
 
         val nextTools = if (existing == null) {
             config.customTools + tool
@@ -467,19 +400,6 @@ internal fun extractJsonObject(text: String): JSONObject {
     throw IllegalArgumentException("The model did not return a valid JSON object.")
 }
 
-private fun extractMessageText(value: Any?): String = when (value) {
-    is String -> value
-    is JSONArray -> buildString {
-        for (i in 0 until value.length()) {
-            val part = value.optJSONObject(i) ?: continue
-            if (part.optString("type") in setOf("text", "output_text")) {
-                append(part.optString("text"))
-            }
-        }
-    }
-    else -> ""
-}
-
 private fun JSONObject.optionalStringField(key: String): String? {
     if (!has(key) || isNull(key)) return null
     return opt(key) as? String ?: throw IllegalArgumentException("Field “$key” must be text.")
@@ -489,8 +409,3 @@ private fun JSONObject.optionalBooleanField(key: String): Boolean? {
     if (!has(key) || isNull(key)) return null
     return opt(key) as? Boolean ?: throw IllegalArgumentException("Field “$key” must be true or false.")
 }
-
-private fun redactSecret(message: String, secret: String): String =
-    if (secret.isBlank()) message else message.replace(secret, "[API key]")
-
-private val JSON_MEDIA_TYPE = "application/json".toMediaType()

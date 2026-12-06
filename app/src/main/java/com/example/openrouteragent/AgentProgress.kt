@@ -25,6 +25,7 @@ internal sealed interface RunUpdate {
     data class Text(val text: String, val summary: Boolean) : RunUpdate
     data class Tool(val entry: LiveTool) : RunUpdate
     data class Usage(val value: TokenUsage) : RunUpdate
+    data class Context(val value: ContextSnapshot) : RunUpdate
     data class Source(val value: WebCitation) : RunUpdate
     data class Files(val value: List<LiveFile>) : RunUpdate
 }
@@ -52,7 +53,10 @@ internal data class AgentProgress(
     val lastOutputAt: Long? = null,
     /** Time spent streaming text. Gaps longer than [STREAM_GAP_MS], such as tool runs, are left out. */
     val streamingMillis: Long = 0,
+    /** Tokens per second and tokens so far, per model call and for the whole run. */
+    val rate: TokenRate = TokenRate(),
     val revision: Int = 0,
+    val context: ContextSnapshot? = null,
 ) {
     /** Output tokens so far: the reported count when the provider sent one, else an estimate. */
     val outputTokens: Int get() = maxOf(usage?.outputTokens ?: 0, (streamedChars / 4).toInt())
@@ -71,14 +75,16 @@ internal data class AgentProgress(
         for (update in updates) {
             result = when (update) {
                 RunUpdate.Pulse -> result
-                is RunUpdate.Phase -> result.copy(phase = update.phase, detail = update.detail,
+                is RunUpdate.Phase -> result.copy(rate = result.rate.phase(update.phase, update.detail, now),
+                    phase = update.phase, detail = update.detail,
                     step = update.step ?: result.step,
                     model = if (update.phase == "waiting") update.detail ?: result.model else result.model)
                 is RunUpdate.Text -> {
                     val gap = result.lastOutputAt?.let { now - it }?.takeIf { it in 0..STREAM_GAP_MS } ?: 0
                     val streamed = result.copy(streamedChars = result.streamedChars + update.text.length,
                         firstOutputAt = result.firstOutputAt ?: now, lastOutputAt = now,
-                        streamingMillis = result.streamingMillis + gap).withTimeline(result.timeline.append(update))
+                        streamingMillis = result.streamingMillis + gap,
+                        rate = result.rate.text(update.text.length, now)).withTimeline(result.timeline.append(update))
                     if (update.summary) {
                         streamed.copy(summary = (result.summary + update.text).takeLast(MAX_SUMMARY), phase = "reasoning")
                     } else {
@@ -94,7 +100,9 @@ internal data class AgentProgress(
                     if (index < 0) result.copy(tools = tools).withTimeline(result.timeline + LiveBlock.ToolCall(next.id))
                     else result.copy(tools = tools)
                 }
-                is RunUpdate.Usage -> result.copy(usage = update.value)
+                is RunUpdate.Context -> result.copy(context = update.value)
+                is RunUpdate.Usage -> result.copy(usage = update.value,
+                    rate = result.rate.usage(update.value.outputTokens, update.value.totalTokens, now))
                 is RunUpdate.Source -> result.copy(sources = (result.sources + update.value).distinctBy { it.url }.take(32))
                 is RunUpdate.Files -> result.copy(files = (result.files + update.value)
                     .distinctBy { it.containerId to it.file.fileId }.takeLast(48))
@@ -104,7 +112,35 @@ internal data class AgentProgress(
     }
 }
 
-private const val STREAM_GAP_MS = 2_000L
+private const val STREAM_GAP_MS = RATE_STREAM_GAP_MS
+
+private val runningToolStates = setOf("preparing", "in_progress", "searching", "running", "running in background",
+    "generating", "awaiting approval")
+
+/** The run is being continued in a fresh request; tools that were still running when it stopped are marked so. */
+internal fun AgentProgress.continuing(attempt: Int, limit: Int): AgentProgress = stopped().copy(
+    phase = "continuing", detail = "$attempt of $limit", revision = revision + 1)
+
+/** A reply reached the output token limit and the app is asking the model to write the rest of it. */
+internal fun AgentProgress.extending(attempt: Int, limit: Int): AgentProgress =
+    copy(phase = "extending", detail = "$attempt of $limit", revision = revision + 1)
+
+/** The progress of a run that ended early: tools still marked as running are shown as stopped. */
+internal fun AgentProgress.stopped(): AgentProgress =
+    copy(tools = tools.map { if (it.status in runningToolStates) it.copy(status = "stopped") else it })
+
+/** Rebuilds what a stopped reply showed from its saved turn, for when the chat is opened again. */
+internal fun stoppedProgress(turn: InterruptedTurn, now: Long): AgentProgress {
+    val tools = turn.toolActivity.mapIndexed { index, tool -> LiveTool("saved-$index", tool.name, tool.status, tool.detail) }
+    val timeline = buildList<LiveBlock> {
+        if (turn.reasoningSummary.isNotBlank()) add(LiveBlock.Thinking(turn.reasoningSummary.takeLast(MAX_BLOCK_TEXT)))
+        tools.forEach { add(LiveBlock.ToolCall(it.id)) }
+        if (turn.reply.isNotBlank()) add(LiveBlock.Answer(turn.reply.takeLast(MAX_BLOCK_TEXT)))
+    }
+    val dropped = (timeline.size - MAX_BLOCKS).coerceAtLeast(0)
+    return AgentProgress(now, answer = turn.reply, summary = turn.reasoningSummary, tools = tools.takeLast(MAX_BLOCKS),
+        sources = turn.citations, usage = turn.usage, timeline = timeline.drop(dropped), timelineOffset = dropped).stopped()
+}
 
 private fun AgentProgress.withTimeline(next: List<LiveBlock>): AgentProgress {
     val dropped = (next.size - MAX_BLOCKS).coerceAtLeast(0)

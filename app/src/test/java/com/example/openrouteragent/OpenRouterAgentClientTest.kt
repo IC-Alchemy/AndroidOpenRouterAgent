@@ -28,8 +28,8 @@ class OpenRouterAgentClientTest {
             ]}
         """.trimIndent())
         val config = AgentConfig()
-        assertEquals("deepseek/deepseek-v4.1-flash", config.model)
-        assertNull(config.imageModel)
+        assertEquals(DEFAULT_MODEL, config.model)
+        assertEquals("", config.imageModel)
         val default = checkNotNull(selectModel(config, models, requireImage = true))
         assertEquals("$0.0498 input · $0.1992 output / 1M tokens", default.tokenPriceLabel)
         assertEquals(listOf("mock/text", DEFAULT_MODEL), models.recentFirst(listOf("mock/text")).map { it.id })
@@ -90,6 +90,8 @@ class OpenRouterAgentClientTest {
         assertEquals("GET", request.method)
         assertEquals("/api/v1/models/user", request.path)
         assertEquals("Bearer fake-key", request.getHeader("Authorization"))
+        assertEquals(OpenRouterAttribution.REFERER, request.getHeader("HTTP-Referer"))
+        assertEquals(OpenRouterAttribution.TITLE, request.getHeader("X-OpenRouter-Title"))
         assertEquals(2, models.size)
         assertEquals("mock/tools", selectModel(AgentConfig(model = "mock/plain"), models)?.id)
         val plain = AgentConfig(model = "mock/plain", enableShellSandbox = false,

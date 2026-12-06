@@ -6,8 +6,8 @@ import org.json.JSONObject
 
 internal data class ResourceChange(val config: AgentConfig, val result: JSONObject)
 
-internal val RESERVED_CUSTOM_TOOL_NAMES = setOf("shared", "task", "create_subagent", "create_custom_tool",
-    "create_skill", "enable_server_tool") + projectFileActions + githubActions
+internal val RESERVED_CUSTOM_TOOL_NAMES = setOf("shared", "task", "list_agent_resources", "create_subagent", "create_custom_tool",
+    "create_skill", "enable_server_tool", DECISION_TOOL_NAME) + projectFileActions + githubActions + builtinToolNames
 
 internal fun prepareResourceAction(config: AgentConfig, name: String, args: JSONObject): ResourceChange {
     val change = when (name) {
@@ -45,11 +45,20 @@ private fun prepareCustomTool(config: AgentConfig, args: JSONObject): ResourceCh
     }
     val tool = CustomAgentTool(name = name, description = args.requiredText("description", 1024),
         schema = args.optionalText("schema", 8192) ?: throw IllegalArgumentException("Enter an input schema."),
-        handler = args.requiredText("handler", 12), value = args.optionalText("value", 12_000).orEmpty())
+        handler = args.requiredText("handler", 12), value = args.optionalText("value", 12_000).orEmpty(),
+        version = CUSTOM_TOOL_VERSION, method = args.optString("method", "POST").uppercase(),
+        timeoutSeconds = args.optInt("timeoutSeconds", 15), budget = args.optInt("budget", 20_000),
+        saveFiles = args.optBoolean("saveFiles", false))
+    require(tool.handler in CUSTOM_TOOL_HANDLERS) { "Choose a tool handler: template, ask, or webhook." }
     require(tool.handler != "ask" || tool.value.isBlank()) { "The ask handler takes no value." }
-    tool.problem(strictSchema = true)?.let { throw IllegalArgumentException(it) }
+    tool.saveProblem(strictSchema = true)?.let { throw IllegalArgumentException(it) }
     val updated = config.copy(customTools = config.customTools + tool)
-    return ResourceChange(updated, resourceResult("custom_tool", name))
+    // The saved record goes back to the model, so it confirms what was stored rather than just a name.
+    return ResourceChange(updated, resourceResult("custom_tool", name).put("saved", JSONObject()
+        .put("name", tool.name).put("description", tool.description).put("schema", tool.schema)
+        .put("handler", tool.handler).put("value", tool.value).put("enabled", tool.enabled).put("version", tool.version)
+        .put("checks", org.json.JSONArray(tool.savedChecks())).put("takesEffect", "on the next message")
+        .apply { if (tool.handler == "webhook") put("method", tool.method).put("saveFiles", tool.saveFiles).put("params", org.json.JSONArray(webhookParams(tool.value))) }))
 }
 
 private fun prepareSkill(config: AgentConfig, args: JSONObject): ResourceChange {
@@ -63,7 +72,8 @@ private fun prepareSkill(config: AgentConfig, args: JSONObject): ResourceChange 
         body = args.requiredText("body", 36_000), pinned = pinned)
     skill.problem()?.let { throw IllegalArgumentException(it) }
     val updated = config.copy(savedSkills = config.savedSkills + skill)
-    return ResourceChange(updated, resourceResult("skill", name))
+    return ResourceChange(updated, resourceResult("skill", name).put("checks", org.json.JSONArray(skill.savedChecks()))
+        .put("takesEffect", "on the next message"))
 }
 
 private fun prepareServerTool(config: AgentConfig, args: JSONObject): ResourceChange {

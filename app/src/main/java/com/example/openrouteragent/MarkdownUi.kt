@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -20,8 +19,8 @@ import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -47,6 +46,14 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
+/** Opens a Markdown file from this chat's or project's folder when a reply links to it. Null where there is no file area. */
+internal val LocalOpenProjectFile = androidx.compose.runtime.staticCompositionLocalOf<((String) -> Unit)?> { null }
+
+/**
+ * What a block needs to draw itself. Immutable and kept in one instance per reply, so a block that did not change
+ * while a reply streams is skipped instead of re-laid out.
+ */
+@Immutable
 private class MarkdownScope(
     val style: TextStyle,
     val color: Color,
@@ -73,17 +80,45 @@ internal fun MarkdownText(
     val blocks = remember(markdown) { parseMarkdown(markdown) }
     val colors = MaterialTheme.colorScheme
     val uriHandler = LocalUriHandler.current
+    val openProjectFile = LocalOpenProjectFile.current
     val inline = remember(colors.primary, colors.onSurface) {
         MarkdownInlineStyle(link = colors.primary, codeBackground = colors.onSurface.copy(alpha = 0.10f))
     }
-    val scope = MarkdownScope(
-        style = style,
-        color = color.takeOrElse { style.color.takeOrElse { LocalContentColor.current } },
-        inline = inline,
-        keepSelection = keepSelectionOnReplacement,
-        openLink = { url -> runCatching { uriHandler.openUri(url) } },
-    )
+    // The opener is read through a state object the scope holds, so a new lambda does not make a new scope.
+    val opener = rememberUpdatedState<(String) -> Unit> { url ->
+        if (isProjectFileLink(url)) openProjectFile?.invoke(url) else runCatching { uriHandler.openUri(url) }
+    }
+    val contentColor = LocalContentColor.current
+    val scope = remember(style, color, inline, keepSelectionOnReplacement, contentColor) {
+        MarkdownScope(
+            style = style,
+            color = color.takeOrElse { style.color.takeOrElse { contentColor } },
+            inline = inline,
+            keepSelection = keepSelectionOnReplacement,
+            openLink = { url -> opener.value(url) },
+        )
+    }
     MarkdownBlocks(blocks, scope, modifier.fillMaxWidth())
+}
+
+/**
+ * An agent reply's text: laid out as Markdown when [renderMarkdown] is on, and the raw text the model sent when it is
+ * off. Both stay selectable and copyable, and both keep a selection while a streaming reply is replaced.
+ */
+@Composable
+internal fun ReplyText(
+    text: String,
+    renderMarkdown: Boolean = true,
+    modifier: Modifier = Modifier,
+    style: TextStyle = MaterialTheme.typography.bodyLarge,
+    color: Color = Color.Unspecified,
+    keepSelectionOnReplacement: Boolean = false,
+) {
+    if (renderMarkdown) {
+        MarkdownText(text, modifier, style, color, keepSelectionOnReplacement)
+    } else {
+        CopyableText(text, modifier, style, color, keepSelectionOnReplacement)
+    }
 }
 
 @Composable
@@ -148,10 +183,7 @@ private fun CodeBlock(block: MdBlock.Code, md: MarkdownScope) {
             Row(Modifier.fillMaxWidth().padding(start = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(block.language.ifBlank { "code" }, Modifier.weight(1f), style = MaterialTheme.typography.labelSmall,
                     fontFamily = FontFamily.Monospace, color = colors.onSurfaceVariant)
-                TextButton(onClick = { clipboard.copy(block.code) },
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp)) {
-                    Text("Copy code", style = MaterialTheme.typography.labelMedium)
-                }
+                SymbolAction("Copy code", StudioSymbols.Copy, onClick = { clipboard.copy(block.code) })
             }
             // Long lines scroll sideways instead of wrapping, so the code keeps its shape.
             Box(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())

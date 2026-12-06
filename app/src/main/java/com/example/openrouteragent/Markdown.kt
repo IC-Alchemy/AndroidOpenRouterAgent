@@ -1,5 +1,6 @@
 package com.example.openrouteragent
 
+import androidx.compose.runtime.Immutable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
@@ -13,7 +14,10 @@ import androidx.compose.ui.text.style.TextDecoration
  * A small Markdown reader for agent replies: GitHub-style blocks (headings, paragraphs, fenced code, quotes,
  * nested and task lists, tables, rules) and inline emphasis, code, strikethrough and links.
  * Line breaks inside a paragraph are kept, as chat replies use them for layout.
+ *
+ * Immutable so a streaming reply only re-renders the block that changed: the blocks before it compare equal.
  */
+@Immutable
 internal sealed interface MdBlock {
     data class Heading(val level: Int, val text: String) : MdBlock
     data class Paragraph(val text: String) : MdBlock
@@ -24,12 +28,74 @@ internal sealed interface MdBlock {
     data object Rule : MdBlock
 }
 
+@Immutable
 internal data class MdListItem(val blocks: List<MdBlock>, val checked: Boolean? = null)
 
 internal enum class MdAlign { Start, Center, End }
 
 internal fun parseMarkdown(source: String): List<MdBlock> =
-    parseBlocks(source.replace("\r\n", "\n").replace('\r', '\n').split('\n').map(::expandLeadingTabs))
+    parseBlocks(withFootnotes(source.replace("\r\n", "\n").replace('\r', '\n').split('\n').map(::expandLeadingTabs)))
+
+private val FOOTNOTE_DEF = Regex("""^ {0,3}\[\^([^\]\s]+)]:[ \t]*(.*)$""")
+private val FOOTNOTE_REF = Regex("""\[\^([^\]\s]+)]""")
+private val SUPERSCRIPT = "⁰¹²³⁴⁵⁶⁷⁸⁹"
+
+private fun superscript(number: Int) = number.toString().map { SUPERSCRIPT[it - '0'] }.joinToString("")
+
+/**
+ * Footnotes: a [^id] reference becomes a superscript number in order of first use, and the definitions
+ * (`[^id]: text`, with indented continuation lines) move to a numbered list after a rule at the end.
+ * Only ids that have a definition change, and fenced code is left alone.
+ */
+private class FenceTracker {
+    private var marker: String? = null
+
+    /** True when [line] is a fence line or sits inside fenced code. */
+    fun inCode(line: String): Boolean {
+        val match = FENCE.matchEntire(line)
+        val open = marker
+        if (open == null) {
+            if (match == null) return false
+            marker = match.groupValues[2]
+            return true
+        }
+        if (match != null && match.groupValues[2][0] == open[0] && match.groupValues[2].length >= open.length &&
+            match.groupValues[3].isEmpty()) marker = null
+        return true
+    }
+}
+
+private fun withFootnotes(lines: List<String>): List<String> {
+    val definitions = linkedMapOf<String, String>()
+    val body = mutableListOf<String>()
+    val fences = FenceTracker()
+    var current: String? = null
+    for (line in lines) {
+        if (fences.inCode(line)) { current = null; body += line; continue }
+        val def = FOOTNOTE_DEF.matchEntire(line)
+        val id = current
+        when {
+            def != null -> { current = def.groupValues[1]; definitions[def.groupValues[1]] = def.groupValues[2] }
+            id != null && line.startsWith("    ") && line.isNotBlank() ->
+                definitions[id] = definitions.getValue(id) + " " + line.trim()
+            else -> { current = null; body += line }
+        }
+    }
+    if (definitions.isEmpty()) return lines
+    val order = mutableListOf<String>()
+    val refFences = FenceTracker()
+    val converted = body.map { line ->
+        if (refFences.inCode(line)) line else FOOTNOTE_REF.replace(line) { match ->
+            val id = match.groupValues[1]
+            if (id !in definitions) match.value else {
+                if (id !in order) order += id
+                superscript(order.indexOf(id) + 1)
+            }
+        }
+    }
+    if (order.isEmpty()) return converted
+    return converted + listOf("", "---", "") + order.mapIndexed { index, id -> "${index + 1}. ${definitions.getValue(id)}" }
+}
 
 private fun expandLeadingTabs(line: String): String {
     if (!line.startsWith('\t') && !line.startsWith(" \t")) return line
@@ -261,6 +327,11 @@ internal data class MarkdownInlineStyle(val link: Color, val codeBackground: Col
 internal const val MARKDOWN_URL_TAG = "markdown-url"
 
 private val OPENABLE_URL = Regex("""^(?:https?://|mailto:|tel:)\S+$""", RegexOption.IGNORE_CASE)
+
+/** A link to a Markdown file in the chat's or project's folder, such as outputs/report.md. No scheme, no leading slash. */
+internal val PROJECT_FILE_LINK = Regex("""^(?![A-Za-z][A-Za-z0-9+.-]*:)[^\s<>"\\/][^\s<>"\\]{0,253}\.(?:md|markdown)$""", RegexOption.IGNORE_CASE)
+
+internal fun isProjectFileLink(url: String): Boolean = PROJECT_FILE_LINK.matches(url) && url.split('/').none { it.isEmpty() || it == ".." || it == "." }
 private val BARE_URL = Regex("""https?://[^\s<>"]+""", RegexOption.IGNORE_CASE)
 private val HTML_BREAK = Regex("""<br\s*/?>""", RegexOption.IGNORE_CASE)
 private const val PUNCTUATION = "!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~"
@@ -364,7 +435,7 @@ private class InlineWriter(private val out: AnnotatedString.Builder, private val
     }
 
     private fun writeLink(url: String, label: () -> Unit) {
-        val openable = OPENABLE_URL.matches(url)
+        val openable = OPENABLE_URL.matches(url) || isProjectFileLink(url)
         if (openable) out.pushStringAnnotation(MARKDOWN_URL_TAG, url)
         out.pushStyle(SpanStyle(color = style.link, textDecoration = if (openable) TextDecoration.Underline else null))
         label()

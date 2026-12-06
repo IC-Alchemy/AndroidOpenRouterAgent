@@ -98,4 +98,61 @@ class ProjectFileStoreTest {
         assertEquals("12345678-notes.md", payload.getJSONArray("attachmentNames").getString(0))
         assertTrue(payload.getBoolean("appActions"))
     }
+
+    @Test
+    fun duplicateMatchesReportTheirLinesAndLineEditsReplaceRanges() {
+        val store = ProjectFileStore(folder.root)
+        val area = ProjectFileArea("alpha", "chat-one")
+        store.writeText(area, "n.txt", "a\nsame\nb\nsame\nc\n", null)
+        val error = assertThrows(IllegalArgumentException::class.java) { store.editText(area, "n.txt", "same", "x") }
+        assertTrue(error.message.orEmpty(), "lines 2, 4" in error.message.orEmpty())
+        store.editLines(area, "n.txt", 4, 4, "SECOND", expected = "same")
+        assertEquals("a\nsame\nb\nSECOND\nc\n", store.preview(area, "n.txt").text)
+        store.editLines(area, "n.txt", 2, 3, "")
+        assertEquals("a\nSECOND\nc\n", store.preview(area, "n.txt").text)
+        store.editLines(area, "n.txt", 2, 1, "inserted\nlines")
+        assertEquals("a\ninserted\nlines\nSECOND\nc\n", store.preview(area, "n.txt").text)
+        assertThrows(IllegalArgumentException::class.java) { store.editLines(area, "n.txt", 1, 1, "x", expected = "stale") }
+        assertThrows(IllegalArgumentException::class.java) { store.editLines(area, "n.txt", 9, 9, "x") }
+        assertEquals("a\ninserted\nlines\nSECOND\nc\n", store.preview(area, "n.txt").text)
+    }
+
+    @Test
+    fun lineReadsReturnNumberedWindowsOfLargeFiles() {
+        val store = ProjectFileStore(folder.root)
+        val area = ProjectFileArea("alpha", "chat-one")
+        folder.root.resolve("projects/alpha").mkdirs()
+        folder.root.resolve("projects/alpha/big.txt").writeText((1..5000).joinToString("\n") { "line $it" })
+        val window = store.readLines(area, "big.txt", 4000, 3)
+        assertEquals(4000, window.startLine)
+        assertEquals(4002, window.endLine)
+        assertEquals(5000, window.totalLines)
+        assertEquals("  4000\tline 4000\n  4001\tline 4001\n  4002\tline 4002\n", window.text)
+        assertEquals(5000, store.readLines(area, "big.txt", 1, 2).totalLines)
+    }
+
+    @Test
+    fun archivePagesReconstructLongUnicodeResultAndRejectOverwrite() {
+        val store = ProjectFileStore(folder.root)
+        val area = ProjectFileArea("alpha", "chat-one")
+        val path = ".tool-output/read-" + "a".repeat(24) + "-" + "b".repeat(64) + ".txt"
+        val original = ("x".repeat(1999) + "\uD83D\uDE80").repeat(50) + "\nlast"
+        store.archiveToolOutput(area, path, original)
+        store.archiveToolOutput(area, path, original)
+        assertThrows(IllegalArgumentException::class.java) {
+            store.archiveToolOutput(area, path, "different")
+        }
+        var offset: Int? = 1
+        val restored = StringBuilder()
+        while (offset != null) {
+            val (page, next) = store.readToolArchive(area, path, offset, 2000)
+            restored.append(page)
+            assertTrue(next == null || next > offset)
+            offset = next
+        }
+        assertEquals(original, restored.toString())
+        assertThrows(IllegalArgumentException::class.java) {
+            store.readToolArchive(ProjectFileArea("beta", "chat-two"), path, 1, 2000)
+        }
+    }
 }

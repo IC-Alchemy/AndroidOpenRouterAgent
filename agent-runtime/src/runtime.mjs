@@ -1,14 +1,20 @@
 import { OpenRouter, deserializeConversationState, serializeConversationState,
   hasToolCall, maxCost, maxTokensUsed, serverTool, stepCountIs, tool } from '@openrouter/agent';
 import { HTTPClient } from '@openrouter/sdk/lib/http';
-import { customTool, sdkParameters, skillLoader } from './customization.mjs';
+import { agentResourcesTool } from './introspection.mjs';
+import { withRunStatus } from './run-status.mjs';
+import { customTool, sdkParameters, webhookTarget } from './customization.mjs';
+import { SKILL_TOOL_NAMES, createSkillTools } from './skills/index.ts';
 import { streamObserver } from './stream-events.mjs';
 import { miniAppTools } from './local-tools.mjs';
+import { builtinTools, reservedBuiltinNames } from './builtin-tools.mjs';
 import { discardUnfinishedSubagents, subagentConfig, subagentType } from './subagent.mjs';
 import { fileInstructions, projectFileTools } from './project-files.mjs';
 import { resourceActionNames, resourceActionTools } from './resource-actions.mjs';
 import { githubToolNames, githubTools } from './github-tools.mjs';
 import { createMCPTools } from '@openrouter/mcp';
+import { promptContent } from './media.mjs';
+import { runCheckpoint } from './checkpoint.mjs';
 import { z } from 'zod';
 
 const imageTool = 'openrouter:image_generation';
@@ -25,10 +31,10 @@ function configureImageTool(tool, model) {
 }
 
 function userMessage(options) {
-  const content = options.imageInputs?.length ? [
-    { type: 'input_text', text: options.prompt },
-    ...options.imageInputs.map(imageUrl => ({ type: 'input_image', detail: 'auto', imageUrl })),
-  ] : options.prompt;
+  const content = promptContent(options.prompt, [
+    ...(options.promptParts ?? []),
+    ...(options.imageInputs ?? []).map(imageUrl => ({ type: 'input_image', detail: 'auto', imageUrl })),
+  ]);
   return { type: 'message', role: 'user', content };
 }
 
@@ -40,8 +46,25 @@ function forModel(state, supportsImageInput) {
   return { ...state, messages };
 }
 
-export function buildTools(options, events, signal) {
+/** The image tool from the app's settings. Blank settings are left out so OpenRouter picks its defaults. */
+export function imageGenerationTool(settings) {
+  const extra = {};
+  if (settings.aspectRatio) extra.aspect_ratio = settings.aspectRatio;
+  if (settings.quality) extra.quality = settings.quality;
+  const parameters = {};
+  if (settings.model) parameters.model = settings.model;
+  if (Object.keys(extra).length) parameters.additionalProperties = extra;
+  return Object.keys(parameters).length
+    ? { type: 'openrouter:image_generation', parameters }
+    : { type: 'openrouter:image_generation' };
+}
+
+// The run meter for each tool list, kept off the array itself so the list stays a plain array.
+const meters = new WeakMap();
+
+export function buildTools(options, events, signal, meter = { started: Date.now(), cost: 0 }) {
   const tools = [];
+  meters.set(tools, meter);
   if (options.sdk?.toolChoice === 'none') return tools;
   if (options.shell) {
     const environment = options.containerId
@@ -57,6 +80,14 @@ export function buildTools(options, events, signal) {
   if (options.dateTime) tools.push(serverTool({ type: 'openrouter:datetime' }));
   if (options.webFetch) tools.push(serverTool({ type: 'openrouter:web_fetch' }));
   if (options.workspaceFiles && !options.projectFolder) tools.push(serverTool({ type: 'openrouter:files' }));
+  const disabled = new Set(options.disabledModels ?? []);
+  const modelDisabled = id => id && (disabled.has(id) || disabled.has(id.split(':')[0]));
+  const imageModel = options.imageModel || options.imageGeneration?.model;
+  const selectedImageModel = !modelDisabled(imageModel) && imageModel;
+  const extraImage = (options.extraTools ?? []).some(item => item?.type === imageTool);
+  if (options.imageGeneration && !extraImage && !modelDisabled(imageModel)) {
+    tools.push(serverTool(imageGenerationTool(options.imageGeneration)));
+  }
   if (options.deviceTools) {
     tools.push(tool({
       name: 'device_time_zone',
@@ -72,20 +103,24 @@ export function buildTools(options, events, signal) {
   if (options.miniApps && events?.local && options.modelDetails?.[options.model]?.tools !== false) {
     tools.push(...miniAppTools(events.local));
   }
+  if (options.modelDetails?.[options.model]?.tools !== false) tools.push(...builtinTools(options, events ?? {}));
   const seen = new Set(tools.map(t => t.config?.type));
-  const disabled = new Set(options.disabledModels ?? []);
-  const modelDisabled = id => id && (disabled.has(id) || disabled.has(id.split(':')[0]));
-  const imageModel = !modelDisabled(options.imageModel) && options.imageModel;
+  const configuredImageTool = item => {
+    const model = imageModel || item.parameters?.model;
+    if (modelDisabled(model)) return null;
+    if (model) return configureImageTool(item, model);
+    return options.imageGeneration ? item : null;
+  };
   const subagentNames = new Set();
   for (const extra of options.extraTools ?? []) {
-    const item = extra?.type === imageTool ? configureImageTool(extra, imageModel) : extra;
+    const item = extra?.type === imageTool ? configuredImageTool(extra) : extra;
     if (extra?.type === imageTool && !item) continue;
     if (item?.type === subagentType) {
       if (modelDisabled(item.parameters?.model)) continue;
       const config = subagentConfig(item, subagentNames);
       if (config.parameters?.tools) {
         config.parameters.tools = config.parameters.tools.map(tool =>
-          tool.type === imageTool ? configureImageTool(tool, imageModel) : tool).filter(Boolean);
+          tool.type === imageTool ? configuredImageTool(tool) : tool).filter(Boolean);
       }
       const id = config.parameters?.name ?? '';
       tools.push(serverTool(config, { id: 'server:openrouter:subagent:' + id }));
@@ -96,13 +131,18 @@ export function buildTools(options, events, signal) {
     seen.add(item.type);
     tools.push(serverTool(item));
   }
-  if (options.generateImage && imageModel && !seen.has(imageTool)) {
-    tools.push(serverTool(configureImageTool({ type: imageTool }, imageModel)));
+  if (options.generateImage && selectedImageModel && !seen.has(imageTool)) {
+    tools.push(serverTool(configureImageTool({ type: imageTool }, selectedImageModel)));
   }
-  const skill = skillLoader(options);
-  if (skill) tools.push(skill);
+  tools.push(...createSkillTools(options));
   for (const spec of options.customTools ?? []) {
-    if (!githubToolNames.includes(spec.name)) tools.push(customTool(spec, events, signal));
+    if (githubToolNames.includes(spec.name) || reservedBuiltinNames.includes(spec.name) || SKILL_TOOL_NAMES.includes(spec.name)) continue;
+    // One bad saved tool is left out with a warning; it never stops the run.
+    try {
+      tools.push(customTool(spec, events, signal));
+    } catch (error) {
+      console.warn(`Skipped custom tool ${spec?.name}: ${error?.message ?? error}`);
+    }
   }
   if (options.appActions && events.appAction && options.modelDetails?.[options.model]?.tools !== false) {
     const names = new Set(tools.map(item => item.function?.name));
@@ -112,8 +152,9 @@ export function buildTools(options, events, signal) {
       approval: events.approval && ((label, args, url) => events.approval(label, args, url, true)),
     }, signal)];
     tools.push(...local.filter(item => !names.has(item.function.name)));
+    if (!names.has('list_agent_resources')) tools.push(agentResourcesTool(options, tools));
   }
-  return tools;
+  return withRunStatus(tools, meter, options);
 }
 
 export function buildCall(options, tools, approval, signal, observe) {
@@ -130,7 +171,7 @@ export function buildCall(options, tools, approval, signal, observe) {
   if (options.sdk?.stopOnTool) stopWhen.push(hasToolCall(options.sdk.stopOnTool));
   const finalResponse = options.sdk?.finalResponse;
   const webhooks = new Map((options.customTools ?? []).filter(tool => tool.handler === 'webhook')
-    .map(tool => [tool.name, tool.value]));
+    .map(tool => [tool.name, tool]));
   const hasShell = tools.some(item => item.config?.type === 'openrouter:shell');
   const fileGuidance = fileInstructions(hasShell ? options.projectFolder : undefined,
     tools.some(item => item.function?.name === 'list_project_files'), hasShell ? options.attachmentNames : undefined);
@@ -144,10 +185,23 @@ export function buildCall(options, tools, approval, signal, observe) {
     : '';
   const imageGuidance = options.generateImage
     ? 'The user selected Generate image. Use the image generation tool to create the requested image.' : '';
-  const instructions = [options.instructions, fileGuidance, creationGuidance, githubGuidance, imageGuidance]
-    .filter(Boolean).join('\n\n');
+  const statusGuidance = options.maxSteps && options.sdk?.runFooter !== false && tools.some(item => typeof item.function?.execute === 'function')
+    ? 'Results from app tools end with a status such as [step 7/20 · $0.14/$0.50 · 3m12s]: steps used of the limit, spend of the budget, and elapsed time. Plan to finish before a limit is reached.'
+    : '';
+  const instructions = [options.instructions, fileGuidance, creationGuidance, githubGuidance, imageGuidance, statusGuidance].filter(Boolean).join('\n\n');
+  const parameters = sdkParameters({ ...options, instructions }, tools.length > 0);
+  const details = options.modelDetails?.[options.model];
+  // Models that can't read PDFs get them through OpenRouter's free PDF parser, unless plugins are set already.
+  if (!parameters.plugins && options.attachments?.some(item => item.kind === 'file') &&
+      !details?.input?.includes('file')) {
+    parameters.plugins = [{ id: 'file-parser', pdf: { engine: 'cloudflare-ai' } }];
+  }
+  // Image models answer with pictures only when asked for both modalities.
+  if (!parameters.modalities && details?.output?.includes('image')) {
+    parameters.modalities = details.output.includes('text') ? ['image', 'text'] : ['image'];
+  }
   return {
-    ...sdkParameters({ ...options, instructions }, tools.length > 0),
+    ...parameters,
     input: [...(options.state ? [] : options.history), userMessage(options)],
     tools,
     signal,
@@ -165,7 +219,14 @@ export function buildCall(options, tools, approval, signal, observe) {
       PreToolUse: [{ handler: async ({ toolName, toolInput }) => {
         if (signal.aborted) return { block: 'The run was cancelled.' };
         const isMcp = toolName.startsWith('remote_');
-        const endpoint = isMcp ? options.mcpUrl : webhooks.get(toolName);
+        let endpoint = isMcp ? options.mcpUrl : undefined;
+        const hook = webhooks.get(toolName);
+        if (hook) {
+          try { endpoint = webhookTarget(hook, toolInput); } catch (error) {
+            observe?.toolStarted(toolName, 'failed', error.message);
+            return { block: error.message };
+          }
+        }
         if (!endpoint) {
           observe?.toolStarted(toolName);
           return {};
@@ -180,6 +241,10 @@ export function buildCall(options, tools, approval, signal, observe) {
       } }],
       PostToolUseFailure: [{ handler: ({ toolName, error }) => {
         observe?.toolStarted(toolName, 'failed', error?.message ?? String(error ?? 'Tool failed.'));
+      } }],
+      PostModelCall: [{ handler: ({ usage }) => {
+        const meter = meters.get(tools);
+        if (meter && Number.isFinite(usage?.cost)) meter.cost += usage.cost;
       } }],
       DoomLoopDetected: [{ handler: ({ message }) => { observe?.phase('repetition', message); } }],
     },
@@ -208,7 +273,8 @@ function responseItem(item) {
 }
 
 export async function runAgent(options, events, signal, createClient = opts => new OpenRouter(opts)) {
-  const tools = buildTools(options, events, signal);
+  const meter = { started: Date.now(), cost: 0 };
+  const tools = buildTools(options, events, signal, meter);
   const observe = streamObserver(events);
   let mcp;
   let result;
@@ -237,16 +303,32 @@ export async function runAgent(options, events, signal, createClient = opts => n
     let savedState = loadedState;
     const state = {
       load: async () => savedState,
-      save: async value => { savedState = value; },
+      save: async value => { savedState = value; events.progressed?.(); },
     };
+    const items = new Map();
+    let itemNumber = 0;
+    // What a failed or stopped run had done, so the app can keep it and continue from there in a fresh request.
+    events.checkpoint?.(() => {
+      const start = [...previousMessages,
+        userMessage(options)];
+      const saved = savedState && savedState !== loadedState ? savedState.messages : undefined;
+      const { history, progressed } = runCheckpoint(start, saved, Array.from(items.values()));
+      return {
+        progressed,
+        history,
+        response: normalize({
+          status: 'incomplete',
+          model: options.model,
+          output: Array.from(items.values()),
+        }),
+      };
+    });
     observe.phase('requesting');
     result = client.callModel({
       ...buildCall({ ...options, history: previousMessages }, tools, events.approval, signal, observe),
       state,
     }, { signal, retries: { strategy: 'none' } });
     events.register?.(result);
-    const items = new Map();
-    let itemNumber = 0;
     // Let the live consumers own the SDK run. Read the completed response after they drain.
     await Promise.all([
       (async () => {
@@ -255,6 +337,7 @@ export async function runAgent(options, events, signal, createClient = opts => n
       (async () => {
         for await (const item of result.getItemsStream()) {
           items.set(item.id ?? (item.callId ? item.type + ':' + item.callId : ++itemNumber), item);
+          events.progressed?.();
           const name = eventLabel(item);
           if (name) events.activity?.(name);
         }
@@ -279,6 +362,7 @@ export async function runAgent(options, events, signal, createClient = opts => n
       ...finalState,
       messages: history.filter(item => item.type !== imageTool && item.type !== 'image_generation_call'),
     });
+    const totals = { ...usage, totalTokens: usage.totalTokens ?? usage.inputTokens + usage.outputTokens };
     return {
       response: normalize({
         status: response.status,
@@ -289,12 +373,12 @@ export async function runAgent(options, events, signal, createClient = opts => n
         outputText: response.outputText,
         output: Array.from(items.values(), responseItem),
         usage: {
-          inputTokens: usage.inputTokens,
-          outputTokens: usage.outputTokens,
-          totalTokens: usage.totalTokens ?? usage.inputTokens + usage.outputTokens,
-          cost: usage.cost,
-          cachedTokens: usage.cachedTokens,
-          reasoningTokens: usage.reasoningTokens,
+          inputTokens: totals.inputTokens,
+          outputTokens: totals.outputTokens,
+          totalTokens: totals.totalTokens,
+          cost: totals.cost,
+          cachedTokens: totals.cachedTokens,
+          reasoningTokens: totals.reasoningTokens,
         },
       }),
       history: conversation.messages,

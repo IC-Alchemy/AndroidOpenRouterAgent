@@ -1,0 +1,2 @@
+# Byte-exact SSE fixtures: answer.chat.sse uses CRLF line endings on purpose.
+*.sse -text

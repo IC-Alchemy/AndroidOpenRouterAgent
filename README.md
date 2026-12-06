@@ -1,230 +1,143 @@
-# OpenRouter Agent SDK for Android
+# OpenRouter Agent Studio for Android
 
-The app embeds OpenRouter’s official TypeScript Agent SDK in a bundled, isolated Android WebView. Agent requests go directly from the phone to OpenRouter. Kotlin handles Android UI, model discovery, credential storage, and sandbox file downloads.
+An Android app that runs OpenRouter's official TypeScript Agent SDK on the phone. The SDK lives in a bundled, isolated WebView, and requests go straight from the phone to the selected provider. Kotlin handles the UI, model discovery, key storage and file downloads.
 
-## Run the app
+## Get started
 
-1. Install the signed debug APK on Android 8.0 or later with a current Android System WebView. This build appears as OpenRouter Agent Studio and upgrades Studio 2.3 and imports its locally saved conversations. Enter your API key in Studio to connect it.
-2. Open **Settings** and tap **Sign in with OpenRouter**. Approve the key on the OpenRouter page, return to the app, and tap **Save**. You can also paste an [OpenRouter API key](https://openrouter.ai/settings/keys) instead. The app loads the key’s allowed text models from `GET /api/v1/models/user`. Tap **Models** to search or refresh the list. When tools are enabled, the picker shows models that advertise tool calling.
-3. Try “Use the sandbox to save the Python version to outputs/version.txt.” Follow the live response and tool activity. Open **Sandbox files** to preview and export the result.
+1. Install `app/APK/app-debug.apk` on Android 8.0 or later with a current Android System WebView. It upgrades Studio 2.3 in place and imports its saved chats.
+2. Open **Settings** and tap **Sign in with OpenRouter**, or paste an [API key](https://openrouter.ai/settings/keys). The model list comes from the models your key is allowed to use.
+3. Try: "Use the sandbox to save the Python version to outputs/version.txt." Then open **Sandbox files** to see the result.
 
-SQLite stores saved chats on the phone, including OpenRouter agent state and tool results for follow-up turns. Android Keystore protects provider keys and the optional MCP token. Shell commands run in OpenRouter’s hosted container. Shell egress is off by default, and changing the allowlist starts a fresh container. OpenRouter’s [container retention](https://openrouter.ai/docs/guides/features/containers) applies to sandbox files.
+## What it does
 
-## Sign in with OpenRouter
+- **Agent or chat mode** per conversation. Agent mode can use a hosted shell, web search, files, MCP, subagents and your own tools over several steps. Chat mode sends no tools, so replies start sooner and cost less.
+- **Runs keep going in the background**, with a notification for progress, approvals and replies.
+- **Mini apps:** ask for a small tool and the agent builds a single offline HTML file you can open, share or pin to the home screen.
+- **Files and projects:** per-project folders, the OpenRouter Files API, a hosted sandbox per project, and an optional GitHub repo the agent can read and commit to.
+- **Saved prompts** for Text, Image and Video: tap the bookmark under the message box to save what you typed under one of the three tabs, search them, and tap one to put it back in the box. Each can be edited, deleted (with Undo) or added to the end of the message. They stay on the phone.
+- **Photos, PDFs, audio and voice input**, plus image generation and OpenRouter's decision models.
+- **Conversation mode:** set a topic and two models take turns discussing it, each with its own beliefs and each with its own memory of the exchange. See the [user guide](docs/USER_GUIDE.md#conversation-mode).
+- **OpenAI models** with your own OpenAI key, billed by OpenAI. Each key only goes to its own host.
+- **Cloud swarm:** a team of agents works on one goal on the swarm service while the phone watches live. See [Cloud swarm](#cloud-swarm).
 
-**Sign in with OpenRouter** uses OpenRouter's [OAuth PKCE flow](https://openrouter.ai/docs/guides/overview/auth/oauth). The app opens the OpenRouter authorization page in your browser. After you approve, the browser returns to a one-time listener on `127.0.0.1`, which closes after one sign-in or 10 minutes. The app checks the random `state`, exchanges the code with its PKCE verifier, and fills in the new key. Tap **Return to the app** on the success page, then **Save**. The key is stored with Android Keystore like a pasted key. Manage or revoke it in your OpenRouter key settings.
+The [user guide](docs/USER_GUIDE.md) covers every feature, plus streaming, recovery and provider routing.
 
-## Background runs
+## Cloud swarm
 
-A run keeps going when you switch apps, lock the phone, or close the app from recents. While a run is active, a foreground service keeps the app from being frozen. The ongoing notification shows the current step and has a **Stop** button. When a tool needs approval, the notification offers **Allow once** and **Deny**. Questions from the agent open the app. When a run finishes while the app is not on screen, a notification shows the start of the reply. The app asks for notification permission when your first run starts.
+A swarm is several agents working together on one goal: a lead that hands out work, peers that message each other and share a task board, and optional hosted subagents and advisors. The agents run on the swarm service, not on the phone, so a run keeps going when the app is closed. The app starts runs, shows them live and lets you step in.
 
-A run still ends if Android stops the app, for example after a force stop or a restart. Its partial reply is not kept in that case. For a Google Play release, declare the `dataSync` foreground service type in Play Console.
+### Connect the app
 
-## Chat and agent mode
+1. In the app, open **Settings → Swarm**. Enter the dev secret, tap **Test connection**, then **Save swarm**.
+2. Open **Tools & apps → Cloud swarm** and tap **New swarm**.
 
-The switch above the message field picks how each chat works. **Agent** is the default: the model can use the tools you turned on in Settings, such as the hosted shell, web search, files, mini apps, MCP and custom tools, over several steps. **Chat** sends messages without tools. Replies start sooner and cost less, because tool definitions are not sent with every message, and models without tool calling work too. Reasoning and streaming work the same in both modes. The mode is saved with the chat, a new chat starts in the mode of the chat you were in, and you can switch at any time between messages.
+The app never follows redirects. The dev secret is encrypted with Android Keystore like your other keys.
 
-## Mini apps
+### Start a run
 
-Ask for a small app, for example “make a habit tracker with a streak counter”. The agent builds one HTML file and saves it with the `mini_app_save` tool. The app checks the file before saving it. It needs a title and a viewport tag, the app's own CSS and JavaScript must be inline, and it may not use frames, form actions or redirects. Problems go back to the model so it can fix them.
+Type what you want done, or pick a saved goal. Set the run settings (hiring during the run, budget in US dollars, turn limit, how long a question waits, the agent model and a backup model). Then tap **Plan and review team**:
 
-To use a library, the agent adds an empty `<script src>` or stylesheet `<link>` with a pinned version on `cdn.jsdelivr.net`, `cdnjs.cloudflare.com` or `unpkg.com`. When the app is saved, the phone downloads the file once, checks its `integrity` hash if one is given, and writes it into the HTML. The app stays one file: it works offline, keeps working when shared, and its code can't change after saving. Scripts from other hosts, single-file libraries over 3 MB and saved apps over 6 MB are refused. ES modules that import other files, and fonts or images that a stylesheet links to, don't load, so the agent picks a single-file build. When the agent reads an app back, each inlined library is shown as its short tag again, and the download is cached for the next save. While an app runs, a Content Security Policy blocks scripts, styles, fonts and frames from anywhere else, including script tags the app adds at runtime.
+1. The server rewrites your request as a clearer plan and proposes a team: agents it already has that fit, plus new agents it makes for this job.
+2. The app shows the plan and the team together, once. Edit the plan, add or remove agents, change an agent's role, instructions or model, or choose which agent leads.
+3. Tap **Approve and launch**. The run uses exactly what you approved. Nothing runs before that.
 
-Open **Configure → Mini apps** to open, update, delete or share an app, or add it to your home screen. Each app runs in its own isolated WebView with no access to the agent, your files, the camera, the microphone or your location. It keeps its own data in `localStorage` and can call public HTTPS APIs. To change an app, ask the agent; it reads the app and saves a new version under the same id, so the app's data stays. Apps shared with you, opened from a `.html` file, are saved without internet access and cannot be changed by the agent. Switch the tools off under **Settings → Mini apps**. They are skipped for models without tool calling.
+While the request is out the button reads **Planning…**, and it only does while the request is really in flight. If planning fails, the sheet says what failed and nothing is launched. A pending plan is kept until a run starts, so closing the sheet doesn't lose it; **Review plan** brings it back.
 
-## Voice
+**Build the team yourself** skips the plan: add agents from the server's library, or ask for a suggestion (**Suggest from library**), then **Launch swarm** starts exactly that team. It opens by itself when the server answers 404 or 405 to plan review, because that server can't review plans yet.
 
-Tap the microphone in the composer to dictate a message. Android's speech recognizer is used, preferring on-device recognition. Add the **Ask agent** tile from Quick Settings to open the app straight into voice input.
+### What makes a swarm different from chat
 
-## Chats and projects
+The lead is the entry point for the goal. Other local agents wake up when assigned work or messaged, keep their own conversation histories and can ask peers for replies. They can update shared tasks and publish artifacts to the blackboard. The lead can combine the results into one deliverable; this is not Conversation mode (two models taking turns), or a single chat with delegated subagents.
 
-Open **Chats** in the header. Use **New chat** to start another conversation, or **New project** to create a group. Select a project before starting a chat to file it there automatically. Use the menu beside a chat to rename it, move it to a project, or delete it. Removing a project moves its chats to **Unfiled**.
+Local peers can send messages, update tasks, write shared results and request human input. In OpenRouter-backed swarms, each local agent has a private offline shell for quick checks. If the server has a sandbox broker, assign a **VPS Build Verifier** for whole-project builds, tests and package installs in the shared workspace. Final command checks run through the server separately. Hosted subagents and advisors appear under their parent, and the swarm uses its own tool configuration.
 
-Chats are scoped to your OpenRouter credential. Reopening an OpenRouter chat restores its SDK conversation state, tool results, and hosted sandbox reference. The app imports the legacy OpenRouter conversation for the matching credential. Storage stays on the device.
+### Choose run settings
 
-### Work with files
+| Setting | What it controls |
+| --- | --- |
+| Hiring: Off | Keep the approved local team fixed. |
+| Hiring: Library only | Allow agents to recruit additional local specialists from the server library. |
+| Hiring: Invent | Allow library recruitment and newly defined local specialists. |
+| Budget | Total run spending limit in USD, checked by the server before each request. An in-flight request can take spending past it. Planning and team suggestions can incur separate charges before launch. |
+| Turns | Maximum model turns per local agent, not a single shared turn count. |
+| Wait | Minutes an important human question can hold its asker before proceeding with an assumption. |
+| Agent model | Default OpenRouter model for agents without an individual selection. Choose models that support tool calling. |
+| Backup model | Optional OpenRouter fallback for provider failures; clear it to disable. This is not a live model swap. |
 
-- **Project files** opens an editable, app-private folder shared by the project's chats. You can also open it from the selected project in **Chats**. Create folders and text files, preview them, or use Android’s document picker to import a copy or choose an export destination. Unfiled chats have their own **Chat files** folder. **Configure → Device files** can reopen folders retained after a project or chat is removed.
-- Ask a tool-capable OpenRouter model to list, read, create, or edit files in the current folder. For example, “Create `notes/plan.md` with a three-step plan,” then “Change the deadline in `notes/plan.md` to Friday.” The app writes the file and confirms the path. Agent mode sends file names and text read by its tools to OpenRouter during the run. Text editing supports complete UTF-8 files up to 64 KiB.
-- **Upload to OpenRouter** publishes a device file through the Files API. Uploaded project files appear under `projects/<project-id>/` with their relative folders preserved. **Workspace files** lists those files within the project. **Configure → All workspace files** opens the account's full list from a project. Open a workspace file to preview, export, copy, delete, or edit it as a new revision. OpenRouter makes server-generated files downloadable. The app retains a local copy of each upload made from this device. [OpenRouter Files API](https://openrouter.ai/docs/guides/features/files-api)
-- Use **Attach to chat** on a workspace file to give the hosted shell a writable copy on the next message. Up to 20 files may be attached per message. **Sandbox files** opens the hosted container. Each project has a separate sandbox shared by its chats. From a sandbox preview, use **Copy to device files** to edit a local copy, or **Save to Workspace** to keep it through the Files API. Ask in chat to edit the original sandbox file. [OpenRouter containers](https://openrouter.ai/docs/guides/features/containers)
+Save a useful goal with the star beside the launcher goal controls and reuse it through **Choose a goal**. Saved goals include the goal text, budget, turn limit, hiring mode and question wait; review model selections separately.
 
-**Workspace files tool** in Settings gives unfiled OpenRouter chats the hosted `openrouter:files` tool. OpenRouter scopes that tool to the entire workspace. Project chats use app file functions scoped to their project folder. [OpenRouter Files server tool](https://openrouter.ai/docs/guides/features/server-tools/files)
+### When to use a swarm
 
-### Work with a GitHub repository
+Use a swarm for work with distinct specialties and meaningful handoffs: research that informs a design, implementation planning that depends on technical constraints, or a report assembled from several sources. For one straightforward question, regular chat or agent mode usually costs less and is simpler.
 
-1. Open **Chats**, select a project, then open the project’s **Manage project → GitHub** menu. Enter the repository URL and a fine-grained GitHub token scoped to that repository. Grant **Contents: Read and write** for publishing and **Pull requests: Read and write** for opening PRs. Find the repository, then confirm the base branch.
-2. Turn on **Let the agent work with this repo** and start a message in Agent mode. Try “Find the settings screen and draft a change to its Help text.” The app lists paths first and downloads only the small text files requested by you or the agent. Text the agent reads is sent to OpenRouter.
-3. Ask the agent to publish, or use **Review and publish** in the GitHub panel. Review the files, diff, commit message, and destination branch. A confirmed publish creates one commit on the project’s work branch. Use a separate review to open a PR.
+Try this cooperative test goal:
 
-Drafts and cached files are available offline. Use **Refresh** to check for upstream changes and resolve overlapping drafts. GitHub availability, token permissions, and repository rules apply to commits and pull requests.
+> Design a four-voice synthesizer control system that updates an RP2350 audio hub from I2C control satellites. Assign a firmware specialist to verify bus timing, a DSP specialist to set latency constraints and a controls specialist to propose the message format. Have them exchange findings directly, reconcile conflicting assumptions, and update the shared task board. The lead should produce one integrated design, timing budget and validation checklist, with sources for external claims. Use hosted research tools where configured. Do not run a contest or produce unrelated reports.
 
-## Agent controls
+For a small smoke test, start with hiring Off, a low-cost tool-capable model, $0.50 and 12 turns per agent; larger goals may need more. Review the team before approving. Inspect the timeline for actual peer messages and task updates, then check that the final deliverable incorporates the handoffs rather than just listing separate opinions.
 
-- **Settings** controls hosted shell, search, date and time, web fetch, and the local device time-zone tool. The SDK dispatches local tools and feeds their results back to the model.
-- **Advanced agent settings** includes a step limit, an optional USD stop threshold, and temperature for models that advertise that parameter. The SDK and provider check the threshold between steps. A step in progress can take the total above the threshold.
-- The app supports one HTTPS remote MCP server with no authentication or a separate bearer token. The server must accept cross-origin requests from `https://agent-runtime.invalid`. The app shows the tool name, endpoint, and arguments before each call and offers **Allow once** or **Decline**. Tool discovery occurs on connection.
-- **Additional server tools** accepts an array of SDK configuration objects using camelCase fields. Supported types include `openrouter:web_fetch`, `openrouter:image_generation`, `openrouter:experimental__search_models`, `openrouter:advisor`, `openrouter:subagent`, and `openrouter:fusion`. For example, `[{"type":"openrouter:advisor","parameters":{"model":"<allowed-model-id>"}}]`. Existing subagent entries in this field also appear in the Subagents editor.
-- **Stop waiting** aborts the local agent run and restores the draft. A submitted hosted tool may continue on OpenRouter.
+### While it runs
 
-### Delegate work to subagents
+- **Topology** draws the agents and the messages between them. Tap an agent to see its live output and messages, answer its questions, message it, or pause, resume or stop it.
+- **Timeline** lists every event, and the scrubber replays the run up to any point.
+- **Analytics** shows cost and tokens per agent, who messaged whom, and the shared task board.
+- **Pause all**, **Resume** and **Emergency stop** act on the whole run.
 
-1. Open **Settings → OpenRouter Server Tools → Subagents → Add subagent**.
-2. Enter an optional name, worker model ID, and instructions. You can add several uniquely named workers and one unnamed default worker. If you leave the model blank, OpenRouter uses the main model.
-3. Tap **Apply**, then **Save** in Settings. In chat, try asking the main model to delegate a focused task, such as extracting action items from meeting notes and returning them as a checklist. The model decides when to delegate. **Activity** shows each worker's task, status, result or error, and any inherited function calls.
+### Questions, continuation and recovery
 
-Use **Advanced worker settings** to set `maxToolCalls` (1–25), `maxCompletionTokens`, `temperature` (0–2), or `reasoning` (`effort` and `maxTokens`). Add hosted tools in `tools`, for example `{"tools":[{"type":"openrouter:web_search"}],"maxToolCalls":3}`. Parameters nested inside those tool definitions use their own API field names.
+Agents can ask the owner questions. FYI questions do not block work; important questions wait up to the configured time before the asker proceeds with its stated assumption (other agents can continue, possibly more slowly); critical questions pause the swarm until resolved. Answer from the question banner or the agent inspector. Late answers to noncritical questions may be delivered as inbox messages.
 
-The experimental `inheritedFunctionNames` list gives the worker access to specific enabled Android function tools by name. For example, use `{"inheritedFunctionNames":["device_time_zone"]}` with the local time-zone tool enabled. Use `"inheritFunctions":true` to inherit all the functions available in the request. Inherited webhook and MCP calls still ask for approval in the app. OpenRouter resumes the worker after Android returns the tool result.
+Use **Back to live** after replaying the timeline to regain live controls. Pausing is cooperative and may let a request already in flight finish; stopping does not refund prior spending. If a finished or interrupted run offers **Continue**, it can resume under the same run ID with saved history and cumulative spend. Set a total budget above what has already been spent, adjust turns per agent or the backup model if needed, and optionally leave a note to the lead (required when all agents finished). Not every ended run is resumable.
 
-The worker sees the task description supplied by the main model. Worker usage is included in the run's reported totals and billed at the worker model's rates. Workspace tool permissions apply. [OpenRouter Subagent documentation](https://openrouter.ai/docs/guides/features/server-tools/subagent)
+If the connection drops, the app reconnects to the event stream from its last applied event. A missing stream does not mean the server has stopped. If a launch response is lost, inspect server runs before trying again; duplicate launches can cost money. If connection testing fails, check the HTTPS certificate, base URL, dev secret and server health. A 401 suggests a secret mismatch; 404/405 on plan review opens the by-hand team builder. For provider errors, check the OpenRouter key, credit, selected model and tool support. Use a spending-limited test key and verify the actual deployed server with the [device smoke test](docs/cloud-swarm-dev.md#verification).
 
-## Build and test
+### Budget-aware completion
 
-### Prerequisites
+With the updated swarm server, every agent receives live shared spend and remaining budget on every turn. At 50% they should cut optional scope; at 75% they consolidate and hiring stops; at 90% the server stops ordinary work and reserves one tool-free lead synthesis turn. The lead's last allowed turn is also reserved for delivery when work is unfinished. **Finish now** in the live swarm toolbar forces the same process immediately, instead of asking agents to negotiate another review. You can also send `/finish` to a local agent. The current paid request may finish first. Check the completion summary for unresolved or unverified work. If no affordable turn remains, the server saves the available work as a current-state delivery. The reserve is best effort, not a guaranteed price cap or wall-clock deadline; use a spending-limited key. Requires the updated server.
 
-- **JDK 17** or later (`java -version`)
-- **Android SDK Platform 35** and **Build-Tools 35.0.0**
-- *(Optional)* **Node.js 22+** — only required if you modify the bundled TypeScript Agent SDK runtime under `agent-runtime/` (the prebuilt `app/src/main/assets/agent/agent.js` bundle is checked into git).
+### How the app talks to the server
 
-### Configure the Android SDK path
+| Call | Purpose |
+| --- | --- |
+| `GET /health` | Connection test: status and number of active runs |
+| `POST /v1/swarms/proposals` | Improve the prompt and propose a team (plan review) |
+| `GET /v1/catalog` | The server's agent library, for building a team by hand |
+| `POST /v1/swarms/plan` | Suggest a team from the library (the by-hand path) |
+| `POST /v1/swarms` | Start a run with a goal, limits and agents |
+| `POST /v1/swarms/{id}/continue` | Continue an ended run, optionally with a higher budget or a note |
+| `GET /v1/swarms/{id}/snapshot` | Current state of a run |
+| `GET /v1/swarms/{id}/stream?afterEventId=N` | Live events (server-sent events), resumed from the last one the app applied |
+| `POST /v1/swarms/{id}/interject` | Messages, answers, pause, resume and stop for one agent or all |
+| `POST /v1/swarms/{id}/stop` | Stop the run |
 
-If you build from the terminal outside Android Studio, point Gradle to your Android SDK using **either** a `local.properties` file at the repository root or the `ANDROID_HOME` environment variable:
+The Android client sends `X-Swarm-Dev-Secret` on every swarm call, including its health check. Your OpenRouter key goes to your swarm server only for plan review, library team suggestions, launch and continuation. Planning can spend credit even without launching. The standalone development server is intended for one trusted owner, not a multi-tenant service; it holds the OpenRouter key in memory for active work, while run history, messages and artifacts are stored on the server. Use HTTPS, a trusted server, a private dev secret and a spending-limited key. The server, not the app, must enforce the budget and turn limit. If a launch gets no answer, check the server's runs before trying again, so you don't pay for the same run twice.
 
-- **macOS / Linux (`local.properties` or shell):**
-  ```sh
-  export ANDROID_HOME="$HOME/Library/Android/sdk"   # macOS default
-  # or on Linux: export ANDROID_HOME="$HOME/Android/Sdk"
-  ```
-- **Windows PowerShell:**
-  ```powershell
-  $env:ANDROID_HOME = "$env:LOCALAPPDATA\Android\Sdk"
-  ```
-  Or create `local.properties` in the project root:
-  ```properties
-  sdk.dir=C:\\Users\\<you>\\AppData\\Local\\Android\\Sdk
-  ```
+The plan review request and response are in [docs/swarm-plan-review.md](docs/swarm-plan-review.md). Event and control details are in [docs/cloud-swarm-dev.md](docs/cloud-swarm-dev.md).
 
-### Build the APK
+## Privacy
 
-Run the `assembleDebug` Gradle task to compile the app and package the signed debug APK (`com.icalchemy.openrouteragent.studio`):
+Chats are stored in SQLite on the phone. Provider keys and the optional MCP token are encrypted with Android Keystore. Shell commands run in OpenRouter's hosted container with network access off by default. OpenRouter's [container retention](https://openrouter.ai/docs/guides/features/containers) applies to sandbox files.
 
-- **macOS / Linux:**
-  ```sh
-  ./gradlew :app:assembleDebug
-  ```
-- **Windows PowerShell:**
-  ```powershell
-  .\gradlew.bat :app:assembleDebug
-  ```
+## Build
 
-Optional Gradle properties supported by `app/build.gradle.kts`:
-- `-PagentDebugKeystore=/path/to/debug.keystore` — sign the debug build with a specific debug keystore so upgrading an existing installation preserves local app data.
-
-**APK output locations:**
-- Gradle output: `app/build/outputs/apk/debug/app-debug.apk`
-- Checked-in prebuilt copy: `app/APK/app-debug.apk`
-
-To update the checked-in APK and install on a connected Android device via `adb`:
+Needs JDK 17+, Android SDK Platform 37.1 and Build-Tools 36.0.0. In Android Studio, open the repository root and sync with the checked-in Gradle wrapper. For terminal builds, point Gradle at the SDK with `ANDROID_HOME` or `sdk.dir` in `local.properties`.
 
 ```sh
-# Copy the newly built APK to app/APK/app-debug.apk
-cp app/build/outputs/apk/debug/app-debug.apk app/APK/app-debug.apk
-
-# Install or upgrade on a connected phone / emulator
+./gradlew :app:assembleDebug                      # app/build/outputs/apk/debug/app-debug.apk
+./gradlew :app:testDebugUnitTest :app:lintDebug   # tests and lint
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
-On Windows PowerShell:
+On Windows, `.\gradlew.bat :app:assembleDebug` or `.\scripts\build.ps1`. Pass `-PagentDebugKeystore=/path/to/debug.keystore` to keep app data across upgrades.
 
-```powershell
-Copy-Item app\build\outputs\apk\debug\app-debug.apk app\APK\app-debug.apk -Force
-adb install -r app\build\outputs\apk\debug\app-debug.apk
-```
-
-### Receive moderation reports in n8n
-
-1. On your VPS, add an n8n **Webhook** trigger with HTTP method **POST**, path `moderation-reports`, and **Authentication** set to **None**. Use HTTPS and rate-limit this public route at your reverse proxy. Keep the n8n editor and report storage private.
-2. Save `{{ $json.body.prompt }}`, `{{ $json.body.response }}`, and `{{ $json.body.reason }}` to your private review queue. Set the webhook to **Using 'Respond to Webhook' Node**. After the write succeeds, have that node respond with **No Data** and HTTP `204`. Let a failed write fail the workflow or return a non-`2xx` status. The app treats any `2xx` response as successful.
-3. Publish the workflow and copy its **Production URL** into `gradle.properties`. Replace the example below with your full webhook URL, including the `/webhook/` path.
-
-   ```properties
-   moderationReportUrl=https://n8n.example.com/webhook/moderation-reports
-   ```
-
-4. Rebuild the app and send a report from **Report response** on an AI reply. Check that the report reached your queue. You can also set or override the URL for a build with `-PmoderationReportUrl=https://n8n.example.com/webhook/moderation-reports`. A blank URL leaves reporting unconfigured.
-
-[n8n Webhook node documentation](https://docs.n8n.io/integrations/builtin/core-nodes/n8n-nodes-base.webhook/)
-
-### Run unit tests and lint
+The prebuilt SDK bundle `app/src/main/assets/agent/agent.js` is checked in. To rebuild it you need Node.js 22+:
 
 ```sh
-./gradlew :app:testDebugUnitTest :app:lintDebug
+cd agent-runtime && npm ci && npm run build && npm test
 ```
 
-The JVM/Robolectric test suite covers the Precision Studio Compose UI, account-filtered model discovery, streamed text, hosted shell and file handling, local tool execution, mini-app bundling and WebView isolation, on-device content moderation, MCP approval and denial, and tool history across turns. Live verification requires an OpenRouter API key.
+To receive **Report response** submissions, set `moderationReportUrl` in your Gradle user properties to a webhook. The guide has an [n8n setup](docs/USER_GUIDE.md#receive-moderation-reports-in-n8n).
 
-### Rebuild the bundled Agent SDK runtime (optional)
+## Limits
 
-Use the latest signed Studio APK as the baseline for runtime changes. Compare its bundled `assets/agent/agent.js` with the source package and run the bundled SDK bridge smoke test before revising the runtime. To rebuild `app/src/main/assets/agent/agent.js` or run its tests, use Node.js 22 or later:
-
-```sh
-cd agent-runtime
-npm ci
-npm run build
-npm test
-```
-
-API references [Agent SDK](https://openrouter.ai/docs/agent-sdk/call-model/overview) · [Account-filtered models](https://openrouter.ai/docs/api/api-reference/models/list-models-filtered-by-user-provider-preferences-privacy-settings-and-guardrails) · [Remote MCP tools](https://openrouter.ai/docs/agent-sdk/call-model/mcp-tools) · [Hosted shell](https://openrouter.ai/docs/guides/features/server-tools/shell)
-
-## Streaming and recovery
-
-The SDK reads the OpenRouter Responses stream through a native Android HTTP connection. The live status distinguishes connecting, waiting for the model, reasoning, tool execution, and streaming a reply, and counts output tokens and tokens per second as they arrive. Before the provider reports usage, the count is an estimate marked with `~`.
-
-The reply streams as a timeline in the order the model works. **Thinking** blocks show the model's reasoning as it streams. This is the raw reasoning text when the provider sends it, otherwise the reasoning summary. A thinking block collapses once the model moves on. Tap it to read the whole thing. Each tool call gets a row with a spinner while it runs. Its input streams into the row while the model writes the arguments, and the result replaces the input when the tool finishes. Tap a row to see everything. **Activity** also lists tool status and results, citations, sandbox files, and reported token and cost totals. Available events depend on the selected model and tools.
-
-Turn reasoning on or off with **Show reasoning** in the settings menu, or with **Hide** and **Show reasoning** on a live thinking block. The switch takes effect at once, including during a run, and also applies to saved replies. Hidden reasoning still shows a *Thinking…* line so you can see the model working. While reasoning is shown, the app asks reasoning models for an `auto` reasoning summary, because some models (OpenAI's) stream nothing without one. That request can make some models reason where they would not by default, which uses more tokens. Choose a summary level under **SDK settings → Request reasoning summaries**, or set **Reasoning effort** to `off` to stop reasoning altogether. Models that reason privately show *Thinking privately* and a reasoning token count. Reasoning is saved with each reply, up to 48,000 characters, so turning it back on shows it for past replies. Fusion runs show one row per panel model, with that panel's streamed answer. OpenAI-compatible providers that stream `reasoning_content` or `reasoning` deltas are shown the same way.
-
-The stream connects within 10 seconds and fails after 90 seconds without any bytes. SSE keepalive comments count as activity. Change the idle limit (30–600 s) under **SDK settings → Stream idle timeout**. Connection failures and HTTP 408, 429 and 5xx responses that arrive before the stream starts are retried up to three times with exponential backoff and jitter. Retry-After is honoured up to 60 seconds. A stream that drops midway is not retried, because hosted tools may already have run. Errors include the request, model, HTTP status, OpenRouter request ID, bytes received and the last SSE event. The same line is logged under the `AgentHttp` logcat tag. The API key is never logged. Requests that ask OpenRouter itself to download or generate video are rejected before any network call. OpenRouter routes LLM requests, so name a video provider or a direct URL for that step.
-
-The transcript follows the newest answer until you scroll back. Tap **Latest** to resume following. If you stop a run or the provider disconnects, the app keeps the partial reply in view. You can retry normally or retry with tools disabled for that request. Tool settings remain available for your next run.
-
-Touch and hold to select text in chat messages, tool output, file previews, or the message you’re composing. Adjust the Android selection handles and the selected text copies automatically. Use **Copy reply** to copy the entire response at once.
-
-## Customize your agent
-
-Open the **Configure** gear. **Custom tools** registers validated SDK functions with a JSON object schema. Supported handlers are templates, questions answered in the app, and HTTPS JSON webhooks. Webhooks ask for approval before a request and publish a live progress event. They need a CORS-enabled endpoint. Tool results become part of the agent conversation.
-
-**Skills & app guide** saves text instructions with a name and description. Import or export the Markdown `SKILL.md` form. The import uses the name, description, and Markdown body, and opens the skill disabled for review. A tool-capable model sees enabled skills by name and description and can load their full text on demand. Pin a skill to include its instructions on each run. The built-in app guide is readable offline.
-
-You can also ask in chat to create a subagent, custom tool, or skill, or to enable a supported OpenRouter server tool. For example, “Create a subagent named Editor to review Markdown for clarity.” Review the proposed settings and tap **Save change**. The app validates and saves the resource to the same settings used by the configuration screens. It becomes available on the next message. Custom tools can use templates, ask for an answer, or POST to a fixed HTTPS webhook that requires approval when called.
-
-**SDK settings** separates generation, routing, follow-up behavior, advanced fields, and display.
-
-### Provider routing
-
-**SDK settings → Routing** controls which provider serves each OpenRouter request. Each option shows a short description when you select it. [OpenRouter provider routing](https://openrouter.ai/docs/guides/routing/provider-selection)
-
-- **Auto** is OpenRouter's default routing. It balances price, speed, latency and reliability, and keeps a chat on one provider while its prompt cache is warm. When tools are sent, Auto Exacto also moves providers with better tool-calling results to the front.
-- **Floor**, **Nitro** and **Exacto** add the `:floor`, `:nitro` or `:exacto` routing variant to every model ID the app sends, including fallback and follow-up models.
-  - **Floor:** cheapest first, and flex-tier endpoints may be used. It turns off Auto Exacto.
-  - **Nitro:** fastest first, and priority-tier endpoints may be used at their higher rate.
-  - **Exacto:** tool-calling quality first.
-- **Price**, **Throughput** and **Latency** only sort the providers. With fallback models, **Sort across fallback models** can sort all of their endpoints together.
-- **Performance preferences** (minimum throughput and maximum latency) move slower providers to the back without removing them.
-- **Filters** remove providers, so a request fails if no provider is left. They cover:
-  - maximum input and output prices per million tokens
-  - allowed quantizations
-  - data collection
-  - zero data retention
-  - distillable models only
-  - required parameters
-
-## OpenRouter Agent SDK coverage
-
-OpenRouter chat runs start with `callModel` from the bundled official Agent SDK. The app uses its full-response and item streams together for live text, reasoning summaries, tool activity, sources, usage, and available sandbox files. Each chat commits the SDK's versioned conversation state and visible transcript together. New requests are appended by the SDK when a chat is reopened. A cancelled or failed turn keeps its partial reply for review and retry.
-
-Advanced settings include SDK repetition detection, final-turn behavior, tool deadlines and concurrency, and stopping after a named function tool. Follow-up profiles use the SDK's dynamic model, instruction, and generation callbacks. Enabled skills can be discovered or pinned, and MCP and webhook calls request approval inside the app.
-
-The Android app handles approvals during a run, including from the background notification. It does not currently resume a run after the process dies. SDK telemetry and previews of images from OpenRouter server tools are unavailable. Server tool availability depends on the selected model and OpenRouter workspace.
-
+A phone-side chat run ends if Android kills the app; cloud swarm runs execute on the server and are not cancelled just because the phone disconnects. SDK telemetry isn't available. Images that OpenRouter returns only as links stay as links. For a Play Store release, declare the `dataSync` foreground service type.

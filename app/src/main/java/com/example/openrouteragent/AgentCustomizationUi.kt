@@ -57,6 +57,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -95,7 +96,6 @@ private fun normalizeCustomizationTab(tab: String): String = when (tab) {
 @Composable
 internal fun CustomizationSheet(
     config: AgentConfig,
-    guide: SavedAgentSkill?,
     initialTab: String,
     availableModels: List<CatalogModel>,
     selectedModel: CatalogModel?,
@@ -116,8 +116,12 @@ internal fun CustomizationSheet(
     var oldSkillName by remember { mutableStateOf<String?>(null) }
     var subagent by remember { mutableStateOf<SubagentDraft?>(null) }
     var showSubagentAdvanced by rememberSaveable { mutableStateOf(false) }
-    var readGuide by rememberSaveable { mutableStateOf(false) }
     var searchingSkills by rememberSaveable { mutableStateOf(false) }
+    var importingApi by remember { mutableStateOf(false) }
+    var apiText by remember { mutableStateOf("") }
+    var apiPreview by remember { mutableStateOf<OpenApiImportResult?>(null) }
+    var apiPicked by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var undoImport by remember { mutableStateOf<Set<String>>(emptySet()) }
 
     var skillQuery by rememberSaveable { mutableStateOf("") }
     var skillResults by remember { mutableStateOf<List<RemoteSkillSummary>>(emptyList()) }
@@ -194,8 +198,11 @@ internal fun CustomizationSheet(
         oldSkillName = null
         subagent = null
         showSubagentAdvanced = false
-        readGuide = false
         searchingSkills = false
+        importingApi = false
+        apiText = ""
+        apiPreview = null
+        apiPicked = emptySet()
         skillSearchError = null
         message = null
         error = null
@@ -261,7 +268,7 @@ internal fun CustomizationSheet(
     ) {
         Column(Modifier.fillMaxWidth().fillMaxHeight(.92f).imePadding().padding(horizontal = 20.dp)) {
             val editing = tool != null || skill != null || subagent != null
-            val inSubScreen = editing || readGuide || searchingSkills
+            val inSubScreen = editing || searchingSkills || importingApi
 
             Row(
                 Modifier.fillMaxWidth(),
@@ -271,8 +278,8 @@ internal fun CustomizationSheet(
                 Column(Modifier.weight(1f).padding(end = 8.dp)) {
                     Text(
                         text = when {
-                            readGuide -> "App guide"
                             searchingSkills -> "Search skills.sh"
+                            importingApi -> "Import from OpenAPI"
                             tool != null -> if (config.customTools.any { it.id == tool?.id }) "Edit tool" else "New tool"
                             skill != null -> if (oldSkillName != null) "Edit skill" else "New skill"
                             subagent != null -> if (subagent?.index != null) "Edit subagent" else "New subagent"
@@ -284,7 +291,11 @@ internal fun CustomizationSheet(
                     )
                     if (!inSubScreen) {
                         Text(
-                            text = if (canUseModel) "AI actions use ${selectedModel!!.name}" else "Select a model to enable AI actions",
+                            text = when {
+                                canUseModel -> "AI actions use ${selectedModel!!.name}"
+                                selectedModel != null -> "Add the selected model's API key in Settings to enable AI actions"
+                                else -> "Select a model to enable AI actions"
+                            },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
@@ -335,11 +346,74 @@ internal fun CustomizationSheet(
                 val currentSkill = skill
                 val currentSubagent = subagent
                 when {
-                    readGuide -> guide?.let { entry ->
-                        OutlinedSection {
-                            CopyableText(entry.body, style = MaterialTheme.typography.bodyMedium)
+                    importingApi -> {
+                        OutlinedSection(title = "OpenAPI document (JSON)") {
+                            Text(
+                                "Paste an OpenAPI 3 JSON document. Each read-only GET operation becomes one tool, fixed to the " +
+                                    "host named in the document. Nothing is sent anywhere, and nothing is turned on until you choose.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            CopyableOutlinedTextField(
+                                value = apiText,
+                                onValueChange = { apiText = it; apiPreview = null; error = null },
+                                label = { Text("OpenAPI JSON") },
+                                minLines = 4, maxLines = 10,
+                                enabled = !busy,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            Button(
+                                enabled = !busy && apiText.isNotBlank(),
+                                onClick = {
+                                    try {
+                                        val result = parseOpenApi(apiText, config.customTools.map { it.name }.toSet())
+                                        apiPreview = result
+                                        apiPicked = emptySet()
+                                        error = if (result.candidates.isEmpty()) "No usable operations found." else null
+                                    } catch (e: IllegalArgumentException) {
+                                        apiPreview = null
+                                        error = e.message ?: "This document could not be read."
+                                    }
+                                },
+                            ) { Text("Preview") }
                         }
-                        OutlinedButton(onClick = { export(entry) }) { Text("Export guide") }
+                        apiPreview?.let { result ->
+                            OutlinedSection(title = "Tools from ${result.host}") {
+                                result.candidates.forEach { candidate ->
+                                    ToggleLine("${candidate.tool.name}  ·  ${candidate.operation}", candidate.tool.name in apiPicked) { on ->
+                                        apiPicked = if (on) apiPicked + candidate.tool.name else apiPicked - candidate.tool.name
+                                    }
+                                    Text(
+                                        webhookPreview(candidate.tool),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                if (result.skipped.isNotEmpty()) {
+                                    Text(
+                                        "Skipped ${result.skipped.size}: " + result.skipped.take(8).joinToString("; ") +
+                                            if (result.skipped.size > 8) "; …" else "",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                val room = 32 - config.customTools.size
+                                Button(
+                                    enabled = !busy && apiPicked.isNotEmpty() && apiPicked.size <= room,
+                                    onClick = {
+                                        val added = result.candidates.filter { it.tool.name in apiPicked }
+                                            .map { it.tool.copy(enabled = true) }
+                                        undoImport = added.map { it.id }.toSet()
+                                        commit(config.copy(customTools = config.customTools + added),
+                                            "Imported ${added.size} tool(s) from ${result.host}. Each call still asks for approval.")
+                                    },
+                                ) { Text("Import ${apiPicked.size} selected") }
+                                if (apiPicked.size > room) {
+                                    Text("You can save up to 32 tools; there is room for $room more.",
+                                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                                }
+                            }
+                        }
                     }
 
                     searchingSkills -> {
@@ -433,6 +507,9 @@ internal fun CustomizationSheet(
                             { tool = currentTool.copy(description = it); error = null },
                             2,
                         )
+                        capabilityHint(currentTool)?.let {
+                            Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
                         ChoiceStrip(
                             listOf("template" to "Template", "ask" to "Ask me", "webhook" to "Webhook"),
                             currentTool.handler,
@@ -445,12 +522,64 @@ internal fun CustomizationSheet(
                             "Use an object schema with properties and optional required keys.",
                         )
                         when (currentTool.handler) {
-                            "webhook" -> EditField(
-                                "HTTPS endpoint",
-                                currentTool.value,
-                                { tool = currentTool.copy(value = it); error = null },
-                                hint = "The agent asks before sending arguments here. The endpoint must allow the app’s WebView origin.",
-                            )
+                            "webhook" -> {
+                                EditField(
+                                    "HTTPS endpoint",
+                                    currentTool.value,
+                                    { tool = currentTool.copy(value = it); error = null },
+                                    hint = "The agent asks before sending anything here. Write {name} where a value goes, " +
+                                        "for example https://api.crossref.org/works/{doi+}.",
+                                )
+                                val missing = webhookParams(currentTool.value).filter {
+                                    !currentTool.schema.contains("\"$it\"")
+                                }
+                                if (missing.isNotEmpty()) {
+                                    Text(
+                                        "The schema has no field for ${missing.joinToString { "{$it}" }}.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                    TextButton(onClick = {
+                                        tool = currentTool.copy(schema = withWebhookParams(currentTool.schema, currentTool.value))
+                                        error = null
+                                    }) { Text("Add to schema") }
+                                }
+                                // Tucked away: most tools never need these.
+                                var showAdvanced by remember(currentTool.id) { mutableStateOf(false) }
+                                TextButton(onClick = { showAdvanced = !showAdvanced }) {
+                                    Text(if (showAdvanced) "Hide request options" else "Request options")
+                                }
+                                if (showAdvanced) {
+                                    ChoiceStrip(listOf("POST" to "POST", "GET" to "GET"), currentTool.method) {
+                                        tool = currentTool.copy(method = it); error = null
+                                    }
+                                    Text(
+                                        if (currentTool.method == "GET") "GET sends no body. Values go in the URL."
+                                        else "POST sends the fields not used in the URL as JSON.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                    EditField(
+                                        "Timeout (seconds, 1–60)",
+                                        currentTool.timeoutSeconds.takeIf { it > 0 }?.toString().orEmpty(),
+                                        { v -> tool = currentTool.copy(timeoutSeconds = v.filter(Char::isDigit).take(2).toIntOrNull() ?: 0); error = null },
+                                    )
+                                    EditField(
+                                        "Reply size (characters, 1,000–100,000)",
+                                        currentTool.budget.takeIf { it > 0 }?.toString().orEmpty(),
+                                        { v -> tool = currentTool.copy(budget = v.filter(Char::isDigit).take(6).toIntOrNull() ?: 0); error = null },
+                                        hint = "Longer replies are shortened and the agent is told how to ask for less.",
+                                    )
+                                    ToggleLine("Save files and long replies to the workspace", currentTool.saveFiles) {
+                                        tool = currentTool.copy(saveFiles = it)
+                                    }
+                                    Text(
+                                        "Dry run\n${webhookDryRun(currentTool)}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
                             "template" -> EditField(
                                 "Response template",
                                 currentTool.value,
@@ -525,20 +654,54 @@ internal fun CustomizationSheet(
                             showModelHint = !canUseModel,
                             onCreateWithAi = { openCreateModal(CustomizationKind.TOOL) },
                             onCreateManual = { tool = CustomAgentTool(); error = null; message = null },
+                            extraActions = {
+                                OutlinedButton(
+                                    enabled = !busy,
+                                    onClick = { importingApi = true; error = null; message = null },
+                                ) { Text("Import OpenAPI") }
+                            },
                         )
+                        if (undoImport.any { id -> config.customTools.any { it.id == id } }) {
+                            TextButton(enabled = !busy, onClick = {
+                                val ids = undoImport
+                                undoImport = emptySet()
+                                commit(config.copy(customTools = config.customTools.filterNot { it.id in ids }), "Import undone.")
+                            }) { Text("Undo last import") }
+                        }
                         if (config.customTools.isEmpty()) {
                             EmptyCustomizationCard(
                                 title = "No custom tools yet",
                                 description = "Create a template, ask-me prompt, or HTTPS webhook manually or with the selected model.",
                             )
                         } else {
-                            config.customTools.forEach { item ->
+                            config.customTools.forEachIndexed { index, item ->
+                                // A later tool with the same name as a working one is the one runs skip.
+                                val broken = item.enabled && (item.problem() != null || config.customTools.take(index)
+                                    .any { it.enabled && it.problem() == null && it.name == item.name })
+                                val reason = item.problem() ?: "Another tool already uses this name."
                                 CustomizationItemCard(
                                     title = item.name,
                                     description = item.description,
-                                    statusLabel = if (item.enabled) "Enabled" else "Disabled",
-                                    statusTone = if (item.enabled) BadgeTone.SECONDARY else BadgeTone.MUTED,
-                                    metadata = "Handler: ${toolHandlerLabel(item.handler)}",
+                                    statusLabel = when {
+                                        broken -> "Needs fixing"
+                                        item.enabled -> "On"
+                                        else -> "Off"
+                                    },
+                                    statusTone = if (item.enabled && !broken) BadgeTone.SECONDARY else BadgeTone.MUTED,
+                                    metadata = when {
+                                        broken -> "Skipped in runs: $reason"
+                                        item.enabled -> "Handler: ${toolHandlerLabel(item.handler)}"
+                                        else -> "Off · not sent to the model"
+                                    },
+                                    isOn = item.enabled,
+                                    onToggle = { on ->
+                                        commit(
+                                            config.copy(customTools = config.customTools.map {
+                                                if (it.id == item.id) it.copy(enabled = on) else it
+                                            }),
+                                            if (on) "Turned on “${item.name}”." else "Turned off “${item.name}”.",
+                                        )
+                                    },
                                     improveLabel = "Improve Tool",
                                     improveEnabled = canUseModel,
                                     enabled = !busy,
@@ -581,33 +744,6 @@ internal fun CustomizationSheet(
                                 }
                             },
                         )
-                        guide?.let {
-                            OutlinedSection(
-                                modifier = Modifier.clickable(enabled = !busy, role = Role.Button) { readGuide = true },
-                            ) {
-                                Row(
-                                    Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                ) {
-                                    Text(
-                                        "App guide",
-                                        style = MaterialTheme.typography.titleMedium,
-                                        fontWeight = FontWeight.SemiBold,
-                                        modifier = Modifier.weight(1f),
-                                    )
-                                    StatusBadge("Built in", BadgeTone.MUTED)
-                                }
-                                Text(
-                                    "Setup, controls, and customization reference",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                                OutlinedButton(onClick = { readGuide = true }, enabled = !busy) {
-                                    Text("View guide")
-                                }
-                            }
-                        }
                         if (config.savedSkills.isEmpty()) {
                             EmptyCustomizationCard(
                                 title = "No saved skills yet",
@@ -636,6 +772,15 @@ internal fun CustomizationSheet(
                                     statusLabel = statusLabel,
                                     statusTone = tone,
                                     metadata = detail,
+                                    isOn = item.enabled,
+                                    onToggle = { on ->
+                                        commit(
+                                            config.copy(savedSkills = config.savedSkills.map {
+                                                if (it.name == item.name) it.copy(enabled = on, pinned = it.pinned && on) else it
+                                            }),
+                                            if (on) "Turned on “${item.name}”." else "Turned off “${item.name}”.",
+                                        )
+                                    },
                                     improveLabel = "Improve Skill",
                                     improveEnabled = canUseModel,
                                     enabled = !busy,
@@ -738,9 +883,10 @@ internal fun CustomizationSheet(
                                     name = draft.name.trim(),
                                     description = draft.description.trim(),
                                     value = if (draft.handler == "webhook") draft.value.trim() else draft.value,
+                                    version = CUSTOM_TOOL_VERSION,
                                 )
                                 val tools = config.customTools.filterNot { it.id == draft.id }
-                                error = revised.problem()
+                                error = revised.saveProblem()
                                     ?: if (tools.any { it.name == revised.name }) "That tool name is already in use." else null
                                 if (error == null) {
                                     val nextTools = if (config.customTools.any { it.id == revised.id }) {
@@ -939,6 +1085,9 @@ private fun CustomizationItemCard(
     enabled: Boolean,
     onEdit: () -> Unit,
     onImprove: () -> Unit,
+    /** Whether the item is switched on. With [onToggle], the card shows a switch that turns it on or off in place. */
+    isOn: Boolean = true,
+    onToggle: ((Boolean) -> Unit)? = null,
 ) {
     OutlinedSection(
         modifier = Modifier.clickable(enabled = enabled, role = Role.Button, onClick = onEdit),
@@ -957,6 +1106,14 @@ private fun CustomizationItemCard(
                 modifier = Modifier.weight(1f),
             )
             StatusBadge(statusLabel, statusTone)
+            if (onToggle != null) {
+                Switch(
+                    checked = isOn,
+                    onCheckedChange = onToggle,
+                    enabled = enabled,
+                    modifier = Modifier.semantics { contentDescription = if (isOn) "Turn off $title" else "Turn on $title" },
+                )
+            }
         }
         if (!metadata.isNullOrBlank()) {
             Text(

@@ -1,5 +1,6 @@
 package com.example.openrouteragent
 
+import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import okhttp3.mockwebserver.SocketPolicy
@@ -17,6 +18,36 @@ import java.util.concurrent.TimeUnit
 private const val FAKE_KEY = "sk-or-v1-test-secret"
 
 class AgentHttpTransportTest {
+    @Test
+    fun chatCompletionsUsesTheFixedJsonRouteWithoutRetrying() = withTransport { server, run ->
+        server.enqueue(MockResponse().setResponseCode(503))
+        val outcome = run.start(AgentEndpoint.ChatCompletions)
+        assertEquals("error", outcome.kind)
+        assertEquals(1, server.requestCount)
+        val request = server.takeRequest()
+        assertEquals("/api/v1/chat/completions", request.path)
+        assertEquals("application/json", request.getHeader("Accept"))
+        assertEquals("Bearer $FAKE_KEY", request.getHeader("Authorization"))
+        assertEquals(OpenRouterAttribution.REFERER, request.getHeader("HTTP-Referer"))
+        assertEquals(OpenRouterAttribution.TITLE, request.getHeader("X-OpenRouter-Title"))
+        assertTrue(run.retries.isEmpty())
+    }
+
+    @Test
+    fun openAiRunsGoToOpenAiWithoutOpenRouterHeaders() = withTransport { server, run ->
+        server.enqueue(MockResponse().setResponseCode(401))
+        val outcome = run.start(target = AgentTarget.OpenAi)
+        assertEquals("error", outcome.kind)
+        val request = server.takeRequest()
+        assertEquals("/v1/responses", request.path)
+        assertEquals("Bearer $FAKE_KEY", request.getHeader("Authorization"))
+        assertNull(request.getHeader("HTTP-Referer"))
+        assertNull(request.getHeader("X-OpenRouter-Title"))
+        val message = outcome.value as String
+        assertTrue(message, "OpenAI HTTP 401" in message)
+        assertFalse(message, FAKE_KEY in message)
+    }
+
     @Test
     fun keepaliveCommentsCountAsActivityAndTheStreamFinishes() = withTransport(idleSeconds = 1) { server, run ->
         val comments = ": OPENROUTER PROCESSING\n\n".repeat(6)
@@ -103,17 +134,78 @@ class AgentHttpTransportTest {
     }
 
     @Test
-    fun aMidStreamDisconnectIsReportedAndNotRetried() = withTransport { server, run ->
-        server.enqueue(sse("event: response.created\ndata: {\"type\":\"response.created\"}\n\n" + "x".repeat(4096))
+    fun aMidStreamDisconnectDuringReasoningSaysItCanBeSentAgain() = withTransport { server, run ->
+        server.enqueue(sse("event: response.created\ndata: {\"type\":\"response.created\"}\n\n" +
+            "data: {\"type\":\"response.output_item.added\",\"item\":{\"id\":\"rs_1\",\"type\":\"reasoning\"}}\n\n" +
+            "data: {\"type\":\"response.reasoning_text.delta\",\"delta\":\"thinking\"}\n\n" + "x".repeat(4096))
+            .setSocketPolicy(SocketPolicy.DISCONNECT_DURING_RESPONSE_BODY))
+        val outcome = run.start()
+        assertEquals("error", outcome.kind)
+        // The transport itself never resends after headers: the SDK has already read part of the stream.
+        assertEquals(1, server.requestCount)
+        val message = outcome.value as String
+        assertTrue(message, "closed unexpectedly" in message)
+        assertTrue(message, STREAM_DROP_SAFE_TO_RESEND in message)
+        assertTrue(message, "response.reasoning_text.delta" in message)
+        assertTrue(message, "Phone: screen off, app in the background." in message)
+    }
+
+    @Test
+    fun aMidStreamDisconnectAfterAHostedToolStartedIsNotMarkedSafe() = withTransport { server, run ->
+        server.enqueue(sse("data: {\"type\":\"response.output_item.added\",\"item\":{\"id\":\"ws_1\",\"type\":\"web_search_call\"}}\n\n" +
+            "data: {\"type\":\"response.web_search_call.searching\"}\n\n" + "x".repeat(4096))
             .setSocketPolicy(SocketPolicy.DISCONNECT_DURING_RESPONSE_BODY))
         val outcome = run.start()
         assertEquals("error", outcome.kind)
         assertEquals(1, server.requestCount)
         val message = outcome.value as String
-        assertTrue(message, "closed unexpectedly" in message)
-        assertTrue(message, "not retried" in message)
-        assertTrue(message, "response.created" in message)
+        assertTrue(message, "A hosted tool had started" in message)
+        assertFalse(message, STREAM_DROP_SAFE_TO_RESEND in message)
     }
+
+    @Test
+    fun aHostedToolEventAloneMarksTheResponseUnsafe() {
+        for (event in listOf("response.web_search_call.searching", "response.code_interpreter_call.in_progress",
+            "response.image_generation_call.generating", "response.mcp_call_arguments.delta")) {
+            val diagnostics = StreamDiagnostics("run/1", "model", 90)
+            val line = "data: {\"type\":\"$event\"}\n".toByteArray()
+            diagnostics.received(line, line.size)
+            assertTrue(event, diagnostics.toolStarted)
+        }
+        val words = StreamDiagnostics("run/2", "model", 90)
+        val text = "data: {\"type\":\"response.output_text.delta\",\"delta\":\"hi\"}\n".toByteArray()
+        words.received(text, text.size)
+        assertFalse(words.toolStarted)
+    }
+
+    @Test
+    fun theAppsOwnToolCallsDontMarkTheResponseUnsafe() {
+        // The SDK runs the app's own calls only after the whole response arrives, so a drop mid-call ran nothing.
+        val diagnostics = StreamDiagnostics("run/1", "model", 90)
+        val lines = ("data: {\"type\":\"response.output_item.added\",\"item\":{\"id\":\"fc_1\",\"type\":\"function_call\",\"name\":\"write_file\"}}\n" +
+            "data: {\"type\":\"response.function_call_arguments.delta\",\"delta\":\"{\"}\n" +
+            "data: {\"type\":\"response.output_item.added\",\"item\":{\"id\":\"ct_1\",\"type\":\"custom_tool_call\"}}\n" +
+            "data: {\"type\":\"response.custom_tool_call_input.delta\",\"delta\":\"x\"}\n").toByteArray()
+        diagnostics.received(lines, lines.size)
+        assertFalse(diagnostics.toolStarted)
+        // A hosted item in the same response still counts.
+        val hosted = "data: {\"type\":\"response.output_item.added\",\"item\":{\"id\":\"ci_1\",\"type\":\"code_interpreter_call\"}}\n".toByteArray()
+        diagnostics.received(hosted, hosted.size)
+        assertTrue(diagnostics.toolStarted)
+    }
+
+    @Test
+    fun aMidStreamDisconnectWhileTheAppsCallStreamsSaysItCanBeSentAgain() = withTransport { server, run ->
+        server.enqueue(sse("data: {\"type\":\"response.output_item.added\",\"item\":{\"id\":\"fc_1\",\"type\":\"function_call\"}}\n\n" +
+            "data: {\"type\":\"response.function_call_arguments.delta\",\"delta\":\"{\\\"path\"}\n\n" + "x".repeat(4096))
+            .setSocketPolicy(SocketPolicy.DISCONNECT_DURING_RESPONSE_BODY))
+        val outcome = run.start()
+        assertEquals("error", outcome.kind)
+        val message = outcome.value as String
+        assertTrue(message, STREAM_DROP_SAFE_TO_RESEND in message)
+        assertTrue(message, "response.function_call_arguments.delta" in message)
+    }
+
 
     @Test
     fun anInvalidApiKeyFailsFastWithoutRetryOrLeakingTheKey() = withTransport { server, run ->
@@ -179,14 +271,22 @@ class AgentHttpTransportTest {
     ) {
         val retries: MutableList<String> = Collections.synchronizedList(mutableListOf())
         val body = StringBuilder()
+        var headerValue = ""
         private val outcomes = LinkedBlockingQueue<Outcome>()
 
-        fun start(): Outcome {
-            transport.start("run", "1", FAKE_KEY, """{"model":"mock/model","input":[]}""", model = "mock/model",
-                idleSeconds = idleSeconds) { kind, value ->
+        fun start(
+            route: AgentEndpoint = AgentEndpoint.Responses,
+            target: AgentTarget = AgentTarget.OpenRouter,
+            requestBody: String = """{"model":"mock/model","input":[]}""",
+        ): Outcome {
+            transport.start("run", "1", FAKE_KEY, requestBody, model = "mock/model",
+                idleSeconds = idleSeconds, route = route, target = target) { kind, value ->
                 when (kind) {
                     // The WebView pulls the next chunk after each delivery, exactly like this.
-                    "headers" -> transport.read("run", "1")
+                    "headers" -> {
+                        headerValue = value.toString()
+                        transport.read("run", "1")
+                    }
                     "chunk" -> {
                         synchronized(body) { body.append(String(Base64.getDecoder().decode(value as String))) }
                         transport.read("run", "1")
@@ -202,15 +302,24 @@ class AgentHttpTransportTest {
     private fun withTransport(idleSeconds: Long? = null, block: (MockWebServer, Run) -> Unit) {
         // Bind and address the server by IP literal. "localhost" can also resolve to ::1, and after a
         // failed connection OkHttp tries the next address, where nothing is listening.
-        val loopback = InetAddress.getByName("127.0.0.1")
+        val host = "127.0.0.1"
+        val loopback = InetAddress.getByName(host)
         val server = MockWebServer()
         server.start(loopback, 0)
         val logs = Collections.synchronizedList(mutableListOf<String>())
+        val client = OkHttpClient.Builder().connectTimeout(5, TimeUnit.SECONDS)
+            .readTimeout(DEFAULT_STREAM_IDLE_SECONDS, TimeUnit.SECONDS)
+            .retryOnConnectionFailure(false)
+            .followRedirects(false).followSslRedirects(false)
+            .build()
         val transport = AgentHttpTransport(
-            endpoint = server.url("/api/v1/responses").newBuilder().host(loopback.hostAddress).build(),
+            endpoint = server.url("/api/v1/responses").newBuilder().host(host).build(),
+            openAiEndpoint = server.url("/v1/responses").newBuilder().host(host).build(),
             policy = StreamPolicy(connectTimeoutSeconds = 5, baseDelayMillis = 20, maxDelayMillis = 100),
+            client = client,
             encode = { bytes, size -> Base64.getEncoder().encodeToString(bytes.copyOf(size)) },
             log = { logs += it },
+            environment = { "screen off, app in the background" },
         )
         try {
             block(server, Run(transport, idleSeconds, logs))

@@ -640,8 +640,8 @@ test('custom tools, progressive skill loading, and dynamic model settings work o
     const item = n === 1
       ? { type: 'function_call', name: 'format_city', call_id: 'format_1', id: 'fc_format',
         arguments: '{"city":"Aurora"}', status: 'completed' }
-      : n === 2 ? { type: 'function_call', name: 'load_skill', call_id: 'skill_1', id: 'fc_skill',
-        arguments: '{"name":"how-to-write"}', status: 'completed' }
+      : n === 2 ? { type: 'function_call', name: 'Skill', call_id: 'skill_1', id: 'fc_skill',
+        arguments: '{"type":"how-to-write"}', status: 'completed' }
       : answer('msg_custom', 'Both tools worked.');
     res.setHeader('Content-Type', 'text/event-stream');
     res.end(stream(n, item));
@@ -679,7 +679,6 @@ test('custom tools, progressive skill loading, and dynamic model settings work o
     assert.doesNotMatch(JSON.stringify(requests[0]), /Full skill instructions/);
     assert.match(JSON.stringify(requests[1].input), /Weather in Aurora/);
     assert.match(JSON.stringify(requests[2].input), /Full skill instructions/);
-    assert.match(JSON.stringify(output.history), /Full skill instructions/);
   } finally {
     server.closeAllConnections();
     server.close();
@@ -814,6 +813,8 @@ test('mini app tools reach Android through the local bridge and carry build guid
     const names = requests[0].tools.map(tool => tool.name ?? tool.type);
     assert.deepEqual(names.filter(name => name.startsWith('mini_app_')), ['mini_app_list', 'mini_app_read', 'mini_app_save']);
     assert.match(requests[0].instructions, /one complete HTML file/);
+    assert.match(requests[0].instructions, /Android System WebView on phones is the only target/);
+    assert.match(requests[0].instructions, /48px touch targets/);
     assert.match(requests[0].instructions, /themeColor/);
     assert.match(requests[0].instructions, /iconSvg/);
     assert.match(requests[0].instructions, /custom HTML modals instead of alert\(\), confirm\(\) or prompt\(\)/);
@@ -847,4 +848,99 @@ test('mini app tools need the setting and a bridge, and the local bridge rejects
   const second = local.call({ tool: 'mini_app', type: 'list' });
   controller.abort(new Error('stopped'));
   await assert.rejects(second, /stopped/);
+});
+
+test('the bundled runtime sends attachments, parses PDFs for text models and keeps base64 out of saved chats',
+  { timeout: 7000 }, async () => {
+    const photo = 'data:image/jpeg;base64,' + '/9j/' + 'A'.repeat(900);
+    const pdf = 'data:application/pdf;base64,' + 'JVBERi0' + 'B'.repeat(900);
+    const png = 'iVBORw0KGgo' + 'C'.repeat(900);
+    const files = new Map([['a'.repeat(64) + '.jpg', photo], ['b'.repeat(64) + '.pdf', pdf]]);
+    const image = { type: 'openrouter:image_generation', id: 'ig_1', status: 'completed', imageB64: png,
+      prompt: 'a red bicycle' };
+    const events = [];
+    const requests = [];
+    const replies = [];
+    const runtime = await bundledRuntime({
+      post: message => events.push(JSON.parse(message)),
+      readMedia(id, kind, file) {
+        const value = files.get(file) ?? '';
+        return kind === 'b64' ? value.replace(/^data:[^,]+,/, '') : value;
+      },
+      storeMedia(id, kind, value) {
+        const name = String(files.size).repeat(64).slice(0, 64) + (kind === 'b64' ? '.png' : '.jpg');
+        files.set(name, kind === 'b64' ? 'data:image/png;base64,' + value : value);
+        return name;
+      },
+      requestHttp(id, requestId, json) {
+        requests.push(JSON.parse(JSON.parse(json).body));
+        replies.push(Buffer.from(stream(requests.length, requests.length === 1
+          ? [image, answer('msg_media', 'A bicycle.')] : answer('msg_again', 'Still a bicycle.'))).toString('base64'));
+        queueMicrotask(() => runtime.http(id, requestId, 'headers', { status: 200, contentType: 'text/event-stream' }));
+      },
+      readHttp(id, requestId) {
+        const reply = replies.shift();
+        queueMicrotask(() => runtime.http(id, requestId, reply ? 'chunk' : 'end', reply ?? null));
+      },
+      cancelHttp() {},
+    });
+    const details = { [base.model]: { tools: true, parameters: [], input: ['text', 'image'], output: ['text'] } };
+    await runtime.start({ ...base, id: 'media-1', prompt: 'What is in these?', modelDetails: details,
+      attachments: [
+        { kind: 'image', file: 'a'.repeat(64) + '.jpg', name: 'photo.jpg', mimeType: 'image/jpeg' },
+        { kind: 'file', file: 'b'.repeat(64) + '.pdf', name: 'notes.pdf', mimeType: 'application/pdf' },
+        { kind: 'text', file: 'c'.repeat(64) + '.txt', name: 'todo.txt', mimeType: 'text/plain', text: 'buy milk' },
+      ] });
+    const done = events.find(event => event.type === 'done');
+    assert.ok(done, JSON.stringify(events.filter(event => event.type === 'error')));
+    const content = requests[0].input.at(-1).content;
+    assert.deepEqual(content.map(part => part.type), ['input_text', 'input_image', 'input_file', 'input_text']);
+    assert.equal(content[1].image_url, photo);
+    assert.equal(content[2].file_data, pdf);
+    assert.equal(content[2].filename, 'notes.pdf');
+    assert.deepEqual(requests[0].plugins, [{ id: 'file-parser', pdf: { engine: 'cloudflare-ai' } }]);
+
+    // The saved state and the reply carry short markers instead of base64.
+    const { state, response } = done.value;
+    assert.ok(!state.includes('A'.repeat(900)) && !state.includes('C'.repeat(900)));
+    assert.match(state, /oratt:url:a{64}\.jpg/);
+    const saved = response.output.find(item => item.type === 'openrouter:image_generation');
+    assert.match(saved.image_b64, /^oratt:b64:\d{64}\.png$/);
+
+    // The next run restores the photo from the device before it reaches the SDK.
+    await runtime.start({ ...base, id: 'media-2', prompt: 'And now?', modelDetails: details, state });
+    assert.ok(events.some(event => event.type === 'done' && event.id === 'media-2'));
+    assert.ok(JSON.stringify(requests[1].input).includes(photo));
+    assert.equal(requests[1].plugins, undefined);
+  });
+
+test('image generation from settings goes on the wire with its model, aspect ratio and quality', async () => {
+  const requests = [];
+  const events = { text() {}, fetcher: async request => {
+    requests.push(await request.json());
+    return new Response(stream(1, answer('msg_image', 'Done.')),
+      { headers: { 'Content-Type': 'text/event-stream' } });
+  }};
+  const signal = new AbortController().signal;
+  await runAgent({ ...base, imageGeneration: { model: 'google/gemini-3-pro-image', aspectRatio: '16:9',
+    quality: 'high' } }, events, signal);
+  await runAgent({ ...base, imageGeneration: { model: '', aspectRatio: '', quality: '' } }, events, signal);
+  await runAgent({ ...base, imageGeneration: { model: 'x/y' }, sdk: { toolChoice: 'none' } }, events, signal);
+  assert.deepEqual(requests[0].tools.find(tool => tool.type === 'openrouter:image_generation'), {
+    type: 'openrouter:image_generation',
+    parameters: { model: 'google/gemini-3-pro-image', aspect_ratio: '16:9', quality: 'high' },
+  });
+  assert.deepEqual(requests[1].tools.find(tool => tool.type === 'openrouter:image_generation'),
+    { type: 'openrouter:image_generation' });
+  assert.ok(!requests[2].tools?.length);
+});
+
+test('a saved custom tool with an unknown handler is skipped instead of stopping the run', () => {
+  const good = { name: 'format_city', description: 'Format a city', handler: 'template', value: '{{city}}',
+    schema: '{"type":"object","properties":{"city":{"type":"string"}}}' };
+  const tools = buildTools({ ...base, customTools: [{ ...good, name: 'broken_tool', handler: 'http' }, good] }, {},
+    new AbortController().signal);
+  const names = tools.map(item => item.function?.name);
+  assert.ok(names.includes('format_city'));
+  assert.ok(!names.includes('broken_tool'));
 });

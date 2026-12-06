@@ -115,7 +115,7 @@ fun createAssetLoader(context: Context, miniAppId: String): WebViewAssetLoader {
         .build()
 }
 
-private class JvmSafeDirectoryPathHandler(private val directory: File) : WebViewAssetLoader.PathHandler {
+internal class JvmSafeDirectoryPathHandler(private val directory: File) : WebViewAssetLoader.PathHandler {
     override fun handle(path: String): WebResourceResponse? {
         val clean = path.trimStart('/')
         if (clean.isEmpty()) return null
@@ -195,7 +195,10 @@ internal class MiniAppWebViewClient(
             if (isBlockedInternalPath(lookupUrl.path)) {
                 return emptyResponse(404, "Not Found")
             }
+            // AndroidX InternalStoragePathHandler returns a response with no data (not null) for a
+            // missing file, so treat both cases as 404 instead of rewriting status 0 to 200 below.
             val response = assetLoader.shouldInterceptRequest(lookupUrl)
+                ?.takeIf { it.data != null }
                 ?: return emptyResponse(404, "Not Found")
             val mime = response.mimeType?.lowercase()?.substringBefore(';')?.trim().orEmpty()
             if (response.encoding.isNullOrBlank() && isUtf8Mime(mime)) {

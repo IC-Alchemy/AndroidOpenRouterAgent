@@ -65,7 +65,11 @@ internal fun readFilePreview(source: BufferedSource): FilePreview {
     val binary = result.isError || text.any { it < ' ' && it !in "\t\n\r\u000C" }
     return FilePreview(if (binary) null else text, truncated)
 }
-internal class ApiStatusException(val code: Int, message: String) : IOException(message)
+internal class ApiStatusException(
+    val code: Int,
+    message: String,
+    val requestId: String? = null,
+) : IOException(message)
 
 class OpenRouterAgentClient(
     private val baseUrl: HttpUrl = "https://openrouter.ai/api/v1/".toHttpUrl(),
@@ -120,6 +124,82 @@ class OpenRouterAgentClient(
 
     suspend fun validateKey(apiKey: String) {
         execute(request(apiKey, endpoint("key")).build(), apiKey) { Unit }
+    }
+
+    /** The label and workspace of an API key. */
+    internal suspend fun keyInfo(apiKey: String): KeyInfo =
+        execute(request(apiKey, endpoint("key")).build(), apiKey, quick) { parseKeyInfo(it.bodyText()) }
+
+    internal suspend fun keyUsage(apiKey: String): KeyUsage =
+        execute(request(apiKey, endpoint("key")).build(), apiKey, quick) { parseKeyUsage(it.bodyText()) }
+
+    internal suspend fun usageActivity(managementKey: String): UsageActivityReport {
+        val pasted = managementKey.trim().removeSurrounding("\"").removeSurrounding("'").trim()
+        val key = if (pasted.startsWith("Bearer ", ignoreCase = true)) pasted.substringAfter(' ').trim() else pasted
+        val credential = key.removeSurrounding("\"").removeSurrounding("'").trim()
+        return execute(request(credential, endpoint("activity")).build(), credential, quick) { response ->
+            val body = response.body?.string().orEmpty()
+            try {
+                parseUsageActivity(body)
+            } catch (e: UsagePayloadException) {
+                throw UsagePayloadException(e.message.orEmpty(), response.openRouterRequestId(credential))
+            }
+        }
+    }
+
+    /** Every workspace the management key can see, a page of 100 at a time. */
+    internal suspend fun listWorkspaces(managementKey: String): List<OpenRouterWorkspace> {
+        val all = mutableListOf<OpenRouterWorkspace>()
+        while (true) {
+            val url = endpoint("workspaces").newBuilder().addQueryParameter("offset", all.size.toString())
+                .addQueryParameter("limit", "100").build()
+            val (page, total) = execute(request(managementKey, url).build(), managementKey, quick) {
+                parseWorkspaces(it.bodyText())
+            }
+            all += page
+            if (page.isEmpty() || all.size >= total || all.size >= 1_000) return all.distinctBy { it.id }
+        }
+    }
+
+    /** The provider and model lists of a guardrail, read with a management key. */
+    internal suspend fun guardrailRules(managementKey: String, guardrailId: String): GuardrailRules =
+        execute(request(managementKey, endpoint("guardrails", guardrailId)).build(), managementKey, quick) {
+            parseGuardrailRules(it.bodyText())
+        }
+
+    /** Replaces a guardrail's provider and model lists and returns what OpenRouter saved. */
+    internal suspend fun updateGuardrailRules(managementKey: String, guardrailId: String, rules: GuardrailRules): GuardrailRules {
+        rules.problem()?.let { throw IllegalArgumentException(it) }
+        val body = rules.patchBody().toString().toRequestBody("application/json".toMediaType())
+        return execute(request(managementKey, endpoint("guardrails", guardrailId)).patch(body).build(),
+            managementKey, quick) { parseGuardrailRules(it.bodyText()) }
+    }
+
+    /** OpenRouter's providers, with their display names and IDs. */
+    internal suspend fun providers(apiKey: String): List<ProviderInfo> =
+        execute(request(apiKey, endpoint("providers")).build(), apiKey, quick) { parseProviders(it.bodyText()) }
+
+    /** The full catalog, before any guardrail filtering, so hidden models can be shown again. */
+    internal suspend fun fullCatalog(apiKey: String): List<CatalogModel> =
+        execute(request(apiKey, endpoint("models")).build(), apiKey) { parseModelCatalog(it.bodyText()) }
+
+    /** IDs of the models that at least one of these providers hosts. [providerNames] are display names. */
+    internal suspend fun modelIdsHostedBy(apiKey: String, providerNames: List<String>): Set<String> {
+        if (providerNames.isEmpty()) return emptySet()
+        val url = endpoint("models").newBuilder()
+            .addQueryParameter("providers", providerNames.joinToString(",")).build()
+        return execute(request(apiKey, url).build(), apiKey) { parseModelIds(it.bodyText()) }
+    }
+
+    /** Each provider endpoint that serves a model, with its own price and recent speed. */
+    internal suspend fun modelEndpoints(apiKey: String, modelId: String): List<ModelEndpoint> {
+        val base = withoutRoutingVariant(modelId.trim())
+        val author = base.substringBefore('/', "")
+        val slug = base.substringAfter('/', "")
+        require(author.isNotEmpty() && slug.isNotEmpty() && '/' !in slug) { "Choose a model with an author/name ID." }
+        return execute(request(apiKey, endpoint("models", author, slug, "endpoints")).build(), apiKey, quick) {
+            parseModelEndpoints(it.bodyText())
+        }
     }
 
     internal suspend fun listWorkspaceFiles(apiKey: String, cursor: String?): WorkspaceFilePage {
@@ -274,7 +354,7 @@ class OpenRouterAgentClient(
         return Request.Builder()
             .url(url)
             .header("Authorization", "Bearer ${apiKey.trim()}")
-            .header("X-OpenRouter-Title", "OpenRouter Sandbox Agent")
+            .openRouterAttribution()
     }
 
     private suspend fun <T> execute(
@@ -312,22 +392,30 @@ class OpenRouterAgentClient(
             429 -> "Rate limit reached. Wait a moment before retrying."
             else -> response.message
         }
-        val message = (detail ?: fallback).replace(apiKey.trim(), "[API key]").take(500)
-        return ApiStatusException(response.code, "OpenRouter HTTP ${response.code}. $message")
+        val message = (detail ?: fallback).redact(apiKey).take(500)
+        return ApiStatusException(response.code, "OpenRouter HTTP ${response.code}. $message", response.openRouterRequestId(apiKey))
     }
+
+    private fun Response.openRouterRequestId(apiKey: String): String? =
+        listOf("request-id", "x-request-id", "openrouter-request-id", "cf-ray")
+            .firstNotNullOfOrNull { header(it)?.takeIf { value -> value.isNotBlank() } }
+            ?.redact(apiKey)?.take(120)
 
     private fun Response.bodyText(): String =
         body?.string()?.takeIf { it.isNotBlank() } ?: throw IOException("OpenRouter returned an empty response.")
 }
 
-internal fun parseAgentResult(raw: String): AgentRunResult = parseAgentResult(JSONObject(raw))
+internal fun parseAgentResult(raw: String, lastResponseUsage: TokenUsage? = null): AgentRunResult =
+    parseAgentResult(JSONObject(raw), lastResponseUsage)
 
-internal fun parseAgentResult(root: JSONObject): AgentRunResult {
+internal fun parseAgentResult(root: JSONObject, lastResponseUsage: TokenUsage? = null): AgentRunResult {
     val status = root.string("status")
     val error = root.optJSONObject("error")
     if (error != null || status in setOf("failed", "cancelled", "canceled", "queued", "in_progress")) {
         val detail = error?.string("message") ?: status ?: "unknown error"
-        throw IOException("OpenRouter run did not complete. ${detail.take(500)}")
+        val stop = classifyStop(readStopUsage(root.optJSONObject("usage")),
+            root.optJSONObject("incomplete_details")?.string("reason"), error?.toString() ?: detail)
+        throw IOException(stop.explanation ?: "OpenRouter run did not complete. ${detail.take(500)}")
     }
 
     val finalText = mutableListOf<String>()
@@ -338,10 +426,33 @@ internal fun parseAgentResult(root: JSONObject): AgentRunResult {
     val calls = mutableMapOf<String, Pair<List<String>, String?>>()
     val searchQueries = mutableListOf<String>()
     val generatedImages = mutableListOf<String>()
-    var imageError: String? = null
+    val images = mutableListOf<ChatMedia>()
+    val imageLinks = mutableListOf<String>()
+    val imageErrors = mutableListOf<String>()
     var containerId: String? = null
     for (item in root.optJSONArray("output").objects()) {
-        when (item.string("type")) {
+        val type = item.string("type")
+        val caption = if (type in IMAGE_ITEMS) (item.string("revised_prompt") ?: item.string("revisedPrompt")
+            ?: item.string("prompt"))?.take(120).orEmpty() else ""
+        val before = images.size
+        collectSavedImages(item, caption, images)
+        when (type) {
+            in IMAGE_ITEMS -> {
+                val image = listOf("image_url", "imageUrl", "result").firstNotNullOfOrNull { key ->
+                    item.string(key)?.takeIf { it.startsWith("data:image/", ignoreCase = true) }
+                } ?: item.string("image_b64")?.takeUnless { it.startsWith("oratt:") }
+                    ?.let { "data:image/png;base64,$it" }
+                if (image != null) generatedImages.add(image)
+
+                val failure = item.string("error")
+                if (failure != null || item.string("status") == "failed") {
+                    imageErrors.add(failure?.take(300) ?: "the image tool failed")
+                } else if (images.size == before) {
+                    // Images the app could not keep on the device are shown as a link instead.
+                    listOf("image_url", "imageUrl", "result").mapNotNull { item.string(it) }
+                        .firstOrNull { it.toHttpUrlOrNull()?.isHttps == true }?.let(imageLinks::add)
+                }
+            }
             "message" -> {
                 val parts = item.optJSONArray("content").objects()
                 val text = parts.mapNotNull { part ->
@@ -402,39 +513,66 @@ internal fun parseAgentResult(root: JSONObject): AgentRunResult {
                 if (query != null) searchQueries.add(query)
                 searchQueries.addAll(action?.optJSONArray("queries").strings())
             }
-            "openrouter:image_generation", "image_generation_call" -> {
-                val image = listOf("image_url", "imageUrl", "result").firstNotNullOfOrNull { key ->
-                    item.string(key)?.takeIf { it.startsWith("data:image/", ignoreCase = true) }
-                } ?: item.string("image_b64")?.let { "data:image/png;base64,$it" }
-                if (image != null) generatedImages.add(image)
-                imageError = item.string("error")?.take(500) ?: imageError
-            }
+
         }
     }
     calls.values.forEach { (commands, id) ->
         if (commands.isNotEmpty()) shellSteps.add(ShellExecutionStep(id, commands, emptyList(), emptyList()))
     }
-    val usage = root.optJSONObject("usage")?.let {
-        TokenUsage(it.optInt("input_tokens"), it.optInt("output_tokens"), it.optInt("total_tokens"),
-            it.optDouble("cost").takeIf { cost -> cost.isFinite() }, it.optInt("cached_tokens"), it.optInt("reasoning_tokens"))
+    val usage = readStopUsage(root.optJSONObject("usage"))
+    val links = imageLinks.distinct().mapIndexed { index, url ->
+        "[Generated image${if (imageLinks.size > 1) " ${index + 1}" else ""}]($url)"
     }
-    val text = finalText.ifEmpty { intermediateText }.joinToString("\n\n").ifBlank {
+    val text = (finalText.ifEmpty { intermediateText } + links).joinToString("\n\n").ifBlank {
         root.string("output_text") ?: when {
             generatedImages.isNotEmpty() -> ""
+            images.size == 1 -> "Here is the image."
+            images.isNotEmpty() -> "Here are the images."
             shellSteps.isNotEmpty() -> "The sandbox returned tool results."
             else -> "OpenRouter did not return a text answer."
         }
     }
     val reason = root.optJSONObject("incomplete_details")?.string("reason")
+    val visible = (finalText.ifEmpty { intermediateText }).joinToString("\n\n").ifBlank { root.string("output_text").orEmpty() }
+    val callUsage = lastResponseUsage ?: usage
+    val visibleTokens = estimateTextTokens(visible).let { estimate ->
+        if (callUsage != null && callUsage.outputTokens > 0 && callUsage.reasoningTokens > 0)
+            minOf(estimate, (callUsage.outputTokens - callUsage.reasoningTokens).coerceAtLeast(0)) else estimate
+    }
+    val stop = if (status == "incomplete") classifyStop(callUsage, reason, error?.toString(), visibleTokens)
+        else StopClass.OTHER
     val notice = when {
         root.optBoolean("stopped_for_repetition") -> "The agent stopped after detecting repeated steps."
-        status == "incomplete" -> "OpenRouter returned a partial response${reason?.let { " (${it.replace('_', ' ')})" }.orEmpty()}."
-        imageError != null -> "Image generation failed. $imageError"
+        stop.explanation != null -> stop.explanation
+        status == "incomplete" -> "OpenRouter returned an incomplete response${reason?.let { " (${it.replace('_', ' ')})" }.orEmpty()}."
+        imageErrors.isNotEmpty() -> "The image could not be made: ${imageErrors.first()}"
         else -> null
     }
     return AgentRunResult(text, summary.joinToString("\n").ifBlank { null }, shellSteps,
         searchQueries.distinct(), citations.distinctBy { it.url }, containerId, usage, root.string("model"),
-        notice, generatedImages.distinct())
+        notice = notice, generatedImages = generatedImages.distinct(), media = images.distinctBy { it.file }, cutOff = stop == StopClass.OUTPUT_CAP_CUT,
+        stopClass = stop, partialText = visible.takeIf { status == "incomplete" && it.isNotBlank() })
+}
+
+private val IMAGE_ITEMS = setOf("openrouter:image_generation", "image_generation_call")
+
+/** The runtime swaps image data for a marker naming the file it saved, such as oratt:b64:<sha256>.png. */
+private val savedMediaMarker = Regex("^oratt:(?:url|b64):([0-9a-f]{64}\\.[a-z0-9]{2,4})$")
+
+/** Finds images the runtime already saved with the chat, wherever they sit in an output item. */
+private fun collectSavedImages(value: Any?, caption: String, into: MutableList<ChatMedia>, depth: Int = 0) {
+    if (depth > 8) return
+    when (value) {
+        is JSONObject -> value.keys().forEach { collectSavedImages(value.opt(it), caption, into, depth + 1) }
+        is JSONArray -> (0 until value.length()).forEach { collectSavedImages(value.opt(it), caption, into, depth + 1) }
+        is String -> {
+            val file = savedMediaMarker.matchEntire(value)?.groupValues?.get(1) ?: return
+            val mime = mimeForMediaFile(file)
+            if (mime.startsWith("image/") && into.none { it.file == file }) {
+                into.add(ChatMedia(file, MEDIA_IMAGE, mime, caption))
+            }
+        }
+    }
 }
 
 internal fun parseImageResult(raw: String, model: String): AgentRunResult {
@@ -481,9 +619,3 @@ private fun JSONArray?.objects(): Sequence<JSONObject> =
     if (this == null) emptySequence() else (0 until length()).asSequence().mapNotNull { optJSONObject(it) }
 private fun JSONArray?.strings(): Sequence<String> =
     if (this == null) emptySequence() else (0 until length()).asSequence().mapNotNull { opt(it) as? String }
-
-internal fun openRouterError(payload: JSONObject): String? = when (val error = payload.opt("error")) {
-    is JSONObject -> error.optString("message").ifBlank { "OpenRouter returned an error." }
-    is String -> error.takeIf(String::isNotBlank)
-    else -> (payload.opt("message") as? String)?.takeIf { payload.optJSONArray("choices") == null }
-}
