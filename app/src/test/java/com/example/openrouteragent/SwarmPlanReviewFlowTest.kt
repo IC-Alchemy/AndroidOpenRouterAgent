@@ -296,7 +296,7 @@ class SwarmPlanReviewFlowTest {
         showReview()
         compose.onNodeWithContentDescription("Edit Producer").performScrollTo().performClick()
         compose.onNode(isToggleable() and hasAnyAncestor(isDialog())).performScrollTo().performClick()
-        compose.onNodeWithText("Saving turns it off for UX Writer", substring = true).assertExists()
+        compose.onNodeWithText("Saving transfers VPS workspace access from UX Writer.").assertExists()
         compose.onNodeWithText("Save").performClick()
         assertEquals(listOf(true, false), draft.proposal.agents.map { it.enableShell })
     }
