@@ -129,7 +129,7 @@ class SwarmRunsUiTest {
 
     @Test fun anUnconfiguredServerSaysWhatToDoAndHasNothingToRetry() {
         show(RunsSection.NotConfigured, RunsSection.Ready(emptyList()))
-        compose.onNodeWithText("Connect your swarm server in Swarm settings to see its runs here.").assertExists()
+        compose.onNodeWithText("Add your swarm dev secret in Swarm settings to see its runs here.").assertExists()
         compose.onNodeWithText("Retry").assertDoesNotExist()
         compose.onNodeWithText("No runs yet").assertDoesNotExist()
     }
@@ -223,11 +223,12 @@ class SwarmRunsUiTest {
         val app = ApplicationProvider.getApplicationContext<Application>()
         SwarmSession.resetForTests()
         SwarmSession.storageFactory = { testAgentStorage(it as Application) }
-        SwarmSession.clientFactory = { SwarmApiClient(it, allowHttpForTests = true) }
         val mock = MockWebServer().also { server = it }
         mock.enqueue(MockResponse().setBody("""[{"id":"s1","goal":"Server goal","status":"COMPLETED","reason":null,"spent":0.5,"createdAt":1796259998568,"updatedAt":1796261727210,"agents":4}]"""))
         mock.start()
-        testAgentStorage(app).saveSwarmServer(SwarmServer(mock.url("/").toString(), "test-secret"))
+        // The app always talks to its own service; the test points that client at the mock instead.
+        SwarmSession.clientFactory = { SwarmApiClient(SwarmServer(mock.url("/").toString(), it.secret)) }
+        testAgentStorage(app).saveSwarmServer(SwarmServer(secret = "test-secret"))
         ReplayStore(File(app.filesDir, "replays")).save("p1", """{"format":"swarm-run-bundle"}""", item("p1", "Saved goal"))
         return app to mock
     }
@@ -255,7 +256,7 @@ class SwarmRunsUiTest {
             shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(20))
             compose.mainClock.advanceTimeByFrame()
             Thread.sleep(10)
-            if (System.currentTimeMillis() > deadline) throw AssertionError("The server run never appeared after ${mock.requestCount} request(s); saved=${File(app.filesDir, "replays").list()?.toList()}; server=${testAgentStorage(app).loadSwarmServer().baseUrl}")
+            if (System.currentTimeMillis() > deadline) throw AssertionError("The server run never appeared after ${mock.requestCount} request(s); saved=${File(app.filesDir, "replays").list()?.toList()}")
         }
         compose.onNodeWithText("Saved goal").assertExists()
         val request = mock.takeRequest(2, java.util.concurrent.TimeUnit.SECONDS)!!

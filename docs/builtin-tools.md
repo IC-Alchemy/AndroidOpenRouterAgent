@@ -20,6 +20,6 @@ Remaining scope: scheduled runs with durable worker execution, exact headless Ch
 - Rebuild the checked-in runtime: `cd agent-runtime && npm ci && npm test && npm run build`. Commit the generated assets. Android CI independently builds fresh assets before packaging the APK.
 - Run `./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleDebug`.
 - Ask a question halfway through a multi-step run; answer, skip, cancel, switch to background and return. Verify every call gets exactly one result and the run continues.
-- Try a known image with a vision model and a text-only model. Check actual input_image on the wire, complete parallel tool batches, a missing image, and a custom provider. Inspect provider usage and context meter.
+- Try a known image with a vision model and a text-only model. Check actual input_image on the wire, complete parallel tool batches and a missing image. Inspect provider usage and context meter.
 - Read PDF pages including a scanned page and a UTF-8 file. Deny an HTTP call, then approve a POST using a disposable credential. Verify the body, response headers, host checks, blocked private IP, a same-host redirect with followRedirects, a cross-host redirect returned unfollowed, a Range read past 16 KB, and no retry.
 - Save and search memory across process restart, separate projects and global scope. Deny notification and calendar permission; verify errors. Share a file with an external app; create a calendar event but cancel the external editor and ensure the agent does not claim it was saved.

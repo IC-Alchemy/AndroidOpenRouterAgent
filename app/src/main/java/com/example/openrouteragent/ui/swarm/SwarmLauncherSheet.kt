@@ -243,7 +243,7 @@ private fun hiringHelp(h: Hiring) = when (h) {
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             review.message != null -> LauncherNotice(requireNotNull(review.message), error = review is PlanReview.Failed)
             planBlocker != null -> Text(planBlocker, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.tertiary)
-            else -> Text("The planner uses a little of your $providerName credit. Your key goes to your swarm server, not anywhere else.",
+            else -> Text("The planner uses a little of your $providerName credit. Your key goes to the swarm service, not anywhere else.",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         notice?.takeIf { it != review.message }?.let { LauncherNotice(it, error = true) }

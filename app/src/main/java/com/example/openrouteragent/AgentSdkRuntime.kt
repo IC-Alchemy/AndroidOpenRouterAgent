@@ -735,7 +735,7 @@ internal fun runtimeOptions(
         .put("imageGeneration", if (config.imageGeneration && config.sdk.toolChoice != "none") JSONObject()
             .put("model", config.imageModel.trim()).put("aspectRatio", config.imageAspect)
             .put("quality", config.imageQuality) else null)
-        .put("containerId", (files.projectSandbox ?: workspace.containerId).takeUnless { custom })
+        .put("containerId", files.projectSandbox ?: workspace.containerId)
         .put("domains", JSONArray(config.sandboxDomains())).put("webSearch", config.enableWebSearch)
         .put("dateTime", config.enableDateTime).put("webFetch", config.webFetch).put("deviceTools", config.deviceTools)
         .put("workspaceFiles", config.enableWorkspaceFiles).put("projectFolder", files.projectFolder)
@@ -755,7 +755,7 @@ internal fun runtimeOptions(
         .put("baseTemperature", config.temperature)
         .put("sdk", JSONObject(Json.encodeToString(SdkSettings.serializer(), config.sdk.copy(advancedJson =
             advancedJsonWithPlugins(config.sdk.advancedJson, config.toggledPlugins(), needsPdfParser =
-                !custom && files.media.any { it.media.kind == MEDIA_FILE } && "file" !in model.inputModalities))))
+                files.media.any { it.media.kind == MEDIA_FILE } && "file" !in model.inputModalities))))
             // The runtime uses this flag to request automatic reasoning summaries.
             .put("showReasoning", config.sdk.showReasoning || config.sdk.saveReasoning))
         .put("modelDetails", modelDetails)

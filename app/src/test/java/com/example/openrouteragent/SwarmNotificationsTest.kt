@@ -36,7 +36,8 @@ class SwarmNotificationsTest {
         SwarmNotifications.createChannels(app)
         SwarmSession.resetForTests()
         SwarmSession.storageFactory = { testAgentStorage(it as Application) }
-        SwarmSession.clientFactory = { SwarmApiClient(it, allowHttpForTests = true) }
+        // The app always talks to its own service; the test points that client at the mock instead.
+        SwarmSession.clientFactory = { SwarmApiClient(SwarmServer(requireNotNull(server).url("/").toString(), it.secret)) }
     }
     @After fun tearDown() { server?.shutdown(); SwarmSession.resetForTests(); SwarmAnswerReceiver.timeoutMs = 8_000 }
 
@@ -92,7 +93,7 @@ class SwarmNotificationsTest {
         s.enqueue(response)
         s.start()
         val storage = testAgentStorage(app)
-        storage.saveSwarmServer(SwarmServer(s.url("/").toString(), "test-secret"))
+        storage.saveSwarmServer(SwarmServer(secret = "test-secret"))
         storage.saveSwarmRunId("run-1")
         return s
     }

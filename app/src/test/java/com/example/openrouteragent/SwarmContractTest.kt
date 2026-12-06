@@ -125,7 +125,7 @@ class SwarmContractTest {
 
     private fun withServer(vararg responses: MockResponse, block: (SwarmApiClient, MockWebServer) -> Unit) = MockWebServer().use { server ->
         responses.forEach { server.enqueue(it) }
-        block(SwarmApiClient(SwarmServer(server.url("/").toString().trimEnd('/'), "test-secret"), allowHttpForTests = true), server)
+        block(SwarmApiClient(SwarmServer(server.url("/").toString().trimEnd('/'), "test-secret")), server)
     }
 
     @Test fun runsAndBundleOverTheWire() = withServer(

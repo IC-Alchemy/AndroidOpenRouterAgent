@@ -99,7 +99,4 @@ class SwarmTransportTest {
         assertEquals("test-secret", request.header("X-Swarm-Dev-Secret"))
         assertNull(request.header("X-OpenRouter-Key"))
     }
-    @Test(expected = IllegalArgumentException::class) fun rejectsCleartext() {
-        SwarmApiClient(SwarmServer("http://example.com","test-secret"))
-    }
 }

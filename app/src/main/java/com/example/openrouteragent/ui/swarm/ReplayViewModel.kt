@@ -238,10 +238,10 @@ internal class ReplayViewModel(application: Application) : AndroidViewModel(appl
     private suspend fun serverAndStorage(): Pair<SwarmApiClient, AgentStorage> = withContext(Dispatchers.IO) {
         val storage = SwarmSession.storageFactory(app)
         val server = try { storage.loadSwarmServer() }
-            catch (e: IOException) { throw SetupProblem("Android couldn't read the saved swarm server settings. Open Swarm settings and enter them again.") }
-        if (server.baseUrl.isBlank() || server.secret.isBlank()) throw SetupProblem("Connect your swarm server in Swarm settings first.")
+            catch (e: IOException) { throw SetupProblem("Android couldn't read the saved swarm secret. Open Swarm settings and enter it again.") }
+        if (server.secret.isBlank()) throw SetupProblem("Add your swarm dev secret in Swarm settings first.")
         val client = try { SwarmSession.client(server) }
-            catch (e: IllegalArgumentException) { throw SetupProblem("The swarm server settings aren't valid. Use an HTTPS address and the dev secret in Swarm settings.") }
+            catch (e: IllegalArgumentException) { throw SetupProblem("The saved swarm secret isn't valid. Enter it again in Swarm settings.") }
         client to storage
     }
 

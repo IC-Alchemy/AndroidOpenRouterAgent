@@ -98,7 +98,7 @@ internal object SwarmSession {
             val (server, id) = try {
                 withContext(Dispatchers.IO) { storage.loadSwarmServer() to storage.swarmRunId() }
             } catch (e: CancellationException) { throw e } catch (_: Exception) { return AnswerResult.NOT_CONFIGURED }
-            if (id == null || server.baseUrl.isBlank() || server.secret.isBlank()) return AnswerResult.NOT_CONFIGURED
+            if (id == null || server.secret.isBlank()) return AnswerResult.NOT_CONFIGURED
             val built = try { clientFactory(server) } catch (_: Exception) { return AnswerResult.NOT_CONFIGURED }
             built to id
         }

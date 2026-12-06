@@ -179,7 +179,7 @@ private fun ColumnScope.ConversationSetup(agent: AgentViewModel) {
             // A conversation doesn't call tools, so models without tool support are useful here.
             requireTools = false,
             loading = agent.catalogLoading,
-            error = agent.catalogError ?: agent.selectedCustomModelError,
+            error = agent.catalogError,
             onRefresh = { agent.refreshModels() },
             onDismiss = { pickingSide = null },
             title = "Model for LLM ${index + 1}",

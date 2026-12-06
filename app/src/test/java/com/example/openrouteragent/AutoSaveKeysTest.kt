@@ -8,7 +8,7 @@ import org.junit.Test
 
 class AutoSaveKeysTest {
     private val openRouterKey = "sk-or-v1-0123456789abcdef"
-    private val saved = ConnectionFields(openRouterKey, "", emptyList(), "", "")
+    private val saved = ConnectionFields(openRouterKey, "", "", "")
 
     @Test
     fun pastedKeysLoseSpacesAndLineBreaks() {
