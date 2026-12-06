@@ -1,5 +1,6 @@
 package com.example.openrouteragent
 
+import androidx.compose.runtime.Immutable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
@@ -13,7 +14,10 @@ import androidx.compose.ui.text.style.TextDecoration
  * A small Markdown reader for agent replies: GitHub-style blocks (headings, paragraphs, fenced code, quotes,
  * nested and task lists, tables, rules) and inline emphasis, code, strikethrough and links.
  * Line breaks inside a paragraph are kept, as chat replies use them for layout.
+ *
+ * Immutable so a streaming reply only re-renders the block that changed: the blocks before it compare equal.
  */
+@Immutable
 internal sealed interface MdBlock {
     data class Heading(val level: Int, val text: String) : MdBlock
     data class Paragraph(val text: String) : MdBlock
@@ -24,6 +28,7 @@ internal sealed interface MdBlock {
     data object Rule : MdBlock
 }
 
+@Immutable
 internal data class MdListItem(val blocks: List<MdBlock>, val checked: Boolean? = null)
 
 internal enum class MdAlign { Start, Center, End }

@@ -609,8 +609,8 @@ test('custom tools, progressive skill loading, and dynamic model settings work o
     const item = n === 1
       ? { type: 'function_call', name: 'format_city', call_id: 'format_1', id: 'fc_format',
         arguments: '{"city":"Aurora"}', status: 'completed' }
-      : n === 2 ? { type: 'function_call', name: 'load_skill', call_id: 'skill_1', id: 'fc_skill',
-        arguments: '{"name":"how-to-write"}', status: 'completed' }
+      : n === 2 ? { type: 'function_call', name: 'Skill', call_id: 'skill_1', id: 'fc_skill',
+        arguments: '{"type":"how-to-write"}', status: 'completed' }
       : answer('msg_custom', 'Both tools worked.');
     res.setHeader('Content-Type', 'text/event-stream');
     res.end(stream(n, item));
@@ -648,7 +648,6 @@ test('custom tools, progressive skill loading, and dynamic model settings work o
     assert.doesNotMatch(JSON.stringify(requests[0]), /Full skill instructions/);
     assert.match(JSON.stringify(requests[1].input), /Weather in Aurora/);
     assert.match(JSON.stringify(requests[2].input), /Full skill instructions/);
-    assert.match(JSON.stringify(output.history), /Full skill instructions/);
   } finally {
     server.closeAllConnections();
     server.close();

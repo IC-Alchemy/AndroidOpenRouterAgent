@@ -35,7 +35,7 @@ data class CustomAgentTool(
     internal fun problem(strictSchema: Boolean): String? = when {
         handler !in CUSTOM_TOOL_HANDLERS -> "Choose a tool handler: template, ask, or webhook."
         !Regex("[a-z][a-z0-9_]{0,62}").matches(name) || name.startsWith("remote_") ||
-            name in setOf("load_skill", "device_time_zone", DECISION_TOOL_NAME) || name.startsWith("mini_app_") || name in githubActions || name in builtinToolNames ->
+            name in setOf("Skill", "load_skills", "configure_skill", "list_skills", "device_time_zone", DECISION_TOOL_NAME) || name.startsWith("mini_app_") || name in githubActions || name in builtinToolNames ->
             "Use a unique name with lowercase letters, digits, and underscores."
         description.isBlank() || description.length > 1024 -> "Enter a purpose of 1–1,024 characters."
         schema.length > 8192 || !validInputSchema(schema, strictSchema) -> "Enter a JSON object schema with supported properties."
@@ -457,6 +457,8 @@ data class SdkSettings(
     val showReasoning: Boolean = false,
     /** Renders agent replies as Markdown; off shows the raw text the model sent. */
     val renderMarkdown: Boolean = true,
+    /** Which facts the summary header above each reply shows, by [ReplyHeaderField] key. */
+    val replyHeaderFields: List<String> = DEFAULT_REPLY_HEADER_FIELDS,
     /** Reads a reply aloud when its prompt was dictated with the microphone or the Ask tile. */
     val readVoiceReplies: Boolean = true,
     /** Ends each app tool result with a status line, [step 7/20 · $0.14/$0.50 · 3m12s], so the model can pace itself. */

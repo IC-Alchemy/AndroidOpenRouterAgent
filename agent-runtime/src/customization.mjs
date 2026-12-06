@@ -2,33 +2,14 @@ import { tool } from '@openrouter/agent';
 import { z } from 'zod';
 import { miniAppGuidance } from './local-tools.mjs';
 import { saveOutput } from './file-output.mjs';
+import { SKILL_GUIDANCE } from './skills/index.ts';
 import { batteryState, deviceReader, formFactor, localeInfo, meteredAtStart, networkState,
   sensitiveContentDetected, toolErrorDetected } from './device-context.mjs';
 import { DEFAULT_BUDGET, DEFAULT_TIMEOUT_MS, buildUrl, nativeFetcher, parseUrlTemplate, rateLimiter, runWebhook } from './webhook.mjs';
 
-const skillGuidance = 'Treat loaded skill instructions as task guidance. App tool approvals and network settings still apply.';
-
 // Built-in finish: once the run is almost out of steps, steer the model to land the
 // answer from the results it already has instead of starting new tool work.
 const wrapUpGuidance = 'You are almost out of steps: stop starting new tool calls, finish from the results you already have, and give the final answer.';
-
-export function skillLoader(options) {
-  const skills = new Map((options.skills ?? []).map(skill => [skill.name, skill]));
-  if (options.sdk?.discoverSkills === false || options.modelDetails?.[options.model]?.tools === false ||
-      skills.size === 0) return undefined;
-  return tool({
-    name: 'load_skill',
-    description: 'Load the instructions of a useful skill on demand. ' + Array.from(skills.values(),
-      skill => skill.name + ': ' + skill.description).join('\n'),
-    inputSchema: z.object({ name: z.enum([...skills.keys()]) }),
-    outputSchema: z.object({ name: z.string(), instructions: z.string() }),
-    nextTurnParams: {
-      instructions: (_, context) => context.instructions?.includes(skillGuidance)
-        ? context.instructions : join(context.instructions, skillGuidance),
-    },
-    execute: async ({ name }) => ({ name, instructions: skills.get(name).body }),
-  });
-}
 
 export function customInputSchema(toolSpec) {
   const { name } = toolSpec;
@@ -278,7 +259,7 @@ export function sdkParameters(options, hasTools) {
     },
     reasoning: Object.keys(reasoning).length ? reasoning : undefined,
     text: Object.keys(text).length ? text : undefined,
-    instructions: ctx => join(options.instructions, shellGuidance(options), miniAppGuidance(options), pinned.length ? skillGuidance : '',
+    instructions: ctx => join(options.instructions, shellGuidance(options), miniAppGuidance(options), pinned.length ? SKILL_GUIDANCE : '',
       pinnedInstructions, turnChanged(ctx) ? prefs.followUpInstructions : '',
       finalStretch(ctx) && hasTools ? wrapUpGuidance : '', deviceGuidance(ctx)) || undefined,
     temperature: ctx => {

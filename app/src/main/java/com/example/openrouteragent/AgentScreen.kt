@@ -420,6 +420,7 @@ fun OpenRouterAgentScreen(agent: AgentViewModel = viewModel()) {
                         runProgress?.let {
                             AgentRunStatus(it, agent.approval != null, following,
                                 providerName = agent.runProviderName,
+                                headerFields = config.sdk.replyHeaderFields,
                                 onActivity = { showRunActivity = true }, onFollow = { following = true })
                         }
                         AgentInputBar(
@@ -493,6 +494,7 @@ fun OpenRouterAgentScreen(agent: AgentViewModel = viewModel()) {
                                             onOpenMedia = { viewingMedia = it },
                                             speaking = speaker.speakingId == entry.id,
                                             onSpeak = { speaker.toggle(entry.id, entry.text) },
+                                            headerFields = config.sdk.replyHeaderFields,
                                         )
                                     }
                                 }
@@ -505,7 +507,8 @@ fun OpenRouterAgentScreen(agent: AgentViewModel = viewModel()) {
                                     item("running") {
                                         if (runProgress != null) LiveAgentReply(runProgress,
                                             showReasoning = config.sdk.showReasoning, onShowReasoning = agent::setShowReasoning,
-                                            renderMarkdown = config.sdk.renderMarkdown)
+                                            renderMarkdown = config.sdk.renderMarkdown,
+                                            headerFields = config.sdk.replyHeaderFields)
                                     }
                                 }
                                 if (stoppedTurn != null) {
@@ -521,6 +524,7 @@ fun OpenRouterAgentScreen(agent: AgentViewModel = viewModel()) {
                                         LiveAgentReply(interrupted, interrupted = true,
                                             showReasoning = config.sdk.showReasoning, onShowReasoning = agent::setShowReasoning,
                                             renderMarkdown = config.sdk.renderMarkdown,
+                                            headerFields = config.sdk.replyHeaderFields,
                                             onRetry = { following = true; agent.retryTurn() },
                                             onRetryWithoutTools = if (!agent.chatMode && config.agentToolsEnabled()) {
                                                 { following = true; agent.retryTurn(toolsOff = true) }

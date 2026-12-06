@@ -1,8 +1,14 @@
 package com.example.openrouteragent
 
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -15,6 +21,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 
 private fun choices(vararg values: String): List<Pair<String, String>> =
     listOf("" to "Provider default") + values.map { it to it.replace('_', ' ').replaceFirstChar(Char::uppercaseChar) }
@@ -56,6 +63,7 @@ internal class SdkSettingsState(current: AgentConfig) {
     var detectRepetition by mutableStateOf(sdk.detectRepetition)
     var showReasoning by mutableStateOf(sdk.showReasoning)
     var renderMarkdown by mutableStateOf(sdk.renderMarkdown)
+    var replyHeaderFields by mutableStateOf(sdk.replyHeaderFields)
     var saveReasoning by mutableStateOf(sdk.saveReasoning)
     var readVoiceReplies by mutableStateOf(sdk.readVoiceReplies)
     var runFooter by mutableStateOf(sdk.runFooter)
@@ -144,6 +152,7 @@ internal class SdkSettingsState(current: AgentConfig) {
             followUpOutputTokens = number("followOutput", "Follow-up output limit"),
             followUpInstructions = value("followInstructions").trim(), showReasoning = showReasoning,
             renderMarkdown = renderMarkdown, saveReasoning = saveReasoning, readVoiceReplies = readVoiceReplies, runFooter = runFooter,
+            replyHeaderFields = replyHeaderFields,
             discoverSkills = discoverSkills, theme = value("theme"), detectRepetition = detectRepetition,
             strictFinalResponse = strictFinal, stopOnTool = value("stopTool").trim(), finalResponse = value("finalResponse"),
             finalDirective = value("finalDirective").trim(), toolTimeoutSeconds = number("timeout", "Tool timeout"),
@@ -314,4 +323,27 @@ internal fun ColumnScope.ReplyDisplaySettings(state: SdkSettingsState) {
     }
     ToggleLine("Read voice replies aloud", state.readVoiceReplies) { state.readVoiceReplies = it }
     ToggleLine("Show step, cost and time to the model after each tool", state.runFooter) { state.runFooter = it }
+    OutlinedSection(title = "Reply summary header") {
+        Note("The facts drawn on one line above each reply. The line swipes sideways when they do not fit.")
+        ReplyHeaderFieldPicker(state)
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ReplyHeaderFieldPicker(state: SdkSettingsState) {
+    FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        ReplyHeaderField.entries.forEach { field ->
+            val selected = field.key in state.replyHeaderFields
+            FilterChip(
+                selected = selected,
+                onClick = {
+                    state.replyHeaderFields = if (selected) state.replyHeaderFields - field.key
+                    else state.replyHeaderFields + field.key
+                },
+                label = { Text(field.label) },
+                modifier = Modifier.heightIn(min = 48.dp),
+            )
+        }
+    }
 }

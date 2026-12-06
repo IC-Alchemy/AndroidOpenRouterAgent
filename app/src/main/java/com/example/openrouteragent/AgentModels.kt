@@ -155,6 +155,12 @@ data class ChatEntry(
     val media: List<ChatMedia> = emptyList(),
     /** Output tokens per second over the reply's generation time, reasoning included. */
     val tokensPerSecond: Double? = null,
+    /** How long the run took, from its first event to this saved reply. */
+    val durationMillis: Long? = null,
+    /** How full the model's context window was when the reply finished, as a percentage. */
+    val contextPercent: Int? = null,
+    /** Which model call of the run produced this reply. */
+    val step: Int? = null,
     /** The skill a user message was sent with, from a "/skill-name" command. */
     val skill: String? = null,
     val stopClass: StopClass = StopClass.OTHER,

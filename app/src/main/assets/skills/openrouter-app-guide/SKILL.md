@@ -79,7 +79,7 @@ With the updated swarm server, every agent receives live shared spend and remain
 
 ### Persistent sandbox
 
-If the swarm server has a sandbox broker, enable **Sandbox shell** on the agents that need execution in their team editor. The Python Data Analyst, Python Automation Engineer, Node JS Prototype Builder and Build Verifier recommend it. Each selected agent has its own VPS workspace with Bash, Python and Node.js. It can install public PyPI wheels and npm packages with separate tools. Files and packages persist when you continue the same run. Publish text deliverables through the run's result file tool to make them available to download.
+Each local agent in an OpenRouter-backed swarm can use a private offline OpenRouter shell for quick checks. If a build or test needs the shared project files, assign one **VPS Build Verifier** in the team editor when the server has a broker. That agent can install public PyPI wheels and npm packages with dedicated tools. The VPS workspace and its packages persist when you continue the same run. Use the result file tool to publish deliverables. The server can run final command checks without an assigned verifier.
 
 Name the agents or say how many local agents should start, then check the initial assignments and names in the proposed team. The lead counts toward that number. Hosted helpers are attached to an agent.
 

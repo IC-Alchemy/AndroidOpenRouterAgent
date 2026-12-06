@@ -10,7 +10,6 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNull
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -45,12 +44,12 @@ class CompactChatLayoutLogicTest {
     }
 
     @Test
-    fun replyDetailsSummaryJoinsEveryPartOrIsNullWhenThereIsNone() {
-        assertNull(replyDetailsSummary(false, 0, emptyList(), 0, 0))
-        assertEquals("2 sources · 1 search", replyDetailsSummary(false, 0, emptyList(), 2, 1))
+    fun eachFoldedPartNamesItselfInItsOwnRow() {
+        assertEquals("1 tool call", toolCallsSummary(1))
+        assertEquals("3 tool calls", toolCallsSummary(3))
         val step = ShellExecutionStep(containerId = "c", commands = listOf("ls"), results = emptyList(), files = emptyList())
-        assertEquals("Reasoning · 1 tool call · 2 sandbox runs · 19 sources · 4 searches",
-            replyDetailsSummary(true, 1, listOf(step, step), 19, 4))
+        assertEquals("2 sandbox runs", sandboxRunsSummary(listOf(step, step)))
+        assertEquals("2 sources · 1 search", sourcesSummary(2, 1))
     }
 
     @Test
@@ -76,6 +75,7 @@ class CompactChatLayoutTest {
         val progress = AgentProgress(
             started = 0L,
             phase = "tools",
+            answer = "Building the catalog as files.",
             tools = ids.map { LiveTool(it, "shell", if (it == "9") "in_progress" else "completed", "echo $it") },
             timeline = listOf(LiveBlock.Answer("Building the catalog as files.")) + ids.map { LiveBlock.ToolCall(it) },
         )
@@ -83,6 +83,7 @@ class CompactChatLayoutTest {
 
         composeRule.onNodeWithText("Building the catalog as files.").assertIsDisplayed()
         composeRule.onAllNodesWithText("shell · completed").assertCountEquals(0)
+        composeRule.onNodeWithText("Details").performClick()
         composeRule.onNodeWithText("9 tool calls · shell ×9 · 1 running").performClick()
         composeRule.onAllNodesWithText("shell · completed")[0].assertIsDisplayed()
     }

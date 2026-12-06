@@ -1009,6 +1009,9 @@ class AgentViewModel internal constructor(
                             .joinToString("\n").ifBlank { null },
                         media = result.media,
                         tokensPerSecond = progress?.rate?.finished(SystemClock.elapsedRealtime())?.averageTokensPerSecond,
+                        durationMillis = progress?.let { SystemClock.elapsedRealtime() - it.started },
+                        contextPercent = progress?.context?.percent,
+                        step = progress?.step,
                         toolActivity = progress?.tools.orEmpty().map {
                             ToolActivity(it.name, it.status, it.detail)
                         }

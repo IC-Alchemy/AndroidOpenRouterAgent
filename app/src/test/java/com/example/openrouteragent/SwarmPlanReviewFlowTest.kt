@@ -276,8 +276,8 @@ class SwarmPlanReviewFlowTest {
             agents = listOf(proposal.agents[0].copy(skills = listOf("code_review")), proposal.agents[1].copy(skills = emptyList(), enableShell = true))))
         showReview()
         // The shell agent shows the automatic shell skill, which has no remove control.
-        compose.onNodeWithContentDescription("Sandbox shell, added automatically").performScrollTo().assertExists()
-        compose.onNodeWithContentDescription("Remove skill Sandbox shell").assertDoesNotExist()
+        compose.onNodeWithContentDescription("VPS Build Verifier, added automatically").performScrollTo().assertExists()
+        compose.onNodeWithContentDescription("Remove skill VPS Build Verifier").assertDoesNotExist()
         compose.onNodeWithContentDescription("Remove skill Code review").performScrollTo().performClick()
         assertEquals(emptyList<String>(), draft.proposal.agents[0].skills)
         compose.onAllNodesWithText("Add skill")[0].performScrollTo().performClick()
@@ -296,7 +296,7 @@ class SwarmPlanReviewFlowTest {
         showReview()
         compose.onNodeWithContentDescription("Edit Producer").performScrollTo().performClick()
         compose.onNode(isToggleable() and hasAnyAncestor(isDialog())).performScrollTo().performClick()
-        compose.onNodeWithText("Saving turns it off for UX Writer", substring = true).assertExists()
+        compose.onNodeWithText("Saving transfers VPS workspace access from UX Writer.").assertExists()
         compose.onNodeWithText("Save").performClick()
         assertEquals(listOf(true, false), draft.proposal.agents.map { it.enableShell })
     }

@@ -1,21 +1,34 @@
 package com.example.openrouteragent
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material3.ColorScheme
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.Surface
@@ -23,10 +36,17 @@ import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -35,6 +55,15 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 internal val StudioHairlineWidth = 0.75.dp
+
+/** The spacing steps the app uses, so gaps stay on one ladder instead of drifting per screen. */
+internal object StudioSpacing {
+    val xs = 4.dp
+    val sm = 8.dp
+    val md = 12.dp
+    val lg = 16.dp
+    val xl = 24.dp
+}
 
 internal val StudioDarkColorScheme: ColorScheme = darkColorScheme(
     primary = Color(0xFF38BDF8),
@@ -236,6 +265,69 @@ internal fun StudioRailBlock(
                     .weight(1f)
                     .padding(horizontal = 10.dp, vertical = 2.dp),
                 content = content,
+            )
+        }
+    }
+}
+
+/**
+ * A row that opens to show more, with the chevron, the 48dp target and the screen-reader state every disclosure in the
+ * app shares. [key] keys the open state, so a row keeps its place in a list that reorders as a reply streams.
+ * [collapsed] is drawn under the header while the row is shut, for a row that has something worth a glance.
+ */
+@Composable
+internal fun StudioDisclosure(
+    key: String,
+    modifier: Modifier = Modifier,
+    showLabel: String = "Show details",
+    hideLabel: String = "Hide details",
+    header: @Composable RowScope.() -> Unit,
+    collapsed: @Composable ColumnScope.() -> Unit = {},
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    var expanded by rememberSaveable(key) { mutableStateOf(false) }
+    val motion = MaterialTheme.motionScheme
+    Column(modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .semantics { stateDescription = if (expanded) "Expanded" else "Collapsed" }
+                .clickable(role = Role.Button, onClickLabel = if (expanded) hideLabel else showLabel) {
+                    expanded = !expanded
+                },
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(StudioSpacing.sm),
+        ) {
+            Row(
+                modifier = Modifier.weight(1f),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(StudioSpacing.sm),
+                content = header,
+            )
+            Icon(
+                imageVector = if (expanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(18.dp),
+            )
+        }
+        AnimatedVisibility(
+            visible = expanded,
+            enter = fadeIn(motion.defaultEffectsSpec()) + expandVertically(motion.defaultSpatialSpec()),
+            exit = fadeOut(motion.defaultEffectsSpec()) + shrinkVertically(motion.defaultSpatialSpec()),
+        ) {
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(bottom = StudioSpacing.sm),
+                verticalArrangement = Arrangement.spacedBy(StudioSpacing.sm),
+                content = content,
+            )
+        }
+        if (!expanded) {
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(bottom = StudioSpacing.xs),
+                verticalArrangement = Arrangement.spacedBy(StudioSpacing.xs),
+                content = collapsed,
             )
         }
     }

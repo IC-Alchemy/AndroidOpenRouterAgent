@@ -1,55 +1,57 @@
 package com.example.openrouteragent
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Warning
-import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.ui.platform.LocalUriHandler
 import java.io.File
 
 @Composable
@@ -97,6 +99,114 @@ internal fun agentResponseReportContentColor(
     colors: androidx.compose.material3.ColorScheme,
 ): Color = if (isWarningCard) colors.onErrorContainer else colors.primary
 
+/**
+ * The card every agent reply is drawn in: one line of facts over the reply's text, with everything the run did folded
+ * behind Details. A saved reply and a streaming one differ only in what they put inside.
+ */
+@Composable
+internal fun ReplyCard(
+    facts: List<ReplyHeaderFact>,
+    containerColor: Color,
+    borderColor: Color,
+    expanded: Boolean,
+    onToggleDetails: () -> Unit,
+    modifier: Modifier = Modifier,
+    dotColor: Color? = null,
+    onCopy: (() -> Unit)? = null,
+    text: @Composable ColumnScope.() -> Unit,
+    details: @Composable ColumnScope.() -> Unit,
+) {
+    val motion = MaterialTheme.motionScheme
+    Card(
+        modifier = modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.medium,
+        colors = CardDefaults.cardColors(containerColor = containerColor),
+        border = BorderStroke(StudioHairlineWidth, borderColor),
+    ) {
+        Column(
+            modifier = Modifier.padding(start = StudioSpacing.md, end = StudioSpacing.xs, top = StudioSpacing.xs,
+                bottom = StudioSpacing.sm),
+            verticalArrangement = Arrangement.spacedBy(StudioSpacing.sm),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (dotColor != null) StudioStatusDot(dotColor, modifier = Modifier.padding(start = 4.dp))
+                ReplyHeaderFacts(facts, containerColor, Modifier.weight(1f))
+                onCopy?.let { SymbolAction("Copy reply", StudioSymbols.Copy, onClick = it) }
+                DetailsToggle(expanded, onToggleDetails)
+            }
+            text()
+            AnimatedVisibility(
+                visible = expanded,
+                enter = fadeIn(motion.defaultEffectsSpec()) + expandVertically(motion.defaultSpatialSpec()),
+                exit = fadeOut(motion.defaultEffectsSpec()) + shrinkVertically(motion.defaultSpatialSpec()),
+            ) {
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = StudioSpacing.xs),
+                    verticalArrangement = Arrangement.spacedBy(StudioSpacing.sm),
+                    content = details,
+                )
+            }
+        }
+    }
+}
+
+/**
+ * The chosen facts on one line that swipes sideways, so a header with every field on stays one line tall. The right
+ * edge fades while there is more to scroll to. A screen reader reads the whole line as one sentence.
+ */
+@Composable
+private fun ReplyHeaderFacts(facts: List<ReplyHeaderFact>, fadeColor: Color, modifier: Modifier = Modifier) {
+    if (facts.isEmpty()) {
+        Spacer(modifier)
+        return
+    }
+    val scroll = rememberScrollState()
+    Box(modifier) {
+        Row(
+            modifier = Modifier.fillMaxWidth().horizontalScroll(scroll)
+                .semantics(mergeDescendants = true) { contentDescription = facts.spokenSummary() },
+            horizontalArrangement = Arrangement.spacedBy(StudioSpacing.md),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            facts.forEach { fact ->
+                Text(
+                    fact.text,
+                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    softWrap = false,
+                )
+            }
+        }
+        if (scroll.canScrollForward) {
+            Box(
+                Modifier.align(Alignment.CenterEnd).width(20.dp).fillMaxHeight()
+                    .background(Brush.horizontalGradient(listOf(Color.Transparent, fadeColor))),
+            )
+        }
+    }
+}
+
+@Composable
+private fun DetailsToggle(expanded: Boolean, onToggle: () -> Unit) {
+    Row(
+        modifier = Modifier.heightIn(min = 48.dp)
+            .semantics { stateDescription = if (expanded) "Expanded" else "Collapsed" }
+            .clickable(role = Role.Button, onClickLabel = if (expanded) "Hide details" else "Show details") { onToggle() }
+            .padding(horizontal = StudioSpacing.sm),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Text("Details", style = MaterialTheme.typography.labelMedium)
+        Icon(
+            imageVector = if (expanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(18.dp),
+        )
+    }
+}
+
 @Composable
 internal fun AgentResponseCard(
     entry: ChatEntry,
@@ -109,209 +219,80 @@ internal fun AgentResponseCard(
     onOpenMedia: (ChatMedia) -> Unit = {},
     speaking: Boolean = false,
     onSpeak: (() -> Unit)? = null,
+    headerFields: List<String> = DEFAULT_REPLY_HEADER_FIELDS,
 ) {
+    val colors = MaterialTheme.colorScheme
     val isWarningCard = entry.isError || entry.isModerated
-    val containerColor = if (isWarningCard) {
-        MaterialTheme.colorScheme.errorContainer
-    } else {
-        MaterialTheme.colorScheme.surfaceContainerLow
-    }
-
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(14.dp),
-        colors = CardDefaults.cardColors(containerColor = containerColor),
-        border = BorderStroke(
-            StudioHairlineWidth,
-            if (isWarningCard) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.outlineVariant
-        )
-    ) {
-        Column(
-            modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 12.dp, bottom = 4.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            // Main Assistant Text
-            Row(verticalAlignment = Alignment.Top) {
-                if (isWarningCard) {
-                    Icon(
-                        imageVector = Icons.Default.Warning,
-                        contentDescription = if (entry.isModerated) "Content policy warning" else "Error",
-                        tint = MaterialTheme.colorScheme.error,
-                        modifier = Modifier
-                            .padding(end = 8.dp, top = 2.dp)
-                            .size(18.dp)
-                    )
-                }
-                // Errors and moderation notices come from the app, not the model, so they stay plain text.
-                if (renderMarkdown && !isWarningCard) {
-                    MarkdownText(entry.text, Modifier.weight(1f), color = MaterialTheme.colorScheme.onSurface)
-                } else {
-                    CopyableText(
-                        text = entry.text,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = if (isWarningCard) MaterialTheme.colorScheme.onErrorContainer
-                            else MaterialTheme.colorScheme.onSurface,
-                    )
-                }
+    var expanded by rememberSaveable(entry.id) { mutableStateOf(false) }
+    val facts = remember(entry, headerFields) { replyHeaderFacts(entry).selectedFields(headerFields) }
+    val copy: (() -> Unit)? = if (isWarningCard) null else { { onCopyText(entry.text) } }
+    ReplyCard(
+        facts = facts,
+        dotColor = if (isWarningCard) colors.error else null,
+        containerColor = if (isWarningCard) colors.errorContainer else colors.surfaceContainerLow,
+        borderColor = if (isWarningCard) colors.error else colors.outlineVariant,
+        expanded = expanded,
+        onToggleDetails = { expanded = !expanded },
+        onCopy = copy,
+        text = {
+            // Errors and moderation notices come from the app, not the model, so they stay plain text.
+            if (renderMarkdown && !isWarningCard) {
+                MarkdownText(entry.text, style = MaterialTheme.typography.bodyLarge, color = colors.onSurface)
+            } else {
+                CopyableText(
+                    text = entry.text,
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = if (isWarningCard) colors.onErrorContainer else colors.onSurface,
+                )
             }
-
             if (entry.media.isNotEmpty() && !isWarningCard) GeneratedImages(entry.media, mediaFile, onOpenMedia)
-
             entry.notice?.let {
-                CopyableText(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.tertiary)
+                CopyableText(it, style = MaterialTheme.typography.bodySmall, color = colors.tertiary)
             }
-
-            // Reasoning, tool activity, sandbox runs and sources share one folded row, so they never crowd out the reply.
-            ReplyDetailsDisclosure(entry, showReasoning, onFileClick)
-
-            // Footer with usage metadata, Copy reply (when safe), and Report button on every AI bubble
-            HorizontalDivider(
-                thickness = StudioHairlineWidth,
-                color = MaterialTheme.colorScheme.outlineVariant,
-            )
-            val usageDetails = replyUsageDetails(entry.modelUsed, entry.usage, entry.tokensPerSecond)
-            var showUsageDetails by rememberSaveable(entry.id) { mutableStateOf(false) }
-            val footerTextColor = if (isWarningCard) MaterialTheme.colorScheme.onErrorContainer
-                else MaterialTheme.colorScheme.onSurfaceVariant
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                if (usageDetails.isNotEmpty()) {
-                    // Unweighted actions are measured first, so the cost line takes what's left
-                    // and never pushes the buttons off a narrow phone.
-                    ReplyUsageToggle(
-                        summary = replyUsageSummary(entry.usage, entry.tokensPerSecond),
-                        expanded = showUsageDetails,
-                        color = footerTextColor,
-                        onToggle = { showUsageDetails = !showUsageDetails },
-                        modifier = Modifier.weight(1f, fill = false),
-                    )
-                } else {
-                    Spacer(Modifier.weight(1f))
-                }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (!isWarningCard) {
-                        SymbolAction("Copy reply", StudioSymbols.Copy, onClick = { onCopyText(entry.text) })
-                        if (onSpeak != null) {
-                            SymbolAction(if (speaking) "Stop reading" else "Read aloud",
-                                if (speaking) Icons.Default.Close else StudioSymbols.Speaker, onClick = onSpeak)
-                        }
-                    }
+        },
+        details = {
+            ReplyDetailsContent(entry, showReasoning, onFileClick)
+            replyUsageDetails(entry.modelUsed, entry.usage, entry.tokensPerSecond).forEach { line ->
+                CopyableText(
+                    line,
+                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                    color = colors.onSurfaceVariant,
+                )
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                if (!isWarningCard && onSpeak != null) {
                     SymbolAction(
-                        label = "Report", icon = Icons.Default.Warning,
-                        onClick = onReport,
-                        colors = ButtonDefaults.textButtonColors(
-                            contentColor = agentResponseReportContentColor(isWarningCard, MaterialTheme.colorScheme),
-                        ),
+                        label = if (speaking) "Stop reading" else "Read aloud",
+                        icon = if (speaking) Icons.Default.Close else StudioSymbols.Speaker,
+                        onClick = onSpeak,
                     )
                 }
+                SymbolAction(
+                    label = "Report",
+                    icon = Icons.Default.Warning,
+                    onClick = onReport,
+                    colors = ButtonDefaults.textButtonColors(
+                        contentColor = agentResponseReportContentColor(isWarningCard, colors),
+                    ),
+                )
             }
-            AnimatedVisibility(visible = showUsageDetails && usageDetails.isNotEmpty()) {
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
-                ) {
-                    usageDetails.forEach { line ->
-                        CopyableText(
-                            line,
-                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
-                            color = footerTextColor,
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-/**
- * One line under a reply showing only what the turn cost. Tapping it shows or hides
- * the model and token details below the footer.
- */
-@Composable
-internal fun ReplyUsageToggle(
-    summary: String,
-    expanded: Boolean,
-    color: Color,
-    onToggle: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    Row(
-        modifier = modifier
-            .heightIn(min = 48.dp)
-            .clickable(
-                role = Role.Button,
-                onClickLabel = if (expanded) "Hide usage details" else "Show usage details",
-                onClick = onToggle,
-            )
-            .semantics(mergeDescendants = true) {
-                contentDescription = "Reply cost"
-                stateDescription = if (expanded) "Expanded" else "Collapsed"
-            }
-            .padding(end = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            text = summary,
-            style = MaterialTheme.typography.labelSmall,
-            fontFamily = FontFamily.Monospace,
-            color = color,
-            maxLines = 1,
-            softWrap = false,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f, fill = false),
-        )
-        Icon(
-            imageVector = if (expanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
-            contentDescription = null,
-            tint = color,
-            modifier = Modifier.size(16.dp),
-        )
-    }
+        },
+    )
 }
 
 @Composable
 internal fun CollapsibleReasoningBox(summary: String) {
-    var expanded by rememberSaveable { mutableStateOf(false) }
-    StudioRailBlock(
-        railColor = MaterialTheme.colorScheme.primary,
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                .semantics { stateDescription = if (expanded) "Expanded" else "Collapsed" }
-                .clickable(role = Role.Button) { expanded = !expanded },
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+    StudioRailBlock(railColor = MaterialTheme.colorScheme.primary, modifier = Modifier.fillMaxWidth()) {
+        StudioDisclosure(
+            key = "reasoning",
+            showLabel = "Show reasoning",
+            hideLabel = "Hide reasoning",
+            header = { Text("Reasoning", style = MaterialTheme.typography.labelMedium) },
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    Icons.Default.Info,
-                    contentDescription = null,
-                    modifier = Modifier.size(15.dp),
-                    tint = MaterialTheme.colorScheme.primary
-                )
-                Spacer(Modifier.width(6.dp))
-                Text(
-                    text = "Reasoning",
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.SemiBold
-                )
-            }
-            Icon(
-                imageVector = if (expanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
-                contentDescription = null,
-                modifier = Modifier.size(18.dp)
-            )
-        }
-        AnimatedVisibility(visible = expanded) {
             CopyableText(
                 text = summary,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(bottom = 10.dp),
             )
         }
     }

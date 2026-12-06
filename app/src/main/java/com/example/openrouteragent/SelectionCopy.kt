@@ -156,27 +156,9 @@ internal fun CopyableText(
     } else Modifier
     SelectionCopyField(text, keepSelectionOnReplacement = keepSelectionOnReplacement) { value, onChange ->
         val displayed = value.annotatedString
-        val links = displayed.getStringAnnotations(REPLY_LINK, 0, displayed.length) +
-            displayed.getStringAnnotations(MARKDOWN_URL_TAG, 0, displayed.length)
-        val displayedText by rememberUpdatedState(displayed)
-        val replyLinkTaps = if (displayed.getStringAnnotations(REPLY_LINK, 0, displayed.length).isEmpty()) Modifier
-        else Modifier.pointerInput(uriHandler, onLinkClick) {
-            // Observe taps without consuming the gestures used for text selection and scrolling.
-            awaitEachGesture {
-                val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-                val url = layout?.replyLinkAt(displayedText, down.position)
-                if (url != null) {
-                    val up = waitForUpOrCancellation(PointerEventPass.Initial)
-                    if (up != null && up.uptimeMillis - down.uptimeMillis < viewConfiguration.longPressTimeoutMillis &&
-                        (up.position - down.position).getDistance() < viewConfiguration.touchSlop &&
-                        layout?.replyLinkAt(displayedText, up.position) == url) {
-                        openLink(url)
-                    }
-                }
-            }
-        }
+        val links = displayed.getStringAnnotations(MARKDOWN_URL_TAG, 0, displayed.length)
         // Expose selectable static text to accessibility services while keeping the native handle and toolbar UI.
-        Box(modifier.then(markdownLinkTaps).then(replyLinkTaps).clearAndSetSemantics {
+        Box(modifier.then(markdownLinkTaps).clearAndSetSemantics {
             this.text = value.annotatedString
             textSelectionRange = value.selection
             getTextLayoutResult { results -> layout?.let { results.add(it) } ?: false }
@@ -203,14 +185,6 @@ internal fun CopyableText(
             )
         }
     }
-}
-
-private fun TextLayoutResult.replyLinkAt(text: AnnotatedString, position: Offset): String? {
-    if (layoutInput.text.text != text.text) return null
-    val index = getOffsetForPosition(position)
-    val hit = listOf(index, index - 1).firstOrNull { it in text.indices && getBoundingBox(it).contains(position) }
-        ?: return null
-    return text.getStringAnnotations(REPLY_LINK, hit, hit + 1).firstOrNull()?.item
 }
 
 @Composable
