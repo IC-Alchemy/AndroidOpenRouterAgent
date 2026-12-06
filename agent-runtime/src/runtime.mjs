@@ -2,6 +2,7 @@ import { OpenRouter, deserializeConversationState, serializeConversationState,
   hasToolCall, maxCost, maxTokensUsed, serverTool, stepCountIs, tool } from '@openrouter/agent';
 import { HTTPClient } from '@openrouter/sdk/lib/http';
 import { agentResourcesTool } from './introspection.mjs';
+import { meteredAtStart, readDeviceSnapshot } from './device-context.mjs';
 import { withRunStatus } from './run-status.mjs';
 import { customTool, sdkParameters, webhookTarget } from './customization.mjs';
 import { SKILL_TOOL_NAMES, createSkillTools } from './skills/index.ts';
@@ -55,7 +56,9 @@ export function buildTools(options, events, signal, meter = { started: Date.now(
     if (options.fileIds?.length) environment.fileIds = options.fileIds;
     tools.push(serverTool({ type: 'openrouter:shell', parameters: { engine: 'openrouter', environment } }));
   }
-  if (options.webSearch) tools.push(serverTool({ type: 'openrouter:web_search' }));
+  // Web search stays off on a metered or roaming connection: it is a server tool, so it
+  // can only be decided when the run starts. The instructions say so when it is off.
+  if (options.webSearch && !meteredAtStart(options)) tools.push(serverTool({ type: 'openrouter:web_search' }));
   if (options.dateTime) tools.push(serverTool({ type: 'openrouter:datetime' }));
   if (options.webFetch) tools.push(serverTool({ type: 'openrouter:web_fetch' }));
   if (options.workspaceFiles && !options.projectFolder) tools.push(serverTool({ type: 'openrouter:files' }));
@@ -77,6 +80,13 @@ export function buildTools(options, events, signal, meter = { started: Date.now(
     tools.push(...miniAppTools(events.local));
   }
   if (options.modelDetails?.[options.model]?.tools !== false) tools.push(...builtinTools(options, events ?? {}));
+  // The calendar tool reads Android calendar data: without the runtime permission it can
+  // only fail, so it stays out of the run. The instructions say how to grant it.
+  // A missing signal (tests, non-Android shells) leaves the tool in place.
+  if (readDeviceSnapshot(options)?.calendarGranted === false) {
+    const at = tools.findIndex(item => item.function?.name === 'calendar');
+    if (at >= 0) tools.splice(at, 1);
+  }
   const seen = new Set(tools.map(t => t.config?.type));
   const subagentNames = new Set();
   for (const item of options.extraTools ?? []) {
@@ -173,6 +183,13 @@ export function buildCall(options, tools, approval, signal, observe) {
     hooks: {
       PreToolUse: [{ handler: async ({ toolName, toolInput }) => {
         if (signal.aborted) return { block: 'The run was cancelled.' };
+        // Fail closed: a calendar call while the runtime permission is revoked is
+        // refused here with a usable message, instead of failing inside the tool.
+        if (toolName === 'calendar' && readDeviceSnapshot(options)?.calendarGranted === false) {
+          observe?.toolStarted(toolName, 'failed', 'Calendar permission is not granted.');
+          return { block: 'Calendar permission is not granted. Ask the user to grant calendar permission in ' +
+            'Android Settings so calendar events can be read.' };
+        }
         const isMcp = toolName.startsWith('remote_');
         let endpoint = isMcp ? options.mcpUrl : undefined;
         const hook = webhooks.get(toolName);

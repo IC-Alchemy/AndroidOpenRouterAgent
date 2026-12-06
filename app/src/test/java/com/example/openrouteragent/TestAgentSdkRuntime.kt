@@ -30,6 +30,7 @@ internal class TestAgentSdkRuntime(app: Application, private val server: MockWeb
         files: OpenRouterRunFiles,
         onAppAction: (suspend (String, JSONObject) -> JSONObject)?,
         onCheckpoint: (RunCheckpoint) -> Unit,
+        inputModality: JSONObject?,
     ): SdkRunResult = withContext(Dispatchers.IO) {
         val request = Request.Builder().url(server.url("/v1/responses"))
             .header("Authorization", "Bearer ${settings.apiKey}")

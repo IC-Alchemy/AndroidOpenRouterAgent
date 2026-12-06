@@ -143,6 +143,8 @@ internal open class AgentSdkRuntime(private val context: Context) {
         files: OpenRouterRunFiles = OpenRouterRunFiles(),
         onAppAction: (suspend (String, JSONObject) -> JSONObject)? = null,
         onCheckpoint: (RunCheckpoint) -> Unit = {},
+        /** How the prompt arrived (speech recognizer vs keyboard) with ASR confidence when known. */
+        inputModality: JSONObject? = null,
     ): SdkRunResult = withContext(Dispatchers.Main.immediate) {
         check(activeRun == null)
         val direct = isOpenAiModel(model.id)
@@ -191,7 +193,8 @@ internal open class AgentSdkRuntime(private val context: Context) {
                 // Direct-provider credentials stay in Android. The SDK uses a placeholder with native transport.
                 val runSettings = if (direct) settings.forOpenAiRun()
                     .copy(decisionsTool = run.decisions != null && settings.decisionsTool) else settings
-                runtimeOptions(runSettings, workspace, prompt, model, catalog, guide, files, onAppAction != null).put("id", run.id)
+                runtimeOptions(runSettings, workspace, prompt, model, catalog, guide, files,
+                    onAppAction != null, context, inputModality).put("id", run.id)
             }
             runtime.evaluateJavascript(
                 "typeof globalThis.AgentRuntime?.start === 'function' && " +
@@ -530,6 +533,10 @@ internal open class AgentSdkRuntime(private val context: Context) {
             }
         }
 
+        /** Live read-only device telemetry for the agent runtime (built-in dynamic parameters). Never throws. */
+        @JavascriptInterface
+        fun deviceState(): String = runCatching { deviceSnapshot(context.applicationContext).toString() }.getOrDefault("{}")
+
         /** Returns a stored attachment or image as a data URL ("url") or bare base64 ("b64"), or "" when it is gone. */
         @JavascriptInterface
         fun readMedia(runId: String, kind: String, file: String): String {
@@ -710,6 +717,7 @@ internal fun runtimeOptions(
     config: AgentConfig, workspace: Workspace, prompt: String, model: CatalogModel,
     catalog: List<CatalogModel> = listOf(model), guide: SavedAgentSkill? = null,
     files: OpenRouterRunFiles = OpenRouterRunFiles(), appActions: Boolean = false,
+    context: Context? = null, inputModality: JSONObject? = null,
 ): JSONObject {
     val attachments = files.attachments
     val transcript = JSONArray()
@@ -763,4 +771,11 @@ internal fun runtimeOptions(
             JSONObject(Json.encodeToString(CustomAgentTool.serializer(), it))
         } + listOfNotNull(decisionToolSpec().takeIf { decisionToolEnabled(config) })))
         .put("skills", JSONArray(skills.map { JSONObject(Json.encodeToString(SavedAgentSkill.serializer(), it)) }))
+        .also {
+            // Live device telemetry for the runtime's built-in dynamic parameters; the runtime
+            // re-reads it on every turn through the bridge and falls back to this copy.
+            // Unit tests call without a context and simply get no device snapshot.
+            if (context != null) it.put("device", deviceSnapshot(context))
+            if (inputModality != null) it.put("inputModality", inputModality)
+        }
 }

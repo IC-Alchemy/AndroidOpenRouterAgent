@@ -108,6 +108,8 @@ class AgentViewModel internal constructor(
     var promptText by mutableStateOf("")
     /** True while the composer holds dictated text; that turn's reply is then read aloud. */
     var promptFromVoice by mutableStateOf(false)
+    /** Speech-recognition confidence (0..1) for the dictated text, when the recognizer reported one. */
+    var promptAsrConfidence by mutableStateOf<Float?>(null)
     /** A finished reply to read aloud. The screen speaks it and clears it. */
     var replyToSpeak by mutableStateOf<ChatEntry?>(null)
     var isLoading by mutableStateOf(true)
@@ -821,7 +823,10 @@ class AgentViewModel internal constructor(
             return
         }
         val spoken = promptFromVoice && config.sdk.readVoiceReplies
+        val fromVoice = promptFromVoice
+        val asrConfidence = promptAsrConfidence
         promptFromVoice = false
+        promptAsrConfidence = null
         // A reply that stopped stays in the chat: it moves into the messages before the next one is sent.
         val priorWorkspace = scopedWorkspace(workspace.withStoppedTurnKept())
         val area = fileArea()
@@ -912,7 +917,10 @@ class AgentViewModel internal constructor(
                             onAppAction = if (currentConfig.sdk.toolChoice == "none") null else { name, args ->
                                 executeAppAction(area, gitHubAccess, name, args)
                             },
-                            onCheckpoint = { checkpoint = it })
+                            onCheckpoint = { checkpoint = it },
+                            inputModality = JSONObject().put("source",
+                                if (fromVoice) "speech_recognizer" else "soft_keyboard")
+                                .apply { asrConfidence?.let { put("asrConfidence", it.toDouble()) } })
                         // A reply cut off by the output token limit isn't what the model meant to say: ask it to go on
                         // from where it stopped, in the same conversation, and join the parts into one reply.
                         val cut = sdkResult.result
