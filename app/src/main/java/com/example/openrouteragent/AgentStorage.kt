@@ -20,6 +20,8 @@ import javax.crypto.spec.GCMParameterSpec
 private const val KEY_ALIAS = "openrouter_agent_api_key"
 private const val TRANSFORMATION = "AES/GCM/NoPadding"
 private const val ANDROID_KEYSTORE = "AndroidKeyStore"
+/** Models saved by the removed custom-provider feature. A saved one falls back to the default model. */
+private const val REMOVED_CUSTOM_MODEL_PREFIX = "custom/"
 
 class AgentStorage internal constructor(context: Context, private val key: () -> SecretKey) {
     constructor(context: Context) : this(context, ::androidKey)
@@ -39,20 +41,20 @@ class AgentStorage internal constructor(context: Context, private val key: () ->
         removeLegacyProviderSettings(raw)
         // Tools saved by older versions are brought up to the current record format.
         return saved.copy(customTools = saved.customTools.map { it.migrated() },
+            model = if (saved.model.startsWith(REMOVED_CUSTOM_MODEL_PREFIX)) DEFAULT_MODEL else saved.model,
             apiKey = readSecret("encrypted_key", "key_iv"),
             mcpToken = readSecret("encrypted_mcp_token", "mcp_token_iv"),
             managementKey = readSecret("encrypted_management_key", "management_key_iv"),
             activityManagementKey = readSecret("encrypted_activity_management_key", "activity_management_key_iv"),
             openAiKey = readSecret("encrypted_openai_key", "openai_key_iv"),
-            modelProviders = decodeProviderKeys(readSecret("encrypted_model_provider_keys", "model_provider_keys_iv"),
-                saved.modelProviders),
             workspaceKeys = readSecret("encrypted_workspace_keys", "workspace_keys_iv").takeIf { it.isNotBlank() }
                 ?.let { json.decodeFromString<Map<String, String>>(it) }.orEmpty())
     }
 
     private fun removeLegacyProviderSettings(raw: String?) {
         val obsoleteKeys = prefs.all.keys.filter {
-            it.startsWith("encrypted_provider_") || it.startsWith("provider_iv_")
+            it.startsWith("encrypted_provider_") || it.startsWith("provider_iv_") ||
+                it == "encrypted_model_provider_keys" || it == "model_provider_keys_iv"
         }
         val legacyConfig = raw?.let(::JSONObject)?.takeIf { it.has("activeProviderId") || it.has("customProviders") }
         if (obsoleteKeys.isEmpty() && legacyConfig == null) return
@@ -75,15 +77,13 @@ class AgentStorage internal constructor(context: Context, private val key: () ->
     }
 
     fun saveConfig(config: AgentConfig) {
-        val clean = config.copy(apiKey = "", mcpToken = "", managementKey = "", openAiKey = "", workspaceKeys = emptyMap(),
-            modelProviders = config.modelProviders.map { it.copy(apiKey = "") })
+        val clean = config.copy(apiKey = "", mcpToken = "", managementKey = "", openAiKey = "", workspaceKeys = emptyMap())
         val edit = prefs.edit().putString("config", json.encodeToString(AgentConfig.serializer(), clean))
         putSecret(edit, "encrypted_key", "key_iv", config.apiKey)
         putSecret(edit, "encrypted_mcp_token", "mcp_token_iv", config.mcpToken)
         putSecret(edit, "encrypted_management_key", "management_key_iv", config.managementKey)
         putSecret(edit, "encrypted_activity_management_key", "activity_management_key_iv", config.activityManagementKey)
         putSecret(edit, "encrypted_openai_key", "openai_key_iv", config.openAiKey)
-        putSecret(edit, "encrypted_model_provider_keys", "model_provider_keys_iv", encodeProviderKeys(config.modelProviders))
         putSecret(edit, "encrypted_workspace_keys", "workspace_keys_iv",
             if (config.workspaceKeys.isEmpty()) "" else json.encodeToString(config.workspaceKeys))
         if (!edit.commit()) throw IOException("Android could not save settings.")
@@ -101,15 +101,21 @@ class AgentStorage internal constructor(context: Context, private val key: () ->
         edit.putString(ivKey, Base64.encodeToString(cipher.iv, Base64.NO_WRAP))
     }
 
-    internal fun loadSwarmServer() = com.example.openrouteragent.data.swarm.SwarmServer(
-        prefs.getString("swarm_base", "").orEmpty(), readSecret("encrypted_swarm_secret", "swarm_secret_iv"))
+    internal fun loadSwarmServer(): com.example.openrouteragent.data.swarm.SwarmServer {
+        removeSavedSwarmEndpoint()
+        return com.example.openrouteragent.data.swarm.SwarmServer(
+            com.example.openrouteragent.data.swarm.SWARM_BASE_URL, readSecret("encrypted_swarm_secret", "swarm_secret_iv"))
+    }
     internal fun saveSwarmServer(server: com.example.openrouteragent.data.swarm.SwarmServer) {
-        val edit = prefs.edit().putString("swarm_base", server.baseUrl)
-        if (prefs.getString("swarm_base", "") != server.baseUrl || readSecret("encrypted_swarm_secret", "swarm_secret_iv") != server.secret) {
-            edit.remove("swarm_run")
-        }
+        val edit = prefs.edit()
+        if (readSecret("encrypted_swarm_secret", "swarm_secret_iv") != server.secret) edit.remove("swarm_run")
         putSecret(edit, "encrypted_swarm_secret", "swarm_secret_iv", server.secret)
         if (!edit.commit()) throw IOException("Could not save swarm settings.")
+    }
+    /** The server moved to a fixed address: forget a saved one, and the run that belonged to it. */
+    private fun removeSavedSwarmEndpoint() {
+        if (!prefs.contains("swarm_base")) return
+        prefs.edit().remove("swarm_base").remove("swarm_run").apply()
     }
     internal fun loadSwarmGoals(): List<com.example.openrouteragent.data.swarm.SwarmGoal> = prefs.getString("swarm_goals", null)?.let {
         runCatching { json.decodeFromString(kotlinx.serialization.builtins.ListSerializer(com.example.openrouteragent.data.swarm.SwarmGoal.serializer()), it) }.getOrNull()

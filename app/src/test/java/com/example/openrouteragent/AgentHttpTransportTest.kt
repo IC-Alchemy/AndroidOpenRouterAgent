@@ -1,6 +1,5 @@
 package com.example.openrouteragent
 
-import okhttp3.HttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
@@ -17,8 +16,6 @@ import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 
 private const val FAKE_KEY = "sk-or-v1-test-secret"
-private const val PROVIDER_KEY = "sk-custom-test-secret"
-private val customProvider = ModelProvider("test", "Test Provider", " https://provider.example/compatible/v1/// ", apiKey = PROVIDER_KEY)
 
 class AgentHttpTransportTest {
     @Test
@@ -49,75 +46,6 @@ class AgentHttpTransportTest {
         val message = outcome.value as String
         assertTrue(message, "OpenAI HTTP 401" in message)
         assertFalse(message, FAKE_KEY in message)
-    }
-
-    @Test
-    fun customProvidersUseTheirOwnChatCompletionsUrlAndKey() = withTransport(custom = true) { server, run ->
-        val first = "data: {\"choices\":[{\"delta\":{\"content\":\"Hello\"},\"finish_reason\":\"stop\"}]}"
-        // The keepalive generates no Responses output and the unterminated data line needs an EOF flush.
-        server.enqueue(MockResponse().setBody(": ${" ".repeat(8192)}\n\n$first"))
-        val requestBody = """{"model":"mock/model","messages":[],"stream":true}"""
-        assertEquals("end", run.start(target = AgentTarget.Custom(customProvider), requestBody = requestBody).kind)
-        val request = server.takeRequest()
-        assertEquals("https://provider.example/compatible/v1/chat/completions", run.urls.single().toString())
-        assertEquals("/compatible/v1/chat/completions", request.path)
-        assertEquals("POST", request.method)
-        assertEquals(requestBody, request.body.readUtf8())
-        assertEquals("Bearer $PROVIDER_KEY", request.getHeader("Authorization"))
-        assertNull(request.getHeader("HTTP-Referer"))
-        assertNull(request.getHeader("X-OpenRouter-Title"))
-        assertTrue(run.headerValue.contains("text/event-stream"))
-        val body = run.body.toString()
-        assertTrue(body, "event: response.output_text.delta" in body && "\"delta\":\"Hello\"" in body)
-        assertTrue(body, "event: response.completed" in body && body.endsWith("data: [DONE]\n\n"))
-        assertFalse(body, first in body)
-    }
-
-    @Test
-    fun customProvider401NamesTheKeySettingAndRedactsEchoedSecrets() = withTransport(custom = true) { server, run ->
-        server.enqueue(MockResponse().setResponseCode(401).setHeader("x-request-id", "echo-$PROVIDER_KEY")
-            .setBody("""{"error":{"message":"Invalid token $PROVIDER_KEY"}}"""))
-        val outcome = run.start(target = AgentTarget.Custom(customProvider))
-        assertEquals("error", outcome.kind)
-        val message = outcome.value as String
-        assertTrue(message, message.startsWith("Test Provider HTTP 401."))
-        assertTrue(message, "Check the Test Provider key in Settings." in message)
-        assertTrue(message, "Invalid token [API key]" in message)
-        assertFalse(message, PROVIDER_KEY in message)
-        assertFalse(run.logs.any { PROVIDER_KEY in it })
-    }
-
-    @Test
-    fun customProviderDoesNotFollowRedirects() = withTransport(custom = true) { server, run ->
-        server.enqueue(MockResponse().setResponseCode(307).setHeader("Location", "http://localhost:${server.port}/collect"))
-        server.enqueue(sse("data: [DONE]\n\n"))
-        val outcome = run.start(target = AgentTarget.Custom(customProvider))
-        assertEquals("error", outcome.kind)
-        assertTrue(outcome.value.toString(), "Test Provider HTTP 307" in outcome.value.toString())
-        assertEquals(1, server.requestCount)
-    }
-
-    @Test
-    fun customProviderRejectsHttpUrlsBeforeOpeningTheConnection() = withTransport(custom = true) { server, run ->
-        val httpProvider = customProvider.copy(baseUrl = "http://provider.example/v1")
-        val outcome = run.start(target = AgentTarget.Custom(httpProvider))
-        assertEquals("error", outcome.kind)
-        assertTrue(outcome.value.toString(), "Test Provider" in outcome.value.toString())
-        assertTrue(run.urls.isEmpty())
-        assertEquals(0, server.requestCount)
-    }
-
-    @Test
-    fun customProviderRedactsEmbeddedErrorsAndFinishesAtDone() = withTransport(idleSeconds = 1, custom = true) { server, run ->
-        val error = "event: error\ndata: {\"message\":\"Invalid token $PROVIDER_KEY\"}\n\n"
-        // The provider leaves the connection open after the terminal event.
-        server.enqueue(sse(error + " ".repeat(16384)).throttleBody(error.length.toLong(), 3, TimeUnit.SECONDS))
-        assertEquals("end", run.start(target = AgentTarget.Custom(customProvider)).kind)
-        val body = run.body.toString()
-        assertTrue(body, "event: response.failed" in body && "Invalid token [API key]" in body)
-        assertTrue(body, body.endsWith("data: [DONE]\n\n"))
-        assertFalse(body, PROVIDER_KEY in body)
-        assertFalse(run.logs.any { PROVIDER_KEY in it })
     }
 
     @Test
@@ -340,7 +268,6 @@ class AgentHttpTransportTest {
 
     private class Run(
         private val transport: AgentHttpTransport, private val idleSeconds: Long?, val logs: List<String>,
-        val urls: List<HttpUrl>,
     ) {
         val retries: MutableList<String> = Collections.synchronizedList(mutableListOf())
         val body = StringBuilder()
@@ -372,7 +299,7 @@ class AgentHttpTransportTest {
         }
     }
 
-    private fun withTransport(idleSeconds: Long? = null, custom: Boolean = false, block: (MockWebServer, Run) -> Unit) {
+    private fun withTransport(idleSeconds: Long? = null, block: (MockWebServer, Run) -> Unit) {
         // Bind and address the server by IP literal. "localhost" can also resolve to ::1, and after a
         // failed connection OkHttp tries the next address, where nothing is listening.
         val host = "127.0.0.1"
@@ -380,20 +307,11 @@ class AgentHttpTransportTest {
         val server = MockWebServer()
         server.start(loopback, 0)
         val logs = Collections.synchronizedList(mutableListOf<String>())
-        val urls = Collections.synchronizedList(mutableListOf<HttpUrl>())
         val client = OkHttpClient.Builder().connectTimeout(5, TimeUnit.SECONDS)
             .readTimeout(DEFAULT_STREAM_IDLE_SECONDS, TimeUnit.SECONDS)
             .retryOnConnectionFailure(false)
-            .followRedirects(custom).followSslRedirects(custom)
-            .apply {
-                if (custom) addInterceptor { chain ->
-                    val request = chain.request()
-                    urls += request.url
-                    // Check the validated HTTPS URL above, then route to the local HTTP test server.
-                    val local = request.url.newBuilder().scheme("http").host(host).port(server.port).build()
-                    chain.proceed(request.newBuilder().url(local).build())
-                }
-            }.build()
+            .followRedirects(false).followSslRedirects(false)
+            .build()
         val transport = AgentHttpTransport(
             endpoint = server.url("/api/v1/responses").newBuilder().host(host).build(),
             openAiEndpoint = server.url("/v1/responses").newBuilder().host(host).build(),
@@ -404,7 +322,7 @@ class AgentHttpTransportTest {
             environment = { "screen off, app in the background" },
         )
         try {
-            block(server, Run(transport, idleSeconds, logs, urls))
+            block(server, Run(transport, idleSeconds, logs))
         } finally {
             transport.cancelRun("run")
             server.shutdown()

@@ -94,7 +94,8 @@ class ReplayActivityTest {
         forgetFileProviderRoots()
         SwarmSession.resetForTests()
         SwarmSession.storageFactory = { testAgentStorage(it as Application) }
-        SwarmSession.clientFactory = { SwarmApiClient(it, allowHttpForTests = true) }
+        // The app always talks to its own service; the test points that client at the mock instead.
+        SwarmSession.clientFactory = { SwarmApiClient(SwarmServer(requireNotNull(server).url("/").toString(), it.secret)) }
         cleanFiles()
     }
     @After fun tearDown() { server?.shutdown(); SwarmSession.resetForTests(); cleanFiles() }
@@ -127,7 +128,7 @@ class ReplayActivityTest {
         replies.forEach { mock.enqueue(it) }
         mock.start()
         val storage = testAgentStorage(app)
-        storage.saveSwarmServer(SwarmServer(mock.url("/").toString(), "test-secret"))
+        storage.saveSwarmServer(SwarmServer(secret = "test-secret"))
         storage.saveConfig(AgentConfig(apiKey = key, model = "m/default"))
         return mock
     }

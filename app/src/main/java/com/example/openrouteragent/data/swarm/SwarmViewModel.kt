@@ -114,8 +114,8 @@ internal class SwarmViewModel(application: Application) : AndroidViewModel(appli
         if (_busy.value) return
         work {
             val (server,id) = withContext(Dispatchers.IO) { storage.loadSwarmServer() to storage.swarmRunId() }
-            _configured.value = server.baseUrl.isNotBlank() && server.secret.isNotBlank()
-            if (id != null && server.baseUrl.isNotBlank() && server.secret.isNotBlank()) {
+            _configured.value = server.secret.isNotBlank()
+            if (id != null && server.secret.isNotBlank()) {
                 SwarmSession.attach(SwarmSession.client(server), server, id)
             } else if (SwarmSession.attachedId != null) SwarmSession.detach()
         }
@@ -180,8 +180,8 @@ internal class SwarmViewModel(application: Application) : AndroidViewModel(appli
         _review.value = PlanReview.Planning
         try {
             val server = withContext(Dispatchers.IO) { storage.loadSwarmServer() }
-            if (server.baseUrl.isBlank() || server.secret.isBlank()) {
-                _review.value = PlanReview.Failed("Connect your swarm server in Settings first. Nothing was launched.")
+            if (server.secret.isBlank()) {
+                _review.value = PlanReview.Failed("Add your swarm dev secret in Settings first. Nothing was launched.")
                 return@work
             }
             val proposal = SwarmSession.client(server).propose(request, provider).let { p ->

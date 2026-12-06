@@ -52,7 +52,6 @@ internal enum class AgentEndpoint { Responses, ChatCompletions }
 internal sealed class AgentTarget(val label: String) {
     data object OpenRouter : AgentTarget("OpenRouter")
     data object OpenAi : AgentTarget("OpenAI")
-    class Custom(val provider: ModelProvider) : AgentTarget(provider.name)
 }
 
 /** Timeouts and retry limits for one OpenRouter Responses stream. */
@@ -127,12 +126,6 @@ internal class AgentHttpTransport(
         @Volatile var response: Response? = null
         @Volatile var pendingRetry: ScheduledFuture<*>? = null
         val reading = AtomicBoolean()
-        // Only the active reader touches the translator and its queue.
-        val translator = if (target is AgentTarget.Custom) {
-            ChatStreamTranslator(diagnostics.model.orEmpty(), redactError = ::redact)
-        } else null
-        val translatedChunks = ArrayDeque<ByteArray>()
-        var upstreamEnded = false
 
         fun redact(text: String): String = text.redact(apiKey)
     }
@@ -152,41 +145,21 @@ internal class AgentHttpTransport(
         val idle = (idleSeconds ?: policy.idleTimeoutSeconds).coerceAtLeast(1)
         // The runtime's direct Chat Completions calls are OpenRouter features.
         require(target == AgentTarget.OpenRouter || route == AgentEndpoint.Responses)
-        val provider = (target as? AgentTarget.Custom)?.provider
-        val bearer = provider?.apiKey?.trim() ?: apiKey
         val url = when (target) {
             AgentTarget.OpenAi -> openAiEndpoint
             AgentTarget.OpenRouter -> if (route == AgentEndpoint.Responses) endpoint
                 else endpoint.newBuilder().encodedPath("/api/v1/chat/completions").build()
-            is AgentTarget.Custom -> {
-                val base = normalizeBaseUrl(target.provider.baseUrl)
-                val customUrl = base?.let { "$it/chat/completions".toHttpUrlOrNull() }
-                val problem = when {
-                    customUrl == null -> "${target.label} has an invalid base URL. Check it in Settings."
-                    bearer.isEmpty() -> "Add your ${target.label} API key in Settings to use ${model ?: "this provider"}."
-                    bearer.any { it.code !in 33..126 } -> "The ${target.label} API key has characters that can't be sent. Check it in Settings."
-                    else -> null
-                }
-                if (problem != null) {
-                    emit("error", problem.redact(bearer))
-                    return
-                }
-                checkNotNull(customUrl)
-            }
         }
         val request = Request.Builder().url(url)
-            .header("Authorization", "Bearer $bearer")
+            .header("Authorization", "Bearer $apiKey")
             .apply { if (target == AgentTarget.OpenRouter) openRouterAttribution() }
             .header("Accept", if (route == AgentEndpoint.Responses) "text/event-stream, application/json" else "application/json")
             .post(body.toRequestBody(jsonType))
             .build()
-        val perRequest = if (idle == policy.idleTimeoutSeconds && provider == null) client else client.newBuilder()
-            .readTimeout(idle, TimeUnit.SECONDS)
-            .apply {
-                if (provider != null) followRedirects(false).followSslRedirects(false)
-            }.build()
+        val perRequest = if (idle == policy.idleTimeoutSeconds) client else client.newBuilder()
+            .readTimeout(idle, TimeUnit.SECONDS).build()
         val exchange = Exchange(key, request, perRequest, StreamDiagnostics("$runId/$requestId", model, idle),
-            route, target, bearer, emit)
+            route, target, apiKey, emit)
         if (active.putIfAbsent(key, exchange) != null) return
         attempt(exchange)
     }
@@ -223,11 +196,6 @@ internal class AgentHttpTransport(
                     finish(exchange, "error", httpFailure(exchange, response.code, response.header("Retry-After"), detail))
                     return
                 }
-                if (exchange.translator != null && (response.code == 204 || response.code == 205)) {
-                    response.close()
-                    finish(exchange, "error", httpFailure(exchange, response.code, null, null))
-                    return
-                }
                 exchange.response = response
                 if (active[exchange.key] !== exchange) {
                     response.close()
@@ -235,8 +203,7 @@ internal class AgentHttpTransport(
                 }
                 exchange.emit("headers", JSONObject()
                     .put("status", response.code)
-                    .put("contentType", if (exchange.translator != null) "text/event-stream"
-                        else response.header("Content-Type") ?: "application/octet-stream")
+                    .put("contentType", response.header("Content-Type") ?: "application/octet-stream")
                     .put("retryAfter", response.header("Retry-After")?.let(exchange::redact)))
             }
         })
@@ -268,14 +235,10 @@ internal class AgentHttpTransport(
             val chunk = try {
                 if (active[key] !== exchange) return@execute
                 val bytes = ByteArray(8192)
-                if (exchange.translator != null) {
-                    readTranslated(exchange, response, bytes)?.let { encode(it, it.size) }
-                } else {
-                    val count = response.body.source().read(bytes)
-                    if (count < 0) null else {
-                        exchange.diagnostics.received(bytes, count)
-                        encode(bytes, count)
-                    }
+                val count = response.body.source().read(bytes)
+                if (count < 0) null else {
+                    exchange.diagnostics.received(bytes, count)
+                    encode(bytes, count)
                 }
             } catch (e: IOException) {
                 if (active[key] === exchange) finish(exchange, "error", failure(exchange, e, beforeHeaders = false))
@@ -292,24 +255,6 @@ internal class AgentHttpTransport(
                 exchange.emit("chunk", chunk)
             }
         }
-    }
-
-    private fun readTranslated(exchange: Exchange, response: Response, bytes: ByteArray): ByteArray? {
-        val translator = checkNotNull(exchange.translator)
-        // A partial SSE line or a keepalive can produce no events. The WebView is still waiting for this pull.
-        while (exchange.translatedChunks.isEmpty() && !exchange.upstreamEnded && active[exchange.key] === exchange) {
-            val count = response.body.source().read(bytes)
-            val events = if (count < 0) translator.finish() else {
-                exchange.diagnostics.received(bytes, count)
-                translator.feed(bytes, count)
-            }
-            exchange.translatedChunks.addAll(events)
-            if (count < 0 || translator.isFinished) {
-                exchange.upstreamEnded = true
-                response.close()
-            }
-        }
-        return exchange.translatedChunks.removeFirstOrNull()
     }
 
     fun cancel(runId: String, requestId: String) {
@@ -341,9 +286,6 @@ internal class AgentHttpTransport(
         val message = when {
             error is SocketTimeoutException && beforeHeaders ->
                 "$host did not answer within ${diagnostics.idleSeconds} s$retried."
-            error is SocketTimeoutException && exchange.target is AgentTarget.Custom ->
-                "$host sent no data for ${diagnostics.idleSeconds} s, so the app stopped waiting. " +
-                    "Retry or raise the stream idle timeout in SDK settings."
             error is SocketTimeoutException ->
                 "$host sent no data for ${diagnostics.idleSeconds} s, so the app stopped waiting. The model " +
                     "or a hosted tool may still be working. Retry, raise the stream idle timeout in SDK settings, " +
@@ -352,7 +294,7 @@ internal class AgentHttpTransport(
                 "Android could not reach $host$retried. Check your network connection."
             error is javax.net.ssl.SSLException -> "Android could not establish a secure connection to $host."
             beforeHeaders -> "The $host connection failed$retried ($reason)."
-            diagnostics.toolStarted && exchange.target !is AgentTarget.Custom ->
+            diagnostics.toolStarted ->
                 "The $host stream closed unexpectedly ($reason). A hosted tool had started in this response, " +
                     "so it was not simply sent again."
             else -> "The $host stream closed unexpectedly ($reason). $STREAM_DROP_SAFE_TO_RESEND, " +
@@ -370,7 +312,6 @@ internal class AgentHttpTransport(
         val status = when (val target = exchange.target) {
             AgentTarget.OpenRouter -> "OpenRouter HTTP $code. ${openRouterAdvice(code, model, retryAfter)}"
             AgentTarget.OpenAi -> "OpenAI HTTP $code. ${openAiAdvice(code, model, retryAfter)}"
-            is AgentTarget.Custom -> customStatus(target.label, code, model, retryAfter)
         }
         val retried = if (diagnostics.retries > 0) " Gave up after ${diagnostics.retries} retries." else ""
         log(exchange.redact("http-error ${diagnostics.describe()}"))
@@ -391,21 +332,6 @@ internal class AgentHttpTransport(
             ?: "OpenRouter rate-limited this key. Wait a moment before retrying."
         in 500..599 -> "OpenRouter or the model provider failed."
         else -> "OpenRouter returned an unexpected status."
-    }
-
-    private fun customStatus(name: String, code: Int, model: String, retryAfter: String?): String {
-        val advice = when (code) {
-            204, 205 -> "$name returned no completion. Check the base URL in Settings."
-            400 -> "$name rejected the request. Check that $model supports the enabled tools."
-            402 -> "Check your account balance on $name."
-            404 -> "$name could not find the endpoint or $model. Check the base URL in Settings and the model in Models."
-            408 -> "$name timed out waiting for the request."
-            413 -> "The conversation is too large for $model. Start a new chat."
-            429 -> retryAfter?.let { "$name rate-limited this key and asked to wait ${it.trim()} s." }
-                ?: return providerStatusMessage(name, code)
-            else -> return providerStatusMessage(name, code)
-        }
-        return "$name HTTP $code. $advice"
     }
 
     private fun openAiAdvice(code: Int, model: String, retryAfter: String?): String = when (code) {

@@ -57,7 +57,7 @@ internal sealed interface RunSource {
 internal sealed interface RunsSection {
     /** The request is in flight. */
     data object Loading : RunsSection
-    /** No swarm server is saved, so there is nothing to ask. */
+    /** No dev secret is saved, so there is nothing to ask. */
     data object NotConfigured : RunsSection
     data class Failed(val message: String) : RunsSection
     data class Ready(val items: List<RunListItem>) : RunsSection
@@ -78,7 +78,7 @@ internal fun runsFailureText(e: Throwable): String = when {
     e is SwarmHttpException -> "The swarm server couldn't list its runs (HTTP ${e.code}). Try again in a moment."
     e is SerializationException -> "The swarm server's reply wasn't in the format this app expects, so no replays can be listed. Try again, or update the server."
     e is IOException -> "Couldn't reach the swarm server. Check the connection, then try again."
-    e is IllegalArgumentException -> "The swarm server settings aren't valid. Fix them in Swarm settings, then try again."
+    e is IllegalArgumentException -> "The saved swarm secret isn't valid. Fix it in Swarm settings, then try again."
     else -> "Couldn't load the runs. Try again."
 }
 
@@ -115,7 +115,7 @@ internal class RunsViewModel(application: Application) : AndroidViewModel(applic
     private val library = RunsLibrary(
         fetchServer = {
             val server = withContext(Dispatchers.IO) { SwarmSession.storageFactory(app).loadSwarmServer() }
-            if (server.baseUrl.isBlank() || server.secret.isBlank()) null else SwarmSession.client(server).runs()
+            if (server.secret.isBlank()) null else SwarmSession.client(server).runs()
         },
         readSaved = { ReplayStore(replayStoreDir(app)).list() })
     val server = library.server
@@ -171,7 +171,7 @@ internal class RunsViewModel(application: Application) : AndroidViewModel(applic
             verticalArrangement = Arrangement.spacedBy(8.dp)) {
             item { SwarmSectionHeader("On server") }
             section(server, saved = false, loadingText = "Loading runs from the server", emptyText = "No runs on the server yet.",
-                notConfiguredText = "Connect your swarm server in Swarm settings to see its runs here.", onOpen, onRetry, zone, locale)
+                notConfiguredText = "Add your swarm dev secret in Swarm settings to see its runs here.", onOpen, onRetry, zone, locale)
             item { SwarmSectionHeader("Saved on phone") }
             section(saved, saved = true, loadingText = "Loading saved replays", emptyText = "Nothing saved on this phone yet. Open a run and choose Save offline.",
                 notConfiguredText = "", onOpen, onRetry, zone, locale)

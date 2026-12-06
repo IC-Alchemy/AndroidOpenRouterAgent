@@ -94,7 +94,7 @@ import com.example.openrouteragent.data.swarm.*
             enabled = !busy && blocker == null, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
             Icon(Icons.Default.PlayArrow, null); Spacer(Modifier.width(8.dp)); Text("Approve and launch")
         }
-        Text(blocker ?: "Starts a run with exactly this plan and team. Your $providerName key goes to your swarm server for this run only.",
+        Text(blocker ?: "Starts a run with exactly this plan and team. Your $providerName key goes to the swarm service for this run only.",
             style = MaterialTheme.typography.bodySmall, color = if (blocker != null) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant)
         notice?.let { LauncherNotice(it, error = true) }
         TextButton(enabled = !busy, onClick = onStartOver, modifier = Modifier.heightIn(min = 48.dp)) { Text("Start over from your request") }

@@ -63,7 +63,7 @@ import kotlinx.coroutines.launch
  */
 internal val SETTINGS_SECTIONS = listOf(
     "keys" to "Keys", "tools" to "Tools", "routing" to "Routing", "model" to "Model",
-    "followup" to "Follow-up", "limits" to "Limits", "display" to "Display", "swarm" to "Swarm (Dev)",
+    "followup" to "Follow-up", "limits" to "Limits", "display" to "Display", "swarm" to "Swarm",
 )
 
 /** The page Settings opens on: Keys until an OpenRouter key is saved, then Tools. */
@@ -101,7 +101,6 @@ internal fun SettingsBottomSheet(
     }
     var showApiKey by remember { mutableStateOf(false) }
     var openAiKey by remember { mutableStateOf(initialConfig.openAiKey) }
-    var modelProviders by remember { mutableStateOf(initialConfig.modelProviders) }
     var showOpenAiKey by remember { mutableStateOf(false) }
     var openAiTestResult by remember { mutableStateOf<String?>(null) }
     var openAiWebSearch by remember { mutableStateOf(initialConfig.openAiWebSearch) }
@@ -142,8 +141,7 @@ internal fun SettingsBottomSheet(
     val uriHandler = LocalUriHandler.current
     val choices = ModelChoices(agent.availableModels, agent.catalogLoading, agent.catalogError) { agent.refreshModels() }
     val hasOpenAi = openAiKey.isNotBlank()
-    val hasDirectProvider = hasOpenAi || modelProviders.any { it.apiKey.isNotBlank() }
-    val base = initialConfig.copy(apiKey = apiKey, openAiKey = openAiKey, modelProviders = modelProviders,
+    val base = initialConfig.copy(apiKey = apiKey, openAiKey = openAiKey,
         openAiWebSearch = openAiWebSearch,
         openAiImageGeneration = openAiImageGeneration, openAiCodeInterpreter = openAiCodeInterpreter,
         openAiFileSearchStores = openAiFileSearchStores.trim(), enableShellSandbox = enableShell, enableWebSearch = enableWeb,
@@ -162,12 +160,10 @@ internal fun SettingsBottomSheet(
     var pasted by remember { mutableStateOf(false) }
     var autoSaveNote by remember { mutableStateOf<String?>(null) }
     var autoSaveError by remember { mutableStateOf(false) }
-    val edited = ConnectionFields(apiKey, openAiKey, modelProviders, mcpUrl, mcpToken)
+    val edited = ConnectionFields(apiKey, openAiKey, mcpUrl, mcpToken)
     LaunchedEffect(edited) {
         val next = autoSaveFields(savedFields, edited) ?: return@LaunchedEffect
-        // The provider editor already waited before it changed the list.
-        val onlyProviders = next.copy(modelProviders = savedFields.modelProviders) == savedFields
-        delay(if (pasted || onlyProviders) AUTO_SAVE_PASTE_DELAY_MS else AUTO_SAVE_DELAY_MS)
+        delay(if (pasted) AUTO_SAVE_PASTE_DELAY_MS else AUTO_SAVE_DELAY_MS)
         pasted = false
         val before = savedFields
         autoSaveNote = "Saving…"
@@ -188,9 +184,7 @@ internal fun SettingsBottomSheet(
                 autoSaveNote = "Not saved while a reply is running. Tap Save settings once it finishes."
             } catch (e: Exception) {
                 autoSaveError = true
-                autoSaveNote = next.modelProviders.fold(
-                    "Not saved: " + e.userMessage(next.apiKey).redact(next.openAiKey).redact(next.mcpToken),
-                ) { message, provider -> message.redact(provider.apiKey) }
+                autoSaveNote = "Not saved: " + e.userMessage(next.apiKey).redact(next.openAiKey).redact(next.mcpToken)
             }
         }
     }
@@ -226,9 +220,7 @@ internal fun SettingsBottomSheet(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                error = modelProviders.fold(e.userMessage(apiKey.trim()).redact(openAiKey)) { message, provider ->
-                    message.redact(provider.apiKey)
-                }
+                error = e.userMessage(apiKey.trim()).redact(openAiKey)
             } finally {
                 working = false
             }
@@ -389,18 +381,10 @@ internal fun SettingsBottomSheet(
                                 Text("Removing the key hides OpenAI (direct) models.", style = MaterialTheme.typography.bodySmall)
                             }
                         }
-                        CustomProviderSettings(
-                            providers = modelProviders,
-                            onChange = { modelProviders = it; error = null },
-                            openRouterKey = apiKey,
-                            openAiKey = openAiKey,
-                            enabled = !working,
-                            onTest = agent::validateProviderKey,
-                        )
                     }
                     "tools" -> {
                         OutlinedSection(title = "Agent tools", highlighted = true) {
-                            if (hasDirectProvider) {
+                            if (hasOpenAi) {
                                 Note("Hosted tools named openrouter:… and workspace files require an OpenRouter model.")
                             }
                             if (hasOpenAi) {
@@ -522,7 +506,7 @@ internal fun SettingsBottomSheet(
                         }
 
                         OutlinedSection(title = "OpenRouter plugins") {
-                            if (hasDirectProvider) OpenRouterOnlyNote()
+                            if (hasOpenAi) OpenRouterOnlyNote()
                             SettingsToggleRow("Response healing (response-healing)", "Repairs malformed JSON replies. " +
                                 "OpenRouter applies it only to replies that aren't streamed and use a JSON response format.",
                                 responseHealing, { responseHealing = it })
@@ -539,7 +523,7 @@ internal fun SettingsBottomSheet(
                                 modifier = Modifier.fillMaxWidth(), minLines = 2, maxLines = 8)
                         }
                     }
-                    "routing" -> RoutingSettings(sdkState, choices, showOpenRouterOnlyNote = hasDirectProvider, routedPrice)
+                    "routing" -> RoutingSettings(sdkState, choices, showOpenRouterOnlyNote = hasOpenAi, routedPrice)
                     "model" -> {
                         OutlinedSection(title = "System instructions") {
                             CopyableOutlinedTextField(instructions, { instructions = it },

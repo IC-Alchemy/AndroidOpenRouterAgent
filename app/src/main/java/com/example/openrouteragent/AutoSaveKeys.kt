@@ -44,7 +44,6 @@ internal fun httpsAddressLooksComplete(raw: String): Boolean {
 internal data class ConnectionFields(
     val apiKey: String,
     val openAiKey: String,
-    val modelProviders: List<ModelProvider>,
     val mcpUrl: String,
     val mcpToken: String,
 ) {
@@ -53,7 +52,6 @@ internal data class ConnectionFields(
         var next = config
         if (apiKey != saved.apiKey) next = next.copy(apiKey = apiKey)
         if (openAiKey != saved.openAiKey) next = next.copy(openAiKey = openAiKey)
-        if (modelProviders != saved.modelProviders) next = next.copy(modelProviders = modelProviders)
         if (mcpUrl != saved.mcpUrl) next = next.copy(mcpUrl = mcpUrl)
         if (mcpToken != saved.mcpToken) next = next.copy(mcpToken = mcpToken)
         return next
@@ -63,7 +61,6 @@ internal data class ConnectionFields(
         fun of(config: AgentConfig) = ConnectionFields(
             apiKey = config.apiKey.trim(),
             openAiKey = config.openAiKey.trim(),
-            modelProviders = config.modelProviders,
             mcpUrl = config.mcpUrl.trim(),
             mcpToken = config.mcpToken.trim(),
         )
@@ -81,8 +78,6 @@ internal fun autoSaveFields(saved: ConnectionFields, edited: ConnectionFields): 
     val next = ConnectionFields(
         apiKey = key(edited.apiKey, saved.apiKey, KeyKind.OpenRouter),
         openAiKey = key(edited.openAiKey, saved.openAiKey, KeyKind.OpenAi),
-        // Providers reach this list only from the provider editor, which checks them first, or from Remove.
-        modelProviders = edited.modelProviders,
         mcpUrl = mcpUrl,
         // A token is only used with an MCP endpoint.
         mcpToken = if (mcpUrl.isBlank()) saved.mcpToken else key(edited.mcpToken, saved.mcpToken, KeyKind.Other),

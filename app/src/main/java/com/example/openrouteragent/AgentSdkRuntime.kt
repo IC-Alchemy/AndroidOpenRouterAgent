@@ -145,13 +145,8 @@ internal open class AgentSdkRuntime(private val context: Context) {
         onCheckpoint: (RunCheckpoint) -> Unit = {},
     ): SdkRunResult = withContext(Dispatchers.Main.immediate) {
         check(activeRun == null)
-        val provider = settings.customProviderForRun(model.id)
         val direct = isOpenAiModel(model.id)
-        val target = when {
-            provider != null -> AgentTarget.Custom(provider)
-            direct -> AgentTarget.OpenAi
-            else -> AgentTarget.OpenRouter
-        }
+        val target = if (direct) AgentTarget.OpenAi else AgentTarget.OpenRouter
         if (direct && settings.openAiKey.isBlank()) {
             throw IOException("Add your OpenAI API key in Settings to use ${model.name}.")
         }
@@ -162,7 +157,7 @@ internal open class AgentSdkRuntime(private val context: Context) {
             (listOf(settings.mcpUrl) + settings.usableCustomTools().filter { it.handler == "webhook" }
                 .map { it.value }).mapNotNull { it.toHttpUrlOrNull() }
                 .map { Triple(it.scheme, it.host, it.port) }.toSet()
-        val apiKey = provider?.apiKey?.trim() ?: if (direct) settings.openAiKey.trim() else settings.apiKey
+        val apiKey = if (direct) settings.openAiKey.trim() else settings.apiKey
         val run = ActiveRun(UUID.randomUUID().toString(), CompletableDeferred(), apiKey, target, model.id,
             settings.sdk.streamIdleSeconds?.toLong() ?: DEFAULT_STREAM_IDLE_SECONDS, onUpdate, onApproval,
             CoroutineScope(coroutineContext + SupervisorJob(coroutineContext[Job])), onAppAction,
@@ -171,7 +166,7 @@ internal open class AgentSdkRuntime(private val context: Context) {
                 libraries = MiniAppLibraries(File(context.applicationContext.cacheDir, "miniapp-libraries")),
                 renderIcon = { svg, color, name -> MiniAppIconRenderer.renderSvgToPng(svg, color, name) },
             ) else null,
-            decisions = if (provider == null && decisionToolEnabled(settings) && settings.apiKey.isNotBlank()) DecisionToolRun(
+            decisions = if (decisionToolEnabled(settings) && settings.apiKey.isNotBlank()) DecisionToolRun(
                 settings.decisionModel.ifBlank { DEFAULT_DECISION_MODEL }, workspace.id, files.media.map { it.media },
                 settings.maxCost,
             ) else null,
@@ -194,11 +189,8 @@ internal open class AgentSdkRuntime(private val context: Context) {
             mediaRun = run.id to workspace.id
             val request = withContext(Dispatchers.Default) {
                 // Direct-provider credentials stay in Android. The SDK uses a placeholder with native transport.
-                val runSettings = when {
-                    provider != null -> settings.forCustomRun()
-                    direct -> settings.forOpenAiRun().copy(decisionsTool = run.decisions != null && settings.decisionsTool)
-                    else -> settings
-                }
+                val runSettings = if (direct) settings.forOpenAiRun()
+                    .copy(decisionsTool = run.decisions != null && settings.decisionsTool) else settings
                 runtimeOptions(runSettings, workspace, prompt, model, catalog, guide, files, onAppAction != null).put("id", run.id)
             }
             runtime.evaluateJavascript(
@@ -405,9 +397,8 @@ internal open class AgentSdkRuntime(private val context: Context) {
                     return@post
                 }
                 if (run.target != AgentTarget.OpenRouter && route != AgentEndpoint.Responses) {
-                    val modelSource = if (run.target == AgentTarget.OpenAi) "OpenAI (direct)" else providerName
                     dispatch(runtime, "http", runId, requestId, "error",
-                        "This tool uses OpenRouter, so it isn't available with $modelSource models.")
+                        "This tool uses OpenRouter, so it isn't available with OpenAI (direct) models.")
                     return@post
                 }
                 if (requestId in run.preparingHttp) return@post
@@ -449,9 +440,6 @@ internal open class AgentSdkRuntime(private val context: Context) {
                             }
                         } else rawBounded
                         when (target) {
-                            is AgentTarget.Custom -> withContext(Dispatchers.Default) {
-                                customProviderRequestBody(boundedBody, target.provider.id)
-                            }
                             AgentTarget.OpenAi -> openAiRequestBody(boundedBody, checkNotNull(run.openAi))
                             AgentTarget.OpenRouter -> boundedBody
                         }
@@ -723,8 +711,7 @@ internal fun runtimeOptions(
     catalog: List<CatalogModel> = listOf(model), guide: SavedAgentSkill? = null,
     files: OpenRouterRunFiles = OpenRouterRunFiles(), appActions: Boolean = false,
 ): JSONObject {
-    val custom = isCustomModel(model.id)
-    val attachments = if (custom) emptyList() else files.attachments
+    val attachments = files.attachments
     val transcript = JSONArray()
     workspace.messages.filter { !it.isError && !it.isModerated && it.text.isNotBlank() }.forEach {
         transcript.put(JSONObject().put("type", "message").put("role", if (it.isUser) "user" else "assistant")
@@ -748,7 +735,7 @@ internal fun runtimeOptions(
         .put("imageGeneration", if (config.imageGeneration && config.sdk.toolChoice != "none") JSONObject()
             .put("model", config.imageModel.trim()).put("aspectRatio", config.imageAspect)
             .put("quality", config.imageQuality) else null)
-        .put("containerId", (files.projectSandbox ?: workspace.containerId).takeUnless { custom })
+        .put("containerId", files.projectSandbox ?: workspace.containerId)
         .put("domains", JSONArray(config.sandboxDomains())).put("webSearch", config.enableWebSearch)
         .put("dateTime", config.enableDateTime).put("webFetch", config.webFetch).put("deviceTools", config.deviceTools)
         .put("workspaceFiles", config.enableWorkspaceFiles).put("projectFolder", files.projectFolder)
@@ -768,7 +755,7 @@ internal fun runtimeOptions(
         .put("baseTemperature", config.temperature)
         .put("sdk", JSONObject(Json.encodeToString(SdkSettings.serializer(), config.sdk.copy(advancedJson =
             advancedJsonWithPlugins(config.sdk.advancedJson, config.toggledPlugins(), needsPdfParser =
-                !custom && files.media.any { it.media.kind == MEDIA_FILE } && "file" !in model.inputModalities))))
+                files.media.any { it.media.kind == MEDIA_FILE } && "file" !in model.inputModalities))))
             // The runtime uses this flag to request automatic reasoning summaries.
             .put("showReasoning", config.sdk.showReasoning || config.sdk.saveReasoning))
         .put("modelDetails", modelDetails)

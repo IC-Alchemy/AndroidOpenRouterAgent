@@ -110,7 +110,7 @@ private val tabs = listOf("Team", "Timeline", "Stats")
             actions = {
                 if (running) TextButton(onClick = { finishConfirm = true }, enabled = !busy && ui.replayIndex == null) { Text("Finish now") }
                 if (live != null && !running) IconButton(onClick = { launch = true }, enabled = !busy) { Icon(Icons.Default.Add, if (draft != null) "Review plan" else "New swarm") }
-                IconButton(onClick = onSettings) { Icon(Icons.Default.Settings, "Server") }
+                IconButton(onClick = onSettings) { Icon(Icons.Default.Settings, "Swarm settings") }
                 SwarmReplayEntries(hasRun = live != null, onRuns = { showRuns = true },
                     onExport = { live?.let { openReplay(RunSource.Server(it.run.id), export = true) } })
             })
@@ -282,7 +282,7 @@ internal fun statusLabel(status: String) = when (status) {
         }
         Text("Run a team of agents", style = MaterialTheme.typography.headlineSmall)
         Text(when {
-            !configured -> "Connect your swarm server first, then describe a goal and launch a team."
+            !configured -> "Add your swarm dev secret in settings first, then describe a goal and launch a team."
             planning -> "The swarm server is writing a plan and choosing a team. Nothing runs yet."
             reviewPending -> "A plan is waiting for your approval. Nothing runs until you approve it."
             else -> "Describe a goal. The server writes a plan and picks a team; you review and adjust both, then approve. Agents can ask you questions as they work."
@@ -294,7 +294,7 @@ internal fun statusLabel(status: String) = when (status) {
             if (planning) { CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary); Spacer(Modifier.width(8.dp)); Text("Planning…") }
             else if (reviewPending) Text("Review plan")
             else { Icon(Icons.Default.Add, null); Spacer(Modifier.width(8.dp)); Text("New swarm") }
-        } else Button(onClick = onSettings, modifier = Modifier.heightIn(min = 48.dp)) { Text("Set up server") }
+        } else Button(onClick = onSettings, modifier = Modifier.heightIn(min = 48.dp)) { Text("Swarm settings") }
     }
 }
 

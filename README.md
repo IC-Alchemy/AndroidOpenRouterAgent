@@ -18,25 +18,20 @@ An Android app that runs OpenRouter's official TypeScript Agent SDK on the phone
 - **Photos, PDFs, audio and voice input**, plus image generation and OpenRouter's decision models.
 - **Conversation mode:** set a topic and two models take turns discussing it, each with its own beliefs and each with its own memory of the exchange. See the [user guide](docs/USER_GUIDE.md#conversation-mode).
 - **OpenAI models** with your own OpenAI key, billed by OpenAI. Each key only goes to its own host.
-- **Cloud swarm:** a team of agents works on one goal on your own swarm server while the phone watches live. See [Cloud swarm](#cloud-swarm).
-
-Add an OpenAI-compatible provider under **Settings → Keys → Custom providers**. Choose the OpenUncensored or UncensoredLLM preset, or enter an HTTPS base URL and API key. After you save, its chat models appear in **Models** with prices where available. See the [custom provider guide](docs/USER_GUIDE.md#use-custom-providers).
+- **Cloud swarm:** a team of agents works on one goal on the swarm service while the phone watches live. See [Cloud swarm](#cloud-swarm).
 
 The [user guide](docs/USER_GUIDE.md) covers every feature, plus streaming, recovery and provider routing.
 
 ## Cloud swarm
 
-A swarm is several agents working together on one goal: a lead that hands out work, peers that message each other and share a task board, and optional hosted subagents and advisors. The agents run on a swarm server you host, not on the phone, so a run keeps going when the app is closed. The app starts runs, shows them live and lets you step in.
+A swarm is several agents working together on one goal: a lead that hands out work, peers that message each other and share a task board, and optional hosted subagents and advisors. The agents run on the swarm service, not on the phone, so a run keeps going when the app is closed. The app starts runs, shows them live and lets you step in.
 
-The server's code is in [IC-Alchemy/swarm-server](https://github.com/IC-Alchemy/swarm-server). This repository is only the Android client.
+### Connect the app
 
-### Connect the app to your server
+1. In the app, open **Settings → Swarm**. Enter the dev secret, tap **Test connection**, then **Save swarm**.
+2. Open **Tools & apps → Cloud swarm** and tap **New swarm**.
 
-1. Run the swarm server on a machine you control, behind HTTPS.
-2. In the app, open **Settings → Swarm (Dev)**. Enter the server's base URL and its dev secret, tap **Test connection**, then **Save swarm**.
-3. Open **Tools & apps → Cloud swarm** and tap **New swarm**.
-
-The app only accepts an HTTPS URL with no user name, password or query in it, and never follows redirects. The dev secret is encrypted with Android Keystore like your other keys.
+The app never follows redirects. The dev secret is encrypted with Android Keystore like your other keys.
 
 ### Start a run
 

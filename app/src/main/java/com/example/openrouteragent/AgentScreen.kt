@@ -265,7 +265,6 @@ fun OpenRouterAgentScreen(agent: AgentViewModel = viewModel()) {
             else -> return
         }
         when {
-            agent.selectedCustomModelError != null -> agent.send(text)
             !agent.providerReady -> openKeys()
             model == null -> showModels = true
             else -> {
@@ -598,11 +597,7 @@ fun OpenRouterAgentScreen(agent: AgentViewModel = viewModel()) {
             },
             status = {
                 StatusCapabilitiesBar(
-                    config = when {
-                        agent.chatMode -> config.withoutTools()
-                        isCustomModel(model?.id) -> config.forCustomRun()
-                        else -> config
-                    },
+                    config = if (agent.chatMode) config.withoutTools() else config,
                     activeContainerId = activeContainerId,
                     canDetach = !isRunning && !agent.isWorkingChat && !agent.isSavingSettings,
                     inProject = agent.chatProject != null, attachmentCount = agent.attachedFiles.size,
@@ -646,7 +641,7 @@ fun OpenRouterAgentScreen(agent: AgentViewModel = viewModel()) {
         CustomizationSheet(
             config = config,
             initialTab = tab,
-            availableModels = agent.availableModels.filterNot { isCustomModel(it.id) },
+            availableModels = agent.availableModels,
             selectedModel = model,
             // Creating with AI calls the selected model on its own provider, so it needs that provider's key.
             providerReady = agent.selectedProviderReady,
@@ -663,7 +658,7 @@ fun OpenRouterAgentScreen(agent: AgentViewModel = viewModel()) {
     }
     if (showModels) {
         ModelPicker(agent.availableModels, model, config.agentToolsEnabled(), agent.catalogLoading,
-            agent.catalogError ?: agent.selectedCustomModelError, { agent.refreshModels() }, { showModels = false },
+            agent.catalogError, { agent.refreshModels() }, { showModels = false },
             title = "Models",
             routedPrice = { id -> agent.routedPriceFor(id, config.sdk) },
             workspaceName = agent.selectedWorkspace?.name?.takeIf { agent.workspaceRules != null && agent.openRouterReady },

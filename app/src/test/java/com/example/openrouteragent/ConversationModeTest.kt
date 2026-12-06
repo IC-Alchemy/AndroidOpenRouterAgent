@@ -22,11 +22,7 @@ import org.junit.Test
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class ConversationModeTest {
-    private val config = AgentConfig(
-        apiKey = "sk-or-secret",
-        openAiKey = "sk-openai-secret",
-        modelProviders = listOf(ModelProvider("acme", "Acme", "https://api.acme.test/v1", apiKey = "acme-secret")),
-    )
+    private val config = AgentConfig(apiKey = "sk-or-secret", openAiKey = "sk-openai-secret")
 
     private fun sides(first: String = "vendor/one", second: String = "vendor/two") =
         listOf(ConversationSide(first), ConversationSide(second))
@@ -96,9 +92,6 @@ class ConversationModeTest {
         val noOpenAi = config.copy(openAiKey = "")
         assertEquals("Add your OpenAI API key in Settings first.",
             conversationSideError(noOpenAi, "${OPENAI_MODEL_PREFIX}chat-latest"))
-        val noProviderKey = config.copy(modelProviders = listOf(ModelProvider("acme", "Acme", "https://api.acme.test/v1")))
-        assertEquals("Add your Acme API key in Settings first.",
-            conversationSideError(noProviderKey, "custom/acme/llama"))
         // Nothing is reported while a side is still empty: its model button already asks for a model.
         assertNull(conversationSideError(config, ""))
     }
@@ -140,13 +133,6 @@ class ConversationModeTest {
         assertEquals("chat-latest", direct.model)
         assertEquals("OpenAI", direct.label)
         assertFalse(direct.openRouter)
-
-        val custom = conversationTarget(config, "custom/acme/llama-3")
-        assertEquals("https://api.acme.test/v1/chat/completions", custom.url)
-        assertEquals("acme-secret", custom.apiKey)
-        assertEquals("llama-3", custom.model)
-        assertEquals("Acme", custom.label)
-        assertFalse(custom.openRouter)
     }
 
     @Test
@@ -156,8 +142,6 @@ class ConversationModeTest {
         val direct = conversationRequestBody(
             conversationTarget(config, "${OPENAI_MODEL_PREFIX}chat-latest"), "sys", emptyList(), "hi")
         assertTrue(direct.getJSONObject("stream_options").getBoolean("include_usage"))
-        val custom = conversationRequestBody(conversationTarget(config, "custom/acme/llama-3"), "sys", emptyList(), "hi")
-        assertFalse(custom.has("stream_options"))
     }
 
     @Test

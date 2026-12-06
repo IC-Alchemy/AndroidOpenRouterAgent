@@ -27,11 +27,8 @@ import kotlin.coroutines.resumeWithException
 internal class SwarmHttpException(val code: Int, val error: String? = null, val reason: String? = null, val costUsd: Double? = null,
     val detail: String? = null) : IOException("Swarm server HTTP $code")
 
-internal class SwarmApiClient(private val server: SwarmServer, client: OkHttpClient = OkHttpClient(),
-    allowHttpForTests: Boolean = false) {
-    private val base = server.baseUrl.trim().toHttpUrl().also {
-        require((it.isHttps || allowHttpForTests) && it.username.isEmpty() && it.password.isEmpty() && it.query == null && it.fragment == null) { "Use an HTTPS server URL without credentials or query parameters." }
-    }
+internal class SwarmApiClient(private val server: SwarmServer, client: OkHttpClient = OkHttpClient()) {
+    private val base = server.baseUrl.trim().toHttpUrl()
     // Never follow redirects with the user's credentials, and never install a logging interceptor.
     internal val http = client.newBuilder().followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(false)
         .connectTimeout(15, TimeUnit.SECONDS).readTimeout(30, TimeUnit.SECONDS).build()
