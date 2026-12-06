@@ -53,6 +53,8 @@ class AgentViewModel internal constructor(
     ) : this(application, textModerator, reportClient, OpenRouterAgentClient(), titler = ChatTitler())
 
     internal val files = OpenRouterFiles(application, client)
+    internal val images = ChatImageStore(application)
+    internal val studioImages = ChatImageStore(application, temporary = true)
     private val builtinTools = BuiltinPhoneTools(application)
     /** OpenAI's model list, for OpenAI models used directly with the user's own OpenAI key. */
     internal val openAi = OpenAiClient()
@@ -69,6 +71,7 @@ class AgentViewModel internal constructor(
         private set
     var isImporting by mutableStateOf(false)
         private set
+
     internal val github = GitHubProjects(File(application.noBackupFilesDir, "github"), storage.githubCredentials())
     private var githubDecision: CompletableDeferred<Boolean>? = null
     internal var githubReview by mutableStateOf<GitHubReview?>(null)
@@ -100,6 +103,11 @@ class AgentViewModel internal constructor(
         chatProject?.let { projectSandboxId(it.id, config) } ?: workspace.containerId
     private data class AttachmentSelection(val area: ProjectFileArea, val account: String, val files: List<WorkspaceFileRef>)
     private var attachmentSelection by mutableStateOf<AttachmentSelection?>(null)
+    internal var attachedImages by mutableStateOf<List<ChatImage>>(emptyList())
+        private set
+    internal var isImportingImages by mutableStateOf(false)
+        private set
+    internal var generateInChat by mutableStateOf(false)
     internal val attachedFiles: List<WorkspaceFileRef> get() = attachmentSelection
         ?.takeIf { it.area == fileArea() && it.account == workspaceTag(config) }?.files.orEmpty()
     internal val canAttachWorkspaceFiles: Boolean get() = openRouterReady && activePrompt == null &&
@@ -172,7 +180,33 @@ class AgentViewModel internal constructor(
     /** True when OpenRouter-only features (workspace files, creating with AI, Decisions…) can run. */
     val openRouterReady: Boolean get() = config.apiKey.isNotBlank()
     internal val usingNonOpenRouterModel: Boolean get() = selectedModel?.id.let { isOpenAiModel(it) }
-    val selectedModel: CatalogModel? get() = selectModel(config, availableModels)
+    val selectedModel: CatalogModel? get() = selectModel(if (chatMode) config.withoutTools() else config, availableModels)
+    internal val enabledModels: List<CatalogModel> get() = availableModels.filter {
+        (it.outputModalities.isEmpty() || "text" in it.outputModalities) && !config.isModelDisabled(it.id)
+    }.recentFirst(recentModels)
+    internal var recentModels by mutableStateOf<List<String>>(emptyList())
+        private set
+    internal var imageModels by mutableStateOf<List<CatalogModel>>(emptyList())
+        private set
+    internal var imageCatalogLoading by mutableStateOf(false)
+        private set
+    internal var imageCatalogError by mutableStateOf<String?>(null)
+        private set
+    internal var imagePrices by mutableStateOf<Map<String, String?>>(emptyMap())
+        private set
+    internal val selectedImageModel: CatalogModel? get() = imageModels.firstOrNull {
+        it.id == config.imageModel && !config.isModelDisabled(it.id)
+    }
+    internal var imagePrompt by mutableStateOf("")
+    internal var generatedImages by mutableStateOf<List<ChatImage>>(emptyList())
+        private set
+    internal var imageGenerationCost by mutableStateOf<Double?>(null)
+        private set
+    internal var imageGenerationError by mutableStateOf<String?>(null)
+        private set
+    internal var isGeneratingImage by mutableStateOf(false)
+        private set
+
 
     internal var progress by mutableStateOf<AgentProgress?>(null)
         private set
@@ -196,6 +230,9 @@ class AgentViewModel internal constructor(
     private val allowedForRun = mutableSetOf<String>()
 
     private var catalogJob: Job? = null
+    private var imageCatalogJob: Job? = null
+    private var imageRun: Job? = null
+    private val imageStudioOwner = UUID.randomUUID().toString()
     private var running: Job? = null
 
     /** The side conversation in the panel over the main chat. Its requests run beside main chat runs. */
@@ -297,6 +334,7 @@ class AgentViewModel internal constructor(
             withContext(Dispatchers.IO) { runCatching { mediaStore.pruneDrafts() } }
             savedConfig.onSuccess {
                 config = it
+                recentModels = storage.recentModels()
                 if (it.enableModeration && textModerator is ContentModerator) {
                     LiteRtInitializer.initialize(application)
                 }
@@ -570,16 +608,161 @@ class AgentViewModel internal constructor(
 
     fun chooseModel(model: CatalogModel) {
         if (isLoading || isSavingSettings || isWorkingChat || isModerating || activePrompt != null ||
-            model !in availableModels || (config.agentToolsEnabled() && !model.supportsTools)) return
+            model !in availableModels || config.isModelDisabled(model.id) || (model.outputModalities.isNotEmpty() && "text" !in model.outputModalities) ||
+            (!chatMode && config.agentToolsEnabled() && !model.supportsTools)) return
+        changeModelSettings { it.copy(model = model.id) }
+    }
+
+    internal fun chooseImageModel(model: CatalogModel, onSaved: () -> Unit) {
+        if (model !in imageModels || config.isModelDisabled(model.id)) return
+        changeModelSettings(onSaved) { it.copy(imageModel = model.id) }
+    }
+
+    internal fun setModelDisabled(id: String, disabled: Boolean) = changeModelSettings {
+        it.copy(disabledModels = if (disabled) it.disabledModels + id else it.disabledModels - id,
+            imageModel = it.imageModel.takeUnless { selected -> disabled && selected == id }.orEmpty())
+    }
+
+    private fun changeModelSettings(onSaved: () -> Unit = {}, update: (AgentConfig) -> AgentConfig) {
         viewModelScope.launch {
+            if (isSavingSettings || isLoading || isWorkingChat || isModerating || isGeneratingImage ||
+                activePrompt != null || isExporting) return@launch
             try {
-                if (activePrompt != null) return@launch
-                saveSettings(config.copy(model = model.id))
+                saveSettings(update(config))
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
-                storageError = "Android could not save the selected model."
+                storageError = "Android could not save model preferences."
+                return@launch
             }
+            onSaved()
+        }
+    }
+
+    private fun rememberModel(id: String) {
+        val updated = listOf(id) + recentModels.filterNot { it == id }
+        if (updated == recentModels) return
+        recentModels = updated
+        storage.saveRecentModels(updated)
+    }
+
+    internal fun refreshImageModels(force: Boolean = false) {
+        if (!openRouterReady || (!force && (imageCatalogLoading || imageModels.isNotEmpty()))) return
+        imageCatalogJob?.cancel()
+        if (force) imagePrices = emptyMap()
+        val key = config.apiKey
+        imageCatalogLoading = true
+        imageCatalogError = null
+        imageCatalogJob = viewModelScope.launch {
+            try {
+                imageModels = client.availableImageModels(key)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                imageCatalogError = e.userMessage(key)
+            } finally {
+                if (kotlin.coroutines.coroutineContext[Job]?.isCancelled != true) imageCatalogLoading = false
+            }
+        }
+    }
+
+    internal suspend fun loadImagePrice(id: String) {
+        if (id in imagePrices || !openRouterReady) return
+        val key = config.apiKey
+        val rate = try {
+            client.imageModelPrice(key, id)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        }
+        if (key == config.apiKey) imagePrices = imagePrices + (id to rate)
+    }
+
+    internal fun attachImages(uris: List<Uri>) {
+        if (uris.isEmpty() || activePrompt != null || isImportingImages) return
+        val owner = workspace.id
+        val existing = attachedImages
+        val imported = mutableListOf<ChatImage>()
+        isImportingImages = true
+        turnError = null
+        viewModelScope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    var remaining = MAX_CHAT_IMAGE_BYTES - existing.sumOf(images::size)
+                    for (uri in uris.take(MAX_CHAT_IMAGES - existing.size)) {
+                        val image = images.import(owner, uri, remaining)
+                        imported += image
+                        remaining -= images.size(image)
+                    }
+                }
+            } catch (e: CancellationException) {
+                withContext(NonCancellable + Dispatchers.IO) { imported.forEach(images::delete) }
+                throw e
+            } catch (e: Exception) {
+                if (owner == workspace.id) turnError = e.userMessage(config.apiKey)
+            } finally {
+                isImportingImages = false
+            }
+            if (owner == workspace.id) attachedImages = existing + imported
+            else withContext(Dispatchers.IO) { imported.forEach(images::delete) }
+        }
+    }
+
+    internal fun removeImage(image: ChatImage) {
+        if (activePrompt != null || isImportingImages) return
+        attachedImages = attachedImages - image
+        if (image !in workspace.interruptedTurn?.images.orEmpty()) {
+            viewModelScope.launch(Dispatchers.IO) { images.delete(image) }
+        }
+    }
+
+    internal fun generateImage() {
+        val prompt = imagePrompt.trim()
+        val model = selectedImageModel ?: return
+        if (prompt.isBlank() || !openRouterReady || isGeneratingImage || activePrompt != null ||
+            isSavingSettings || isWorkingChat || isModerating || isLoading) return
+        val settings = config
+        isGeneratingImage = true
+        imageGenerationError = null
+        imageRun = viewModelScope.launch {
+            try {
+                if (settings.enableModeration && textModerator?.isSafe(prompt) == false) {
+                    imageGenerationError = POLICY_PROMPT_BLOCKED
+                    return@launch
+                }
+                rememberModel(model.id)
+                val result = client.generateImages(settings.apiKey, model.id, prompt)
+                val created = saveGeneratedImages(imageStudioOwner, result.generatedImages, studioImages)
+                val previous = generatedImages
+                generatedImages = created
+                imageGenerationCost = result.usage?.cost
+                withContext(Dispatchers.IO) { previous.forEach(studioImages::delete) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                imageGenerationError = e.userMessage(settings.apiKey)
+            } finally {
+                isGeneratingImage = false
+            }
+        }
+    }
+
+    internal fun cancelImageGeneration() { imageRun?.cancel() }
+
+    private suspend fun saveGeneratedImages(
+        owner: String, urls: List<String>, store: ChatImageStore = images,
+    ): List<ChatImage> {
+        if (urls.isEmpty()) return emptyList()
+        val saved = mutableListOf<ChatImage>()
+        try {
+            return withContext(Dispatchers.IO) {
+                urls.forEach { saved += store.generated(owner, it) }
+                saved
+            }
+        } catch (e: Exception) {
+            withContext(Dispatchers.IO + NonCancellable) { saved.forEach(store::delete) }
+            throw e
         }
     }
 
@@ -678,7 +861,7 @@ class AgentViewModel internal constructor(
                 chatId == null || workspace.id != chatId -> "That chat is no longer open. Open the app to reply."
                 activePrompt != null || isModerating || isLoading || isWorkingChat || isSavingSettings || isImporting ->
                     "The agent is busy. Open the app to reply."
-                promptText.isNotBlank() || pendingMedia.isNotEmpty() || attachedFiles.isNotEmpty() ->
+                promptText.isNotBlank() || pendingMedia.isNotEmpty() || attachedImages.isNotEmpty() || attachedFiles.isNotEmpty() ->
                     "You have an unsent message in the app. Open it to reply."
                 else -> null
             }
@@ -773,8 +956,8 @@ class AgentViewModel internal constructor(
         RunNotifications.begin(app)
         notifyBackground()
         AgentRunService.start(app)
-        val pending = scopedWorkspace(base.copy(interruptedTurn = InterruptedTurn(prompt, "", "", null, media,
-            pending = true, skill = activeSkill)))
+        val pending = scopedWorkspace(base.copy(interruptedTurn = InterruptedTurn(prompt, "", "", null,
+            images = attachedImages, generateImage = generateInChat, media = media, pending = true, skill = activeSkill)))
         workspace = pending
         withContext(NonCancellable) {
             try {
@@ -791,12 +974,15 @@ class AgentViewModel internal constructor(
      * request alone, with the skill's instructions added for this one reply. [skill] does the same for a resend.
      */
     fun send(text: String, toolsOff: Boolean = false, skill: String? = null) {
+        val imageAttachments = attachedImages
+        val generate = generateInChat
         val typedSkill = SlashCommands.parse(text, slashCommands)?.takeIf { it.command.action == SlashAction.Skill }
         val skillName = typedSkill?.command?.skill ?: skill
-        val prompt = typedSkill?.let { SlashCommands.skillPrompt(skillName!!, it.argument) } ?: text.trim()
+        val prompt = typedSkill?.let { SlashCommands.skillPrompt(skillName!!, it.argument) } ?: text.trim().ifBlank { if (imageAttachments.isNotEmpty() && !generate) "Describe the attached images." else "" }
         val sentMedia = pendingMedia
-        if (isLoading || isSavingSettings || isWorkingChat || isModerating || isImporting || activePrompt != null ||
+        if (isLoading || isSavingSettings || isWorkingChat || isModerating || isImporting || isImportingImages || isGeneratingImage || activePrompt != null ||
             (prompt.isBlank() && sentMedia.isEmpty())) return
+
         if (!providerReady) {
             turnError = "Add an API key in Settings before sending."
             return
@@ -810,13 +996,34 @@ class AgentViewModel internal constructor(
             turnError = if (catalogLoading) "Loading models…" else "Open Models to choose a model."
             return
         }
+        if (generate && !openRouterReady) {
+            turnError = "Add your OpenRouter API key before generating images."
+            return
+        }
+        val imageModel = if (generate) selectedImageModel ?: run {
+            turnError = "Choose an image generation model before sending."
+            return
+        } else null
+        val directImage = generate && (toolsOff || chatMode || config.sdk.toolChoice == "none" || !model.supportsTools || isOpenAiModel(model.id))
+        if (imageAttachments.isNotEmpty() && !directImage && !model.supportsImageInput) {
+            turnError = "Choose an OpenRouter model with image input or remove the image attachments."
+            return
+        }
+        if (directImage && imageAttachments.isNotEmpty() && imageModel?.supportsImageInput != true) {
+            turnError = "Choose an image generation model that accepts reference images or remove the attachments."
+            return
+        }
         val usedSkill = skillName?.let { name ->
             (listOfNotNull(builtInGuide) + config.savedSkills).firstOrNull { it.enabled && it.name == name } ?: run {
                 turnError = "No skill is named $name. Check Customize → Skills."
                 return
             }
         }
-        attachmentProblem(sentMedia, model)?.let {
+        if (directImage && sentMedia.any { !it.isImage }) {
+            turnError = "Image generation accepts image attachments. Remove other files before generating."
+            return
+        }
+        attachmentProblem(sentMedia, if (directImage) checkNotNull(imageModel) else model)?.let {
             turnError = it
             return
         }
@@ -824,6 +1031,7 @@ class AgentViewModel internal constructor(
         promptFromVoice = false
         // A reply that stopped stays in the chat: it moves into the messages before the next one is sent.
         val priorWorkspace = scopedWorkspace(workspace.withStoppedTurnKept())
+
         val area = fileArea()
         val noTools = toolsOff || chatMode
         val attachments = if (!noTools) attachedFiles else emptyList()
@@ -835,6 +1043,8 @@ class AgentViewModel internal constructor(
             projectFolder = area.relativeRoot.takeIf { area.projectId != null },
             projectSandbox = area.projectId?.let { projectSandboxId(it, config) },
             attachments = attachments,
+            images = imageAttachments,
+            generateImage = generate,
         )
         val brief = if (noTools) null else runCatching { files.store.preview(area, PROJECT_BRIEF_FILE).text }.getOrNull()
         val currentConfig = (if (noTools) config.withoutTools() else config).let { briefed ->
@@ -887,6 +1097,7 @@ class AgentViewModel internal constructor(
             try {
                 val gitHubAccess = if (noTools || currentConfig.sdk.toolChoice == "none") null
                     else area.projectId?.let { github.session(it) }
+                rememberModel(model.id)
                 val runMedia = withContext(Dispatchers.IO) {
                     sentMedia.map { item ->
                         RunMedia(item, if (item.kind == MEDIA_TEXT) {
@@ -905,9 +1116,22 @@ class AgentViewModel internal constructor(
                 while (true) {
                     checkpoint = null
                     try {
-                        sdkResult = sdk.run(runConfig, runSpace, runPrompt, model, availableModels, builtInGuide,
+                        sdkResult = if (directImage) {
+                            val imageId = checkNotNull(imageModel).id
+                            rememberModel(imageId)
+                            val references = withContext(Dispatchers.IO) {
+                                imageAttachments.map(images::dataUrl) + sentMedia.map { item ->
+                                    val file = mediaStore.find(priorWorkspace.id, item.file)
+                                        ?: throw IOException("The attachment ${item.name} is no longer on this device.")
+                                    "data:${item.mimeType};base64," + android.util.Base64.encodeToString(file.readBytes(), android.util.Base64.NO_WRAP)
+                                }
+                            }
+                            SdkRunResult(client.generateImages(currentConfig.apiKey, imageId, prompt, references), null)
+                        } else sdk.run(runConfig, runSpace, runPrompt, model, availableModels, builtInGuide,
                             onUpdate = ::updateProgress, onApproval = ::receiveApproval,
                             files = runFiles.copy(github = gitHubAccess != null,
+                                images = if (sendMedia) imageAttachments else emptyList(),
+                                generateImage = generate && sendMedia,
                                 media = if (sendMedia) runMedia else emptyList()),
                             onAppAction = if (currentConfig.sdk.toolChoice == "none") null else { name, args ->
                                 executeAppAction(area, gitHubAccess, name, args)
@@ -924,6 +1148,7 @@ class AgentViewModel internal constructor(
                             if (cut.partialText != null) cutOffParts.add(cut.copy(assistantText = cut.partialText, notice = null))
                             else earlier.add(cut.copy(notice = null))
                             runSpace = runSpace.copy(sdkHistory = sdkResult.history, sdkState = sdkResult.state,
+                                sdkIncludesImageContext = model.supportsImageInput,
                                 containerId = if (area.projectId != null) runSpace.containerId
                                     else cut.discoveredContainerId ?: runSpace.containerId)
                             runPrompt = CUT_OFF_CONTINUE_PROMPT
@@ -937,6 +1162,7 @@ class AgentViewModel internal constructor(
                             outputContinues++
                             cutOffParts.add(cut.copy(notice = null))
                             runSpace = runSpace.copy(sdkHistory = sdkResult.history, sdkState = sdkResult.state,
+                                sdkIncludesImageContext = model.supportsImageInput,
                                 containerId = if (area.projectId != null) runSpace.containerId
                                     else cut.discoveredContainerId ?: runSpace.containerId)
                             runPrompt = CUT_OFF_CONTINUE_PROMPT
@@ -958,6 +1184,7 @@ class AgentViewModel internal constructor(
                             val saved = step.checkpoint
                             saved.partial?.let(earlier::add)
                             runSpace = runSpace.copy(sdkHistory = saved.history, sdkState = null,
+                                sdkIncludesImageContext = model.supportsImageInput,
                                 containerId = if (area.projectId != null) runSpace.containerId
                                     else saved.partial?.discoveredContainerId ?: runSpace.containerId)
                             val reason = e.userMessage("", providerName).redactModelKeys(currentConfig)
@@ -974,6 +1201,9 @@ class AgentViewModel internal constructor(
                     }
                 }
                 val result = mergeContinuedRun(earlier, sdkResult.result, continues, cutOffParts)
+                result.modelUsed?.takeIf { used -> availableModels.any { it.id == used } }?.let(::rememberModel)
+                if (result.generatedImages.isNotEmpty()) currentConfig.imageModel.takeIf { it.isNotBlank() }?.let(::rememberModel)
+
                 val responseSafe = if (activeModerator != null) {
                     try {
                         activeModerator.isSafe(result.assistantText)
@@ -986,7 +1216,8 @@ class AgentViewModel internal constructor(
                     true
                 }
                 val assistantEntry = if (responseSafe) {
-                    finishedText = replyPreview(result.assistantText)
+                    val created = saveGeneratedImages(priorWorkspace.id, result.generatedImages)
+                    finishedText = if (created.isNotEmpty()) "Your image is ready." else replyPreview(result.assistantText)
                     ChatEntry(
                         isUser = false, text = result.assistantText,
                         reasoningSummary = if (currentConfig.sdk.saveReasoning) {
@@ -997,6 +1228,7 @@ class AgentViewModel internal constructor(
                         usage = result.usage, modelUsed = result.modelUsed,
                         stopClass = result.stopClass,
                         notice = listOfNotNull(result.notice,
+                            if (generate && created.isEmpty() && result.media.none { it.isImage }) "OpenRouter did not return an image." else null,
                             if (noTools) null else skippedToolsNotice(currentConfig.skippedCustomTools()))
                             .joinToString("\n").ifBlank { null },
                         media = result.media,
@@ -1004,9 +1236,11 @@ class AgentViewModel internal constructor(
                         durationMillis = progress?.let { SystemClock.elapsedRealtime() - it.started },
                         contextPercent = progress?.context?.percent,
                         step = progress?.step,
+
                         toolActivity = progress?.tools.orEmpty().map {
                             ToolActivity(it.name, it.status, it.detail)
-                        }
+                        },
+                        images = created,
                     )
                 } else {
                     // Images from a reply that failed moderation are not kept.
@@ -1022,15 +1256,19 @@ class AgentViewModel internal constructor(
                         isModerated = true,
                     )
                 }
-                if (attachments.isNotEmpty()) attachmentSelection = null
+                if (!directImage && attachments.isNotEmpty()) attachmentSelection = null
                 if (sentMedia.isNotEmpty()) withContext(Dispatchers.IO + NonCancellable) {
                     runCatching {
                         mediaStore.adopt(priorWorkspace.id, sentMedia)
                         mediaStore.discardDrafts(sentMedia)
                     }
                 }
+                attachedImages = emptyList()
+                generateInChat = false
+                val unusedDrafts = priorWorkspace.interruptedTurn?.images.orEmpty() - imageAttachments.toSet()
                 val messages = priorWorkspace.messages + listOf(
-                    ChatEntry(isUser = true, text = prompt, media = sentMedia, skill = usedSkill?.name),
+                    ChatEntry(isUser = true, text = prompt, media = sentMedia, skill = usedSkill?.name, images = imageAttachments),
+
                     assistantEntry,
                 )
                 val stopped = if (responseSafe && result.stopClass in setOf(StopClass.OUTPUT_CAP_CUT,
@@ -1039,7 +1277,7 @@ class AgentViewModel internal constructor(
                         reply = if (result.stopClass == StopClass.OUTPUT_CAP_REASONING && cutOffParts.isEmpty())
                             result.partialText.orEmpty() else result.assistantText,
                         reasoningSummary = assistantEntry.reasoningSummary.orEmpty(), error = result.notice,
-                        media = sentMedia, history = sdkResult.history,
+                        media = sentMedia, images = imageAttachments, generateImage = generate, history = sdkResult.history,
                         containerId = if (area.projectId == null) result.discoveredContainerId ?: runSpace.containerId else null,
                         shellSteps = result.shellSteps, searchQueries = result.searchQueries,
                         citations = assistantEntry.citations, toolActivity = assistantEntry.toolActivity,
@@ -1053,7 +1291,9 @@ class AgentViewModel internal constructor(
                         else runSpace.containerId,
                     sdkHistory = if (responseSafe && stopped == null) sdkResult.history else priorWorkspace.sdkHistory,
                     sdkState = if (responseSafe && stopped == null) sdkResult.state else priorWorkspace.sdkState,
+                    sdkIncludesImageContext = if (responseSafe) model.supportsImageInput else priorWorkspace.sdkIncludesImageContext,
                     interruptedTurn = stopped,
+
                 ))
                 workspace = finished
                 if (stopped != null) {
@@ -1068,6 +1308,7 @@ class AgentViewModel internal constructor(
                 if (spoken && responseSafe) replyToSpeak = assistantEntry
                 try {
                     saveWorkspace(finished)
+                    if (unusedDrafts.isNotEmpty()) withContext(Dispatchers.IO) { unusedDrafts.forEach(images::delete) }
                     storageError = null
                 } catch (e: CancellationException) {
                     throw e
@@ -1245,9 +1486,12 @@ class AgentViewModel internal constructor(
         retryMedia = media
         retrySkill = activeSkill
         interrupted = partial
+        val unusedDrafts = workspace.interruptedTurn?.images.orEmpty() - attachedImages.toSet()
         canContinue = true
         val turn = InterruptedTurn(
             prompt = prompt,
+            images = attachedImages,
+            generateImage = generateInChat,
             reply = partial?.answer.orEmpty(),
             reasoningSummary = if (config.sdk.saveReasoning) partial?.summary.orEmpty() else "",
             error = error,
@@ -1264,10 +1508,12 @@ class AgentViewModel internal constructor(
             stopClass = classifyStop(null, null, error),
         )
         val snapshot = scopedWorkspace(base.copy(interruptedTurn = turn))
+
         workspace = snapshot
         withContext(NonCancellable) {
             try {
                 saveWorkspace(snapshot)
+                if (unusedDrafts.isNotEmpty()) withContext(Dispatchers.IO) { unusedDrafts.forEach(images::delete) }
             } catch (_: Exception) {
                 storageError = "Android could not save the interrupted reply."
             }
@@ -1389,7 +1635,9 @@ class AgentViewModel internal constructor(
         val replaceCurrent = workspace.id == id
         val next = withContext(Dispatchers.IO) {
             chats.deleteChat(scope, id)
+            images.deleteOwner(id)
             runCatching { mediaStore.deleteChat(id) }
+
             if (replaceCurrent) chats.active(scope) else null
         }
         if (replaceCurrent) showWorkspace(next?.let { restoreWorkspace(config, it) } ?: Workspace())
@@ -1421,7 +1669,7 @@ class AgentViewModel internal constructor(
     }
 
     private fun chatAction(action: suspend (ChatScope) -> Unit) {
-        if (activePrompt != null || isLoading || isSavingSettings || isWorkingChat || isExporting || isModerating) return
+        if (activePrompt != null || isLoading || isSavingSettings || isWorkingChat || isExporting || isModerating || isGeneratingImage || isImportingImages) return
         val scope = chatScope(config)
         isWorkingChat = true
         viewModelScope.launch {
@@ -1546,7 +1794,8 @@ class AgentViewModel internal constructor(
     }
 
     private suspend fun saveSettingsLocked(updated: AgentConfig) {
-        check(activePrompt == null && !isLoading && !isWorkingChat && !isExporting && !isModerating)
+        check(activePrompt == null && !isLoading && !isWorkingChat && !isExporting && !isModerating && !isGeneratingImage)
+
         updated.settingsError()?.let { throw IllegalArgumentException(it) }
         val clean = updated.copy(apiKey = updated.apiKey.trim(), openAiKey = updated.openAiKey.trim(),
             model = updated.model.trim(),
@@ -1586,6 +1835,17 @@ class AgentViewModel internal constructor(
                     LiteRtInitializer.initialize(app)
                 }
                 next?.let { (saved, index) ->
+                    imageCatalogJob?.cancel()
+                    imageModels = emptyList()
+                    imagePrices = emptyMap()
+                    imageCatalogLoading = false
+                    imageCatalogError = null
+                    imagePrompt = ""
+                    val previousImages = generatedImages
+                    generatedImages = emptyList()
+                    imageGenerationCost = null
+                    imageGenerationError = null
+                    withContext(Dispatchers.IO) { previousImages.forEach(studioImages::delete) }
                     showWorkspace(saved)
                     library = index
                     refreshModels(clear = true)
@@ -1615,11 +1875,16 @@ class AgentViewModel internal constructor(
     }
 
     private fun showWorkspace(saved: Workspace) {
+        val uncommitted = attachedImages - workspace.interruptedTurn?.images.orEmpty().toSet()
+        if (uncommitted.isNotEmpty()) viewModelScope.launch(Dispatchers.IO) { uncommitted.forEach(images::delete) }
         // A turn still marked pending was cut off when the app closed mid-run.
         val previous = saved.interruptedTurn?.let {
             if (it.pending) it.copy(pending = false, error = APP_CLOSED_MID_RUN) else it
+
         }
         workspace = saved.copy(interruptedTurn = previous)
+        attachedImages = previous?.images.orEmpty()
+        generateInChat = previous?.generateImage == true
         promptText = ""
         pendingMedia = emptyList()
         turnError = previous?.error

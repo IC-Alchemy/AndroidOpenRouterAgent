@@ -19,6 +19,7 @@ class ImageGenerationTest {
             ]}
         """.trimIndent())
         assertEquals("Here you go.", result.assistantText)
+        assertTrue(result.generatedImages.isEmpty())
         assertEquals(listOf(ChatMedia(png, MEDIA_IMAGE, "image/png", "A red bicycle by the sea")), result.media)
         assertNull(result.notice)
     }

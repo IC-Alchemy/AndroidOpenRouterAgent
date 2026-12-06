@@ -73,7 +73,9 @@ class RunRecoveryTest {
         fun result(text: String, step: String, cost: Double) = AgentRunResult(text, null,
             listOf(ShellExecutionStep(null, listOf(step), emptyList(), emptyList())), listOf("q-$step"), emptyList(), "c1",
             TokenUsage(10, 5, 15, cost), "m")
-        val merged = mergeContinuedRun(listOf(result("", "a", 0.1)), result("Done", "b", 0.2), continues = 1)
+        val merged = mergeContinuedRun(listOf(result("", "a", 0.1).copy(generatedImages = listOf("first.png"))),
+            result("Done", "b", 0.2).copy(generatedImages = listOf("last.png")), continues = 1)
+        assertEquals(listOf("first.png", "last.png"), merged.generatedImages)
         assertEquals("Done", merged.assistantText)
         assertEquals(2, merged.shellSteps.size)
         assertEquals(listOf("q-a", "q-b"), merged.searchQueries)
@@ -91,12 +93,14 @@ class RunRecoveryTest {
             messages = listOf(ChatEntry(isUser = true, text = "Hi"), ChatEntry(isUser = false, text = "Hello")),
             sdkState = "old-state",
             interruptedTurn = InterruptedTurn("Build it", "Half way", "", "The agent sent no updates.",
+                images = listOf(ChatImage("owner", "id", "reference.png", "image/png")),
                 history = history, containerId = "sandbox-7", searchQueries = listOf("docs")),
         )
         val kept = chat.withStoppedTurnKept()
         assertEquals(listOf("Hi", "Hello", "Build it", "Half way"), kept.messages.map { it.text })
         assertTrue(kept.messages.last().notice.orEmpty().contains("The agent sent no updates."))
         assertEquals(listOf("docs"), kept.messages.last().searchQueries)
+        assertEquals(chat.interruptedTurn?.images, kept.messages[2].images)
         assertEquals(history, kept.sdkHistory)
         assertNull(kept.sdkState)
         assertEquals("sandbox-7", kept.containerId)

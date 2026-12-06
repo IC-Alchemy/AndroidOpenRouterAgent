@@ -19,11 +19,15 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledIconButton
@@ -96,6 +100,11 @@ internal fun AgentInputBar(
     savedPromptCount: Int = 0,
     /** Slash commands listed while a command name is typed. A tap fills it in, or runs one that takes no text. */
     commands: List<SlashCommand> = emptyList(),
+    attachedImages: List<ChatImage> = emptyList(),
+    generateImage: Boolean = false,
+    onAttachImage: (() -> Unit)? = null,
+    onRemoveImage: (ChatImage) -> Unit = {},
+    onGenerateImage: (() -> Unit)? = null,
 ) {
     val showLabels = LocalControlLabels.current.visible
     Surface(color = MaterialTheme.colorScheme.surfaceContainer, modifier = Modifier.fillMaxWidth()) {
@@ -114,6 +123,21 @@ internal fun AgentInputBar(
                 MediaStrip(attachments, mediaFile, onOpenAttachment,
                     Modifier.widthIn(max = 840.dp).fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 10.dp),
                     size = 56.dp, onRemove = if (isRunning) null else onRemoveAttachment)
+            }
+            if (!isRunning && (generateImage || attachedImages.isNotEmpty())) {
+                LazyRow(Modifier.widthIn(max = 840.dp).fillMaxWidth().padding(horizontal = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (onAttachImage != null) item {
+                        AssistChip(onClick = onAttachImage, enabled = !isLoading && attachedImages.size < MAX_CHAT_IMAGES,
+                            label = { Text("Add reference images") })
+                    }
+                    items(attachedImages, key = { it.id }) { image ->
+                        AssistChip(onClick = { onRemoveImage(image) }, enabled = !isLoading,
+                            label = { Text(image.name, Modifier.widthIn(max = 130.dp), maxLines = 1,
+                                overflow = TextOverflow.Ellipsis) },
+                            trailingIcon = { Icon(Icons.Default.Close, "Remove ${image.name}", Modifier.size(16.dp)) })
+                    }
+                }
             }
             // During a run only the built-in commands work, so skills aren't offered then.
             val suggestions = if (isLoading) emptyList() else SlashCommands.suggest(value,
@@ -137,20 +161,24 @@ internal fun AgentInputBar(
                 CopyableOutlinedTextField(
                     value = value,
                     onValueChange = onValueChange,
-                    placeholder = { Text(placeholder ?: if (chatMode == false) "Message the agent" else "Message") },
+                    placeholder = { Text(placeholder ?: if (generateImage) "Describe the image" else if (chatMode == false) "Message the agent" else "Message") },
                     modifier = Modifier.weight(1f),
                     maxLines = 4,
                     shape = RoundedCornerShape(16.dp),
                     enabled = (!isRunning || acceptsInputWhileRunning) && !isLoading,
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                    keyboardActions = KeyboardActions(onSend = { if (sends) onSend() }),
+                    keyboardActions = KeyboardActions(onSend = {
+                        if (sends && !isLoading && !importing && (value.isNotBlank() ||
+                            (!isRunning && !generateImage && (attachments.isNotEmpty() || attachedImages.isNotEmpty())))) onSend()
+                    }),
                 )
                 val action = if (sends) "Send prompt" else stopLabel
                 ControlTooltip(action) {
                     FilledIconButton(
                         onClick = if (sends) onSend else onStop,
                         enabled = !sends || (!isLoading && !importing &&
-                            (value.isNotBlank() || (!isRunning && attachments.isNotEmpty()))),
+                            (value.isNotBlank() || (!isRunning && !generateImage &&
+                                (attachments.isNotEmpty() || attachedImages.isNotEmpty())))),
                         shape = RoundedCornerShape(14.dp),
                         modifier = Modifier.size(48.dp),
                     ) {
@@ -163,6 +191,11 @@ internal fun AgentInputBar(
                     .padding(horizontal = 12.dp, vertical = 4.dp),
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
+                if (onGenerateImage != null) {
+                    FilterChip(selected = generateImage, enabled = !isLoading && !isRunning,
+                        onClick = onGenerateImage, label = { Text("Generate image") },
+                        modifier = Modifier.heightIn(min = 48.dp))
+                }
                 if (chatMode != null) {
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(4.dp),

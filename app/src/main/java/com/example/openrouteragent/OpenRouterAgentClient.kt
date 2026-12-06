@@ -94,6 +94,34 @@ class OpenRouterAgentClient(
     suspend fun availableModels(apiKey: String): List<CatalogModel> =
         execute(request(apiKey, endpoint("models", "user")).build(), apiKey) { parseModelCatalog(it.bodyText()) }
 
+    internal suspend fun availableImageModels(apiKey: String): List<CatalogModel> =
+        execute(request(apiKey, endpoint("images", "models")).build(), apiKey, quick) {
+            parseModelCatalog(it.bodyText()).filter { "image" in it.outputModalities }
+        }
+
+    internal suspend fun imageModelPrice(apiKey: String, model: String): String? {
+        val path = arrayOf("images", "models", *model.split('/').toTypedArray(), "endpoints")
+        return execute(request(apiKey, endpoint(*path)).build(), apiKey, quick) { parseImagePrices(it.bodyText()) }
+    }
+
+    internal suspend fun generateImages(
+        apiKey: String, model: String, prompt: String, references: List<String> = emptyList(),
+    ): AgentRunResult {
+        val body = JSONObject().put("model", model).put("prompt", prompt).put("response_format", "b64_json")
+        if (references.isNotEmpty()) {
+            body.put("input_references", JSONArray(references.map { url ->
+                JSONObject().put("type", "image_url").put("image_url", JSONObject().put("url", url))
+            }))
+        }
+        val request = request(apiKey, endpoint("images"))
+            .post(body.toString().toRequestBody("application/json".toMediaType())).build()
+        return execute(request, apiKey) { response ->
+            val source = response.body?.source() ?: throw IOException("OpenRouter returned an empty response.")
+            if (source.request(48L * 1024 * 1024 + 1)) throw IOException("OpenRouter returned too much image data.")
+            parseImageResult(source.readUtf8(), model)
+        }
+    }
+
     suspend fun validateKey(apiKey: String) {
         execute(request(apiKey, endpoint("key")).build(), apiKey) { Unit }
     }
@@ -377,8 +405,10 @@ class OpenRouterAgentClient(
         body?.string()?.takeIf { it.isNotBlank() } ?: throw IOException("OpenRouter returned an empty response.")
 }
 
-internal fun parseAgentResult(raw: String, lastResponseUsage: TokenUsage? = null): AgentRunResult {
-    val root = JSONObject(raw)
+internal fun parseAgentResult(raw: String, lastResponseUsage: TokenUsage? = null): AgentRunResult =
+    parseAgentResult(JSONObject(raw), lastResponseUsage)
+
+internal fun parseAgentResult(root: JSONObject, lastResponseUsage: TokenUsage? = null): AgentRunResult {
     val status = root.string("status")
     val error = root.optJSONObject("error")
     if (error != null || status in setOf("failed", "cancelled", "canceled", "queued", "in_progress")) {
@@ -395,6 +425,7 @@ internal fun parseAgentResult(raw: String, lastResponseUsage: TokenUsage? = null
     val shellSteps = mutableListOf<ShellExecutionStep>()
     val calls = mutableMapOf<String, Pair<List<String>, String?>>()
     val searchQueries = mutableListOf<String>()
+    val generatedImages = mutableListOf<String>()
     val images = mutableListOf<ChatMedia>()
     val imageLinks = mutableListOf<String>()
     val imageErrors = mutableListOf<String>()
@@ -407,6 +438,12 @@ internal fun parseAgentResult(raw: String, lastResponseUsage: TokenUsage? = null
         collectSavedImages(item, caption, images)
         when (type) {
             in IMAGE_ITEMS -> {
+                val image = listOf("image_url", "imageUrl", "result").firstNotNullOfOrNull { key ->
+                    item.string(key)?.takeIf { it.startsWith("data:image/", ignoreCase = true) }
+                } ?: item.string("image_b64")?.takeUnless { it.startsWith("oratt:") }
+                    ?.let { "data:image/png;base64,$it" }
+                if (image != null) generatedImages.add(image)
+
                 val failure = item.string("error")
                 if (failure != null || item.string("status") == "failed") {
                     imageErrors.add(failure?.take(300) ?: "the image tool failed")
@@ -476,6 +513,7 @@ internal fun parseAgentResult(raw: String, lastResponseUsage: TokenUsage? = null
                 if (query != null) searchQueries.add(query)
                 searchQueries.addAll(action?.optJSONArray("queries").strings())
             }
+
         }
     }
     calls.values.forEach { (commands, id) ->
@@ -487,6 +525,7 @@ internal fun parseAgentResult(raw: String, lastResponseUsage: TokenUsage? = null
     }
     val text = (finalText.ifEmpty { intermediateText } + links).joinToString("\n\n").ifBlank {
         root.string("output_text") ?: when {
+            generatedImages.isNotEmpty() -> ""
             images.size == 1 -> "Here is the image."
             images.isNotEmpty() -> "Here are the images."
             shellSteps.isNotEmpty() -> "The sandbox returned tool results."
@@ -511,7 +550,7 @@ internal fun parseAgentResult(raw: String, lastResponseUsage: TokenUsage? = null
     }
     return AgentRunResult(text, summary.joinToString("\n").ifBlank { null }, shellSteps,
         searchQueries.distinct(), citations.distinctBy { it.url }, containerId, usage, root.string("model"),
-        notice, images.distinctBy { it.file }, cutOff = stop == StopClass.OUTPUT_CAP_CUT,
+        notice = notice, generatedImages = generatedImages.distinct(), media = images.distinctBy { it.file }, cutOff = stop == StopClass.OUTPUT_CAP_CUT,
         stopClass = stop, partialText = visible.takeIf { status == "incomplete" && it.isNotBlank() })
 }
 
@@ -534,6 +573,25 @@ private fun collectSavedImages(value: Any?, caption: String, into: MutableList<C
             }
         }
     }
+}
+
+internal fun parseImageResult(raw: String, model: String): AgentRunResult {
+    val root = JSONObject(raw)
+    val images = root.optJSONArray("data").objects().mapNotNull { image ->
+        val data = image.string("b64_json") ?: return@mapNotNull null
+        val mime = image.string("media_type")?.takeIf { it.startsWith("image/") } ?: "image/png"
+        "data:$mime;base64,$data"
+    }.toList()
+    if (images.isEmpty()) {
+        val reason = root.optJSONObject("error")?.string("message")?.take(500)
+        throw IOException(reason ?: "OpenRouter did not return an image.")
+    }
+    val usage = root.optJSONObject("usage")?.let {
+        val input = it.optInt("prompt_tokens")
+        val output = it.optInt("completion_tokens")
+        TokenUsage(input, output, it.optInt("total_tokens", input + output), it.optDouble("cost").takeIf(Double::isFinite))
+    }
+    return AgentRunResult("", null, emptyList(), emptyList(), emptyList(), null, usage, model, generatedImages = images)
 }
 
 private fun limitedOutput(text: String): String =

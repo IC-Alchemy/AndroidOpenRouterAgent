@@ -116,6 +116,7 @@ internal open class AgentSdkRuntime(private val context: Context) {
 
     private val main = Handler(Looper.getMainLooper())
     private val transport = AgentHttpTransport()
+    private val imageStore = ChatImageStore(context.applicationContext)
     private val nativeWebhook = NativeWebhook()
     private val webhookAudit = WebhookAuditLog(File(context.applicationContext.filesDir, "webhook-audit.jsonl"))
     private var host: FrameLayout? = null
@@ -191,7 +192,7 @@ internal open class AgentSdkRuntime(private val context: Context) {
                 // Direct-provider credentials stay in Android. The SDK uses a placeholder with native transport.
                 val runSettings = if (direct) settings.forOpenAiRun()
                     .copy(decisionsTool = run.decisions != null && settings.decisionsTool) else settings
-                runtimeOptions(runSettings, workspace, prompt, model, catalog, guide, files, onAppAction != null).put("id", run.id)
+                runtimeOptions(runSettings, workspace, prompt, model, catalog, guide, files, onAppAction != null, imageStore::dataUrl).put("id", run.id)
             }
             runtime.evaluateJavascript(
                 "typeof globalThis.AgentRuntime?.start === 'function' && " +
@@ -710,19 +711,26 @@ internal fun runtimeOptions(
     config: AgentConfig, workspace: Workspace, prompt: String, model: CatalogModel,
     catalog: List<CatalogModel> = listOf(model), guide: SavedAgentSkill? = null,
     files: OpenRouterRunFiles = OpenRouterRunFiles(), appActions: Boolean = false,
+    imageUrl: ((ChatImage) -> String)? = null,
 ): JSONObject {
     val attachments = files.attachments
-    val transcript = JSONArray()
-    workspace.messages.filter { !it.isError && !it.isModerated && it.text.isNotBlank() }.forEach {
-        transcript.put(JSONObject().put("type", "message").put("role", if (it.isUser) "user" else "assistant")
-            .put("content", it.text))
+    val hasImageContext = workspace.messages.any { it.isUser && it.images.isNotEmpty() } || files.images.isNotEmpty()
+    val rebuild = model.supportsImageInput && hasImageContext && !workspace.sdkIncludesImageContext
+    val state = workspace.sdkState.takeUnless { rebuild }
+    val history = when {
+        state != null -> JSONArray()
+        else -> workspace.sdkHistory?.takeUnless { rebuild }?.let { runCatching { JSONArray(it) }.getOrNull() }
+            ?: transcriptHistory(workspace, model, imageUrl)
     }
-    val history = if (workspace.sdkState != null) JSONArray()
-        else workspace.sdkHistory?.let { runCatching { JSONArray(it) }.getOrNull() } ?: transcript
+    val selectedImageModel = config.imageModel.trim().takeIf(String::isNotEmpty)?.takeUnless(config::isModelDisabled)
+    val sdk = if (files.generateImage && selectedImageModel != null) config.sdk.copy(toolChoice = "auto") else config.sdk
     val chosen = (listOf(model.id, config.sdk.followUpModel.trim()) +
         config.sdk.fallbackModels.split(',').map(String::trim)).filter(String::isNotBlank).toSet()
     val modelDetails = JSONObject()
-    catalog.filter { it.id in chosen }.forEach {
+    catalog.filter {
+        it.id in chosen && !config.isModelDisabled(it.id) &&
+            (!hasImageContext || !model.supportsImageInput || it.supportsImageInput)
+    }.forEach {
         modelDetails.put(it.id, JSONObject().put("tools", it.supportsTools).put("parameters", JSONArray(it.parameters))
             .put("input", JSONArray(it.inputModalities)).put("output", JSONArray(it.outputModalities)))
     }
@@ -730,12 +738,15 @@ internal fun runtimeOptions(
     val skills = (listOfNotNull(guide) + config.savedSkills).filter { it.enabled }
     return JSONObject().put("apiKey", config.apiKey).put("model", model.id).put("history", history)
         .put("prompt", prompt).put("instructions", runInstructions(config))
-        .put("sessionId", workspace.sessionId ?: workspace.id).put("state", workspace.sdkState)
-        .put("shell", config.enableShellSandbox)
+        .put("sessionId", workspace.sessionId ?: workspace.id).put("state", state)
+        .put("supportsImageInput", model.supportsImageInput)
+        .put("imageInputs", JSONArray(if (model.supportsImageInput) files.images.map { checkNotNull(imageUrl)(it) } else emptyList()))
+        .put("imageModel", selectedImageModel).put("generateImage", files.generateImage)
+        .put("disabledModels", JSONArray(config.disabledModels))
+        .put("shell", config.enableShellSandbox).put("containerId", files.projectSandbox ?: workspace.containerId)
         .put("imageGeneration", if (config.imageGeneration && config.sdk.toolChoice != "none") JSONObject()
             .put("model", config.imageModel.trim()).put("aspectRatio", config.imageAspect)
             .put("quality", config.imageQuality) else null)
-        .put("containerId", files.projectSandbox ?: workspace.containerId)
         .put("domains", JSONArray(config.sandboxDomains())).put("webSearch", config.enableWebSearch)
         .put("dateTime", config.enableDateTime).put("webFetch", config.webFetch).put("deviceTools", config.deviceTools)
         .put("workspaceFiles", config.enableWorkspaceFiles).put("projectFolder", files.projectFolder)
@@ -753,7 +764,7 @@ internal fun runtimeOptions(
         .put("maxSteps", config.maxSteps).put("maxCost", config.maxCost)
         .put("temperature", config.temperature.takeIf { "temperature" in model.parameters })
         .put("baseTemperature", config.temperature)
-        .put("sdk", JSONObject(Json.encodeToString(SdkSettings.serializer(), config.sdk.copy(advancedJson =
+        .put("sdk", JSONObject(Json.encodeToString(SdkSettings.serializer(), sdk.copy(advancedJson =
             advancedJsonWithPlugins(config.sdk.advancedJson, config.toggledPlugins(), needsPdfParser =
                 files.media.any { it.media.kind == MEDIA_FILE } && "file" !in model.inputModalities))))
             // The runtime uses this flag to request automatic reasoning summaries.
@@ -763,4 +774,30 @@ internal fun runtimeOptions(
             JSONObject(Json.encodeToString(CustomAgentTool.serializer(), it))
         } + listOfNotNull(decisionToolSpec().takeIf { decisionToolEnabled(config) })))
         .put("skills", JSONArray(skills.map { JSONObject(Json.encodeToString(SavedAgentSkill.serializer(), it)) }))
+}
+
+private fun transcriptHistory(workspace: Workspace, model: CatalogModel, imageUrl: ((ChatImage) -> String)?): JSONArray {
+    val entries = workspace.messages.filter { !it.isError && !it.isModerated &&
+        (it.text.isNotBlank() || it.images.isNotEmpty() || it.media.isNotEmpty()) }
+    val attachments = if (model.supportsImageInput && imageUrl != null) {
+        var remaining = (MAX_CHAT_IMAGE_BYTES * 4 / 3).toInt()
+        entries.asReversed().asSequence().filter { it.isUser }.flatMap { it.images }
+            .take(MAX_CHAT_IMAGES).mapNotNull { image ->
+                val url = runCatching { imageUrl(image) }.getOrNull()?.takeIf { it.length <= remaining }
+                    ?: return@mapNotNull null
+                remaining -= url.length
+                image.id to url
+            }.toMap()
+    } else emptyMap()
+    return JSONArray(entries.map { entry ->
+        val urls = entry.images.mapNotNull { attachments[it.id] } +
+            if (entry.isUser && model.supportsImageInput) entry.media.filter { it.kind == MEDIA_IMAGE }
+                .map { "oratt:url:${it.file}" } else emptyList()
+        val message = JSONObject().put("type", "message").put("role", if (entry.isUser) "user" else "assistant")
+        if (urls.isEmpty()) message.put("content", entry.text) else {
+            val parts = JSONArray().put(JSONObject().put("type", "input_text").put("text", entry.text))
+            urls.forEach { parts.put(JSONObject().put("type", "input_image").put("imageUrl", it).put("detail", "auto")) }
+            message.put("content", parts)
+        }
+    })
 }

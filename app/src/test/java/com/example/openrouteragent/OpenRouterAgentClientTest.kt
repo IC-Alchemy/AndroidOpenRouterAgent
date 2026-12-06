@@ -12,10 +12,70 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 
 class OpenRouterAgentClientTest {
+    @Test
+    fun catalogUsesModalitiesAndPricesAndKeepsDisabledModelsOutOfSelection() {
+        val models = parseModelCatalog("""
+            {"data":[
+              {"id":"mock/text","name":"Text","supported_parameters":["tools"]},
+              {"id":"$DEFAULT_MODEL","name":"DeepSeek","supported_parameters":["tools"],
+               "architecture":{"input_modalities":["text","image"],"output_modalities":["text"]},
+               "pricing":{"prompt":"0.0000000498","completion":"0.0000001992"}}
+            ]}
+        """.trimIndent())
+        val config = AgentConfig()
+        assertEquals(DEFAULT_MODEL, config.model)
+        assertEquals("", config.imageModel)
+        val default = checkNotNull(selectModel(config, models, requireImage = true))
+        assertEquals("$0.0498 input · $0.1992 output / 1M tokens", default.tokenPriceLabel)
+        assertEquals(listOf("mock/text", DEFAULT_MODEL), models.recentFirst(listOf("mock/text")).map { it.id })
+        val disabled = config.copy(disabledModels = setOf(DEFAULT_MODEL))
+        assertEquals("mock/text", selectModel(disabled, models)?.id)
+        assertNull(selectModel(disabled, models, requireImage = true))
+    }
+
+    @Test
+    fun loadsImagePricingAndGeneratesWithTheSelectedModelAndReference() = withServer { server, client ->
+        server.enqueue(MockResponse().setBody("""
+            {"data":[{"id":"mock/image","name":"Image","architecture":{
+              "input_modalities":["text","image"],"output_modalities":["image"]}}]}
+        """.trimIndent()))
+        val model = client.availableImageModels("fake-key").single()
+        assertTrue(model.supportsImageInput)
+        assertEquals("/api/v1/images/models", server.takeRequest().path)
+        server.enqueue(MockResponse().setBody("""
+            {"endpoints":[{"pricing":[
+              {"billable":"input_image","unit":"image","cost_usd":0.01},
+              {"billable":"output_image","unit":"image","cost_usd":0.05},
+              {"billable":"output_image","unit":"image","cost_usd":0.08,"variant":"4k"},
+              {"billable":"output_image","unit":"token","cost_usd":0.00003}
+            ]}]}
+        """.trimIndent()))
+        assertEquals("From $0.05 / image · $30 / 1M image tokens", client.imageModelPrice("fake-key", model.id))
+        assertEquals("/api/v1/images/models/mock/image/endpoints", server.takeRequest().path)
+        server.enqueue(MockResponse().setBody("""
+            {"data":[{"b64_json":"aW1hZ2U=","media_type":"image/webp"}],"usage":{"cost":0.05}}
+        """.trimIndent()))
+        val reference = "data:image/png;base64,cGhvdG8="
+        val generated = client.generateImages("fake-key", model.id, "A watercolor", listOf(reference))
+        assertEquals(listOf("data:image/webp;base64,aW1hZ2U="), generated.generatedImages)
+        assertEquals(0.05, checkNotNull(generated.usage?.cost), 0.0)
+        val request = server.takeRequest()
+        assertEquals("/api/v1/images", request.path)
+        val body = JSONObject(request.body.readUtf8())
+        assertEquals(model.id, body.getString("model"))
+        assertEquals("b64_json", body.getString("response_format"))
+        assertEquals(reference, body.getJSONArray("input_references").getJSONObject(0)
+            .getJSONObject("image_url").getString("url"))
+        assertEquals(generated.generatedImages, parseAgentResult("""
+            {"output":[{"type":"openrouter:image_generation","result":"data:image/webp;base64,aW1hZ2U="}]}
+        """.trimIndent()).generatedImages)
+    }
+
     @Test
     fun queriesTheAuthenticatedCatalogAndSelectsAnEligibleModel() = withServer { server, client ->
         server.enqueue(MockResponse().setBody("""

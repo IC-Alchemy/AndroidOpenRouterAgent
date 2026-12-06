@@ -1,5 +1,7 @@
 package com.example.openrouteragent
 
+import kotlinx.serialization.EncodeDefault
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.Serializable
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.util.UUID
@@ -8,6 +10,7 @@ import java.util.UUID
  * Persisted user configuration for the OpenRouter Managed Agent.
  */
 @Serializable
+@OptIn(ExperimentalSerializationApi::class)
 data class AgentConfig(
     val apiKey: String = "",
     /** An OpenRouter management key, used only to read and change workspaces and their guardrails. */
@@ -35,7 +38,7 @@ data class AgentConfig(
     val sdk: SdkSettings = SdkSettings(),
     val customTools: List<CustomAgentTool> = emptyList(),
     val savedSkills: List<SavedAgentSkill> = emptyList(),
-    val model: String = DEFAULT_MODEL,
+    @EncodeDefault val model: String = DEFAULT_MODEL,
     val enableShellSandbox: Boolean = true,
     val enableWebSearch: Boolean = true,
     val enableDateTime: Boolean = true,
@@ -76,7 +79,8 @@ data class AgentConfig(
     val extraToolsJson: String = "",
     val allowSandboxNetwork: Boolean = false,
     val allowedDomainsCsv: String = "pypi.org, files.pythonhosted.org, registry.npmjs.org, github.com",
-    val systemInstructions: String = "Help the user with their task. Use enabled tools when useful. Save requested deliverables under ~/outputs and tell the user their filenames."
+    val systemInstructions: String = "Help the user with their task. Use enabled tools when useful. Save requested deliverables under ~/outputs and tell the user their filenames.",
+    val disabledModels: Set<String> = emptySet(),
 )
 
 /**
@@ -151,6 +155,7 @@ data class ChatEntry(
     val isModerated: Boolean = false,
     val notice: String? = null,
     val toolActivity: List<ToolActivity> = emptyList(),
+    val images: List<ChatImage> = emptyList(),
     /** Photos and files the user attached, or images the model made. */
     val media: List<ChatMedia> = emptyList(),
     /** Output tokens per second over the reply's generation time, reasoning included. */
@@ -189,6 +194,7 @@ data class AgentRunResult(
     val stopClass: StopClass = StopClass.OTHER,
     /** Actual visible text before a stop, excluding the display fallback. */
     val partialText: String? = null,
+    val generatedImages: List<String> = emptyList(),
 )
 
 const val DEFAULT_MODEL = "deepseek/deepseek-v4.1-flash-1017"
@@ -253,6 +259,7 @@ data class Workspace(
     val interruptedTurn: InterruptedTurn? = null,
     /** Chat mode sends messages without tools: cheaper, faster, and fine for models without tool calling. */
     val chatMode: Boolean = false,
+    val sdkIncludesImageContext: Boolean = true,
 )
 
 /** The settings for a message sent in chat mode, or retried without tools: every tool and tool source is off. */
@@ -269,6 +276,8 @@ fun AgentConfig.withoutTools(): AgentConfig = copy(enableShellSandbox = false, e
 @Serializable
 data class InterruptedTurn(
     val prompt: String, val reply: String, val reasoningSummary: String, val error: String?,
+    val images: List<ChatImage> = emptyList(),
+    val generateImage: Boolean = false,
     val media: List<ChatMedia> = emptyList(),
     /** The conversation up to the stop as SDK history, so the next message continues from it. */
     val history: String? = null,

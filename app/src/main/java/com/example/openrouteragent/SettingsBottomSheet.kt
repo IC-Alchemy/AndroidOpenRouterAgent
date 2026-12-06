@@ -139,7 +139,7 @@ internal fun SettingsBottomSheet(
     var error by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     val uriHandler = LocalUriHandler.current
-    val choices = ModelChoices(agent.availableModels, agent.catalogLoading, agent.catalogError) { agent.refreshModels() }
+    val choices = ModelChoices(agent.enabledModels, agent.catalogLoading, agent.catalogError) { agent.refreshModels() }
     val hasOpenAi = openAiKey.isNotBlank()
     val base = initialConfig.copy(apiKey = apiKey, openAiKey = openAiKey,
         openAiWebSearch = openAiWebSearch,

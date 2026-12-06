@@ -2,6 +2,7 @@ package com.example.openrouteragent
 
 import org.json.JSONArray
 import org.json.JSONObject
+import java.math.BigDecimal
 import java.time.LocalDate
 import java.time.format.DateTimeParseException
 
@@ -21,7 +22,11 @@ data class CatalogModel(
     val expirationDate: String? = null,
     /** OpenRouter's permanent ID for the model, which guardrails may list instead of [id]. */
     val canonicalSlug: String? = null,
+    val promptPrice: BigDecimal? = pricing?.prompt?.toBigDecimal(),
+    val completionPrice: BigDecimal? = pricing?.completion?.toBigDecimal(),
 ) {
+    val supportsImageInput: Boolean get() = readsImages
+    val tokenPriceLabel: String get() = "${promptPrice.tokenPrice()} input · ${completionPrice.tokenPrice()} output / 1M tokens"
     val supportsTools: Boolean get() = "tools" in parameters
     val modalitiesKnown: Boolean get() = inputModalities.isNotEmpty()
 
@@ -44,10 +49,11 @@ internal fun parseModelCatalog(raw: String): List<CatalogModel> {
     return (0 until data.length()).mapNotNull { index ->
         val item = data.optJSONObject(index) ?: return@mapNotNull null
         val id = item.optString("id").trim().ifBlank { return@mapNotNull null }
-        val parameters = item.optJSONArray("supported_parameters") ?: JSONArray()
+        val parameters = item.optJSONObject("supported_parameters")?.keys()?.asSequence()?.toSet()
+            ?: item.optJSONArray("supported_parameters").strings()
         val architecture = item.optJSONObject("architecture")
         CatalogModel(id, item.optString("name").ifBlank { id }, item.optInt("context_length"),
-            parameters.strings(),
+            parameters,
             inputModalities = architecture?.optJSONArray("input_modalities").strings(),
             outputModalities = architecture?.optJSONArray("output_modalities").strings(),
             pricing = item.optJSONObject("pricing")?.let { prices ->
@@ -55,7 +61,9 @@ internal fun parseModelCatalog(raw: String): List<CatalogModel> {
                     .takeIf { it.prompt != null || it.completion != null || it.image != null }
             },
             expirationDate = (item.opt("expiration_date") as? String)?.trim()?.takeIf { it.isNotEmpty() },
-            canonicalSlug = (item.opt("canonical_slug") as? String)?.trim()?.takeIf { it.isNotEmpty() && it != id })
+            canonicalSlug = (item.opt("canonical_slug") as? String)?.trim()?.takeIf { it.isNotEmpty() && it != id },
+            promptPrice = item.optJSONObject("pricing")?.decimalPrice("prompt"),
+            completionPrice = item.optJSONObject("pricing")?.decimalPrice("completion"))
     }.distinctBy { it.id }
 }
 
@@ -70,8 +78,9 @@ private fun JSONObject.price(key: String): Double? = when (val value = opt(key))
     else -> null
 }?.takeIf { it.isFinite() && it >= 0 }
 
-internal fun selectModel(config: AgentConfig, models: List<CatalogModel>): CatalogModel? {
-    val eligible = if (config.agentToolsEnabled()) models.filter { it.supportsTools } else models
+internal fun selectModel(config: AgentConfig, models: List<CatalogModel>, requireImage: Boolean = false): CatalogModel? {
+    val eligible = models.filter { !config.isModelDisabled(it.id) && (it.outputModalities.isEmpty() || "text" in it.outputModalities) &&
+        (!config.agentToolsEnabled() || it.supportsTools) && (!requireImage || it.supportsImageInput) }
     return eligible.firstOrNull { it.id == config.model }
         ?: eligible.firstOrNull { it.id == DEFAULT_MODEL }
         ?: eligible.firstOrNull()
@@ -119,3 +128,43 @@ internal fun retirementLabel(model: CatalogModel, today: LocalDate = LocalDate.n
         else -> null
     }
 }
+
+internal fun AgentConfig.isModelDisabled(id: String): Boolean =
+    id in disabledModels || id.substringBefore(':') in disabledModels
+
+internal fun List<CatalogModel>.recentFirst(recent: List<String>): List<CatalogModel> {
+    val positions = recent.withIndex().associate { it.value to it.index }
+    return sortedWith(compareBy({ positions[it.id] ?: Int.MAX_VALUE }, { it.name.lowercase() }, { it.id }))
+}
+
+internal fun parseImagePrices(raw: String): String? {
+    data class Rate(val unit: String, val cost: BigDecimal, val variant: String?)
+    val rates = JSONObject(raw).optJSONArray("endpoints").items().flatMap { endpoint ->
+        endpoint.optJSONArray("pricing").items().mapNotNull { price ->
+            if (price.optString("billable") != "output_image") return@mapNotNull null
+            val unit = price.optString("unit").takeIf { it in setOf("image", "megapixel", "token") }
+                ?: return@mapNotNull null
+            val cost = price.decimalPrice("cost_usd") ?: return@mapNotNull null
+            Rate(unit, cost, (price.opt("variant") as? String)?.takeIf(String::isNotBlank))
+        }
+    }
+    return listOf("image", "megapixel", "token").mapNotNull { unit ->
+        val available = rates.filter { it.unit == unit }
+        val cheapest = available.minByOrNull { it.cost } ?: return@mapNotNull null
+        val prefix = if (available.any { it.cost.compareTo(cheapest.cost) != 0 || it.variant != null }) "From " else ""
+        if (unit == "token") "${prefix}${cheapest.cost.tokenPrice()} / 1M image tokens"
+        else "${prefix}${cheapest.cost.dollars()} / $unit"
+    }.joinToString(" · ").ifBlank { null }
+}
+
+private fun JSONArray?.items(): List<JSONObject> =
+    if (this == null) emptyList() else (0 until length()).mapNotNull(::optJSONObject)
+
+private fun JSONArray?.values(): Set<String> =
+    if (this == null) emptySet() else (0 until length()).mapNotNull { opt(it) as? String }.toSet()
+
+private fun JSONObject.decimalPrice(key: String): BigDecimal? =
+    optString(key).toBigDecimalOrNull()?.takeIf { it.signum() >= 0 }
+
+private fun BigDecimal.dollars(): String = "$" + stripTrailingZeros().toPlainString()
+private fun BigDecimal?.tokenPrice(): String = this?.movePointRight(6)?.dollars() ?: "Variable"

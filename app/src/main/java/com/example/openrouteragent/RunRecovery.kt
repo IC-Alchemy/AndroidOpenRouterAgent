@@ -160,6 +160,7 @@ internal fun mergeContinuedRun(
         usage = usage,
         notice = listOfNotNull(last.notice, note).joinToString("\n").ifBlank { null },
         media = before.flatMap { it.media } + last.media,
+        generatedImages = before.flatMap { it.generatedImages } + last.generatedImages,
     )
 }
 
@@ -189,7 +190,7 @@ private inline fun <T, R : Any> List<T>.lastNotNullOf(pick: (T) -> R?): R? = asR
 
 /** The chat entries for a turn that stopped: the user's message, then what the agent had done with the reason. */
 internal fun stoppedTurnEntries(turn: InterruptedTurn): List<ChatEntry> = listOf(
-    ChatEntry(isUser = true, text = turn.prompt, media = turn.media, skill = turn.skill),
+    ChatEntry(isUser = true, text = turn.prompt, images = turn.images, media = turn.media, skill = turn.skill),
     ChatEntry(
         isUser = false,
         text = turn.reply.ifBlank { "The run stopped before the agent wrote a reply." },

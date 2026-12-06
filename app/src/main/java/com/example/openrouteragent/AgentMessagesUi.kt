@@ -22,6 +22,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -61,6 +63,8 @@ internal fun UserMessageBubble(
     mediaFile: (ChatMedia) -> java.io.File? = { null },
     /** The skill the message was sent with, shown as a small label above it. */
     skill: String? = null,
+    images: List<ChatImage> = emptyList(),
+    imageStore: ChatImageStore? = null,
     onOpenMedia: (ChatMedia) -> Unit = {},
 ) {
     Column(
@@ -78,6 +82,13 @@ internal fun UserMessageBubble(
                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp))
         }
         MediaStrip(media, mediaFile, onOpenMedia, size = 96.dp)
+        if (imageStore != null && images.isNotEmpty()) {
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(images, key = { it.id }) { image ->
+                    Box(Modifier.width(112.dp)) { ChatImageTile(image, imageStore, allowExport = false) }
+                }
+            }
+        }
         if (text.isNotBlank()) Surface(
             shape = RoundedCornerShape(16.dp, 16.dp, 4.dp, 16.dp),
             color = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -220,6 +231,7 @@ internal fun AgentResponseCard(
     speaking: Boolean = false,
     onSpeak: (() -> Unit)? = null,
     headerFields: List<String> = DEFAULT_REPLY_HEADER_FIELDS,
+    imageStore: ChatImageStore? = null,
 ) {
     val colors = MaterialTheme.colorScheme
     val isWarningCard = entry.isError || entry.isModerated
@@ -236,9 +248,9 @@ internal fun AgentResponseCard(
         onCopy = copy,
         text = {
             // Errors and moderation notices come from the app, not the model, so they stay plain text.
-            if (renderMarkdown && !isWarningCard) {
+            if (entry.text.isNotBlank() && renderMarkdown && !isWarningCard) {
                 MarkdownText(entry.text, style = MaterialTheme.typography.bodyLarge, color = colors.onSurface)
-            } else {
+            } else if (entry.text.isNotBlank()) {
                 CopyableText(
                     text = entry.text,
                     style = MaterialTheme.typography.bodyLarge,
@@ -246,6 +258,7 @@ internal fun AgentResponseCard(
                 )
             }
             if (entry.media.isNotEmpty() && !isWarningCard) GeneratedImages(entry.media, mediaFile, onOpenMedia)
+            if (imageStore != null) entry.images.forEach { ChatImageTile(it, imageStore, allowExport = true) }
             entry.notice?.let {
                 CopyableText(it, style = MaterialTheme.typography.bodySmall, color = colors.tertiary)
             }

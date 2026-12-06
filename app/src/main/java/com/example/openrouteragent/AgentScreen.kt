@@ -114,6 +114,16 @@ fun OpenRouterAgentScreen(agent: AgentViewModel = viewModel()) {
     var showWorkspaces by rememberSaveable { mutableStateOf(false) }
     var showGuide by rememberSaveable { mutableStateOf(false) }
     var showMiniApps by rememberSaveable { mutableStateOf(false) }
+    var showImages by rememberSaveable { mutableStateOf(false) }
+    var showImageModels by rememberSaveable { mutableStateOf(false) }
+    var pendingImagePrompt by rememberSaveable { mutableStateOf<String?>(null) }
+    var requireImageInput by rememberSaveable { mutableStateOf(false) }
+    val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(MAX_CHAT_IMAGES)) {
+        agent.attachImages(it)
+    }
+    LaunchedEffect(showImages, showImageModels, config.imageModel, agent.providerReady) {
+        if (showImages || showImageModels || config.imageModel.isNotBlank()) agent.refreshImageModels()
+    }
     var showDecisions by rememberSaveable { mutableStateOf(false) }
     var showSavedPrompts by rememberSaveable { mutableStateOf(false) }
     val savedPrompts = rememberSavedPrompts()
@@ -203,7 +213,7 @@ fun OpenRouterAgentScreen(agent: AgentViewModel = viewModel()) {
         ?.title?.takeIf { it.isNotBlank() }
     val isExporting = agent.isExporting
     val canManageChat = !isRunning && !agent.isLoading && !agent.isSavingSettings &&
-        !agent.isWorkingChat && !isExporting && !agent.isModerating
+        !agent.isWorkingChat && !isExporting && !agent.isModerating && !agent.isGeneratingImage
     var showChatLibrary by rememberSaveable { mutableStateOf(false) }
     var deviceFilesTarget by rememberSaveable { mutableStateOf<String?>(null) }
     var linkedFilePath by rememberSaveable { mutableStateOf<String?>(null) }
@@ -266,7 +276,14 @@ fun OpenRouterAgentScreen(agent: AgentViewModel = viewModel()) {
         }
         when {
             !agent.providerReady -> openKeys()
-            model == null -> showModels = true
+            model == null || (!agent.generateInChat && agent.attachedImages.isNotEmpty() && !model.supportsImageInput) -> {
+                requireImageInput = agent.attachedImages.isNotEmpty()
+                showModels = true
+            }
+            agent.generateInChat && agent.selectedImageModel == null -> {
+                pendingImagePrompt = text
+                showImageModels = true
+            }
             else -> {
                 following = true
                 agent.send(text)
@@ -328,7 +345,7 @@ fun OpenRouterAgentScreen(agent: AgentViewModel = viewModel()) {
                                     else -> "Connect a provider"
                                 }
                                 TextButton(
-                                    onClick = { if (agent.providerReady) showModels = true else openKeys() },
+                                    onClick = { requireImageInput = false; if (agent.providerReady) showModels = true else openKeys() },
                                     enabled = canManageChat,
                                     modifier = Modifier.weight(1f).semantics { contentDescription = "Model: $modelLabel" },
                                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
@@ -348,6 +365,11 @@ fun OpenRouterAgentScreen(agent: AgentViewModel = viewModel()) {
                                 ControlTooltip("API key") {
                                     IconButton(onClick = { openKeys() }, enabled = canManageChat) {
                                         Icon(StudioSymbols.Key, contentDescription = "API key", modifier = Modifier.size(20.dp))
+                                    }
+                                }
+                                ControlTooltip("Image studio") {
+                                    IconButton(onClick = { showImages = true }, enabled = !agent.isLoading && !agent.isSavingSettings) {
+                                        Icon(StudioSymbols.Photo, contentDescription = "Image studio", modifier = Modifier.size(20.dp))
                                     }
                                 }
                                 Box {
@@ -419,11 +441,24 @@ fun OpenRouterAgentScreen(agent: AgentViewModel = viewModel()) {
                         AgentInputBar(
                             value = agent.promptText, onValueChange = { agent.promptText = it },
                             isRunning = isRunning,
-                            isLoading = agent.isLoading || agent.isSavingSettings || agent.isWorkingChat || agent.isModerating,
+                            isLoading = agent.isLoading || agent.isSavingSettings || agent.isWorkingChat || agent.isModerating ||
+                                agent.isImportingImages || agent.isGeneratingImage,
                             error = agent.turnError, onSend = { send(agent.promptText) }, onStop = agent::cancelTurn,
                             onVoice = listen,
                             chatMode = if (!agent.isLoading) agent.chatMode else null,
                             onChatMode = agent::setChatMode,
+                            attachedImages = agent.attachedImages,
+                            generateImage = agent.generateInChat,
+                            onAttachImage = { imagePicker.launch(androidx.activity.result.PickVisualMediaRequest(
+                                ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+                            onRemoveImage = agent::removeImage,
+                            onGenerateImage = {
+                                agent.generateInChat = !agent.generateInChat
+                                if (agent.generateInChat) {
+                                    if (!agent.providerReady) openKeys()
+                                    else if (agent.selectedImageModel == null) showImageModels = true
+                                }
+                            },
                             attachments = if (isRunning) agent.activeMedia else agent.pendingMedia,
                             mediaFile = agent::mediaFile,
                             onOpenAttachment = { viewingMedia = it },
@@ -471,7 +506,8 @@ fun OpenRouterAgentScreen(agent: AgentViewModel = viewModel()) {
                                 verticalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
                                 itemsIndexed(messages, key = { _, entry -> entry.id }) { index, entry ->
-                                    if (entry.isUser) UserMessageBubble(entry.text, entry.media, agent::mediaFile, skill = entry.skill) {
+                                    if (entry.isUser) UserMessageBubble(entry.text, entry.media, agent::mediaFile, skill = entry.skill,
+                                        images = entry.images, imageStore = agent.images) {
                                         viewingMedia = it
                                     }
                                     else {
@@ -488,12 +524,14 @@ fun OpenRouterAgentScreen(agent: AgentViewModel = viewModel()) {
                                             speaking = speaker.speakingId == entry.id,
                                             onSpeak = { speaker.toggle(entry.id, entry.text) },
                                             headerFields = config.sdk.replyHeaderFields,
+                                            imageStore = agent.images,
                                         )
                                     }
                                 }
                                 if (activePrompt != null) {
                                     item("active_prompt") {
-                                        UserMessageBubble(activePrompt, agent.activeMedia, agent::mediaFile, skill = agent.activeSkill) {
+                                        UserMessageBubble(activePrompt, agent.activeMedia, agent::mediaFile, skill = agent.activeSkill,
+                                            images = agent.attachedImages, imageStore = agent.images) {
                                             viewingMedia = it
                                         }
                                     }
@@ -507,7 +545,8 @@ fun OpenRouterAgentScreen(agent: AgentViewModel = viewModel()) {
                                 if (stoppedTurn != null) {
                                     // The message of a reply that stopped stays in the chat, above what the agent did.
                                     item("stopped_prompt") {
-                                        UserMessageBubble(stoppedTurn.prompt, stoppedTurn.media, agent::mediaFile, skill = stoppedTurn.skill) {
+                                        UserMessageBubble(stoppedTurn.prompt, stoppedTurn.media, agent::mediaFile, skill = stoppedTurn.skill,
+                                            images = stoppedTurn.images, imageStore = agent.images) {
                                             viewingMedia = it
                                         }
                                     }
@@ -645,7 +684,7 @@ fun OpenRouterAgentScreen(agent: AgentViewModel = viewModel()) {
         CustomizationSheet(
             config = config,
             initialTab = tab,
-            availableModels = agent.availableModels,
+            availableModels = agent.enabledModels,
             selectedModel = model,
             // Creating with AI calls the selected model on its own provider, so it needs that provider's key.
             providerReady = agent.selectedProviderReady,
@@ -661,9 +700,13 @@ fun OpenRouterAgentScreen(agent: AgentViewModel = viewModel()) {
         )
     }
     if (showModels) {
-        ModelPicker(agent.availableModels, model, config.agentToolsEnabled(), agent.catalogLoading,
+        ModelPicker(agent.availableModels.filter { "text" in it.outputModalities }, model,
+            !agent.chatMode && config.agentToolsEnabled(), agent.catalogLoading,
             agent.catalogError, { agent.refreshModels() }, { showModels = false },
             title = "Models",
+            requireImage = requireImageInput,
+            recentModels = agent.recentModels, disabledModels = config.disabledModels,
+            onToggleDisabled = agent::setModelDisabled, canEdit = !agent.isSavingSettings && !agent.isGeneratingImage,
             routedPrice = { id -> agent.routedPriceFor(id, config.sdk) },
             workspaceName = agent.selectedWorkspace?.name?.takeIf { agent.workspaceRules != null && agent.openRouterReady },
             onOpenKeys = {
@@ -672,6 +715,34 @@ fun OpenRouterAgentScreen(agent: AgentViewModel = viewModel()) {
             }) { chosen ->
             agent.chooseModel(chosen)
             showModels = false
+        }
+    }
+    if (showImages) {
+        ImageStudio(agent,
+            onModelPicker = { showImageModels = true },
+            onFirstGeneration = { pendingImagePrompt = agent.imagePrompt; showImageModels = true },
+            onConnect = { showImages = false; openKeys() },
+            onDismiss = { showImages = false },
+        )
+    }
+    if (showImageModels) {
+        ModelPicker(agent.imageModels, agent.selectedImageModel, false, agent.imageCatalogLoading,
+            agent.imageCatalogError, { agent.refreshImageModels(force = true) },
+            { showImageModels = false; pendingImagePrompt = null },
+            title = if (agent.selectedImageModel == null) "Choose default image model" else "OpenRouter image models",
+            imagePricing = agent.imagePrices, onLoadImagePrice = agent::loadImagePrice,
+            recentModels = agent.recentModels, disabledModels = config.disabledModels,
+            onToggleDisabled = agent::setModelDisabled, canEdit = !agent.isSavingSettings && !agent.isGeneratingImage) { chosen ->
+            val pending = pendingImagePrompt
+            val fromStudio = showImages
+            pendingImagePrompt = null
+            showImageModels = false
+            agent.chooseImageModel(chosen) {
+                if (pending != null) {
+                    if (fromStudio) agent.generateImage()
+                    else { following = true; agent.send(pending) }
+                }
+            }
         }
     }
     var calendarDecision by rememberSaveable { mutableStateOf<String?>(null) }

@@ -37,7 +37,12 @@ class AgentStorage internal constructor(context: Context, private val key: () ->
 
     fun loadConfig(): AgentConfig {
         val raw = prefs.getString("config", null)
-        val saved = raw?.let { json.decodeFromString<AgentConfig>(it) } ?: AgentConfig()
+        val saved = raw?.let {
+            val profile = JSONObject(it)
+            // Earlier versions omitted the default model when persisting their settings.
+            if (!profile.has("model")) profile.put("model", "anthropic/claude-sonnet-4.5")
+            json.decodeFromString<AgentConfig>(profile.toString())
+        } ?: AgentConfig()
         removeLegacyProviderSettings(raw)
         // Tools saved by older versions are brought up to the current record format.
         return saved.copy(customTools = saved.customTools.map { it.migrated() },
@@ -49,6 +54,14 @@ class AgentStorage internal constructor(context: Context, private val key: () ->
             openAiKey = readSecret("encrypted_openai_key", "openai_key_iv"),
             workspaceKeys = readSecret("encrypted_workspace_keys", "workspace_keys_iv").takeIf { it.isNotBlank() }
                 ?.let { json.decodeFromString<Map<String, String>>(it) }.orEmpty())
+    }
+
+    internal fun recentModels(): List<String> = runCatching {
+        json.decodeFromString<List<String>>(prefs.getString("recent_models", null) ?: "[]")
+    }.getOrDefault(emptyList())
+
+    internal fun saveRecentModels(models: List<String>) {
+        prefs.edit().putString("recent_models", json.encodeToString(models)).apply()
     }
 
     private fun removeLegacyProviderSettings(raw: String?) {
