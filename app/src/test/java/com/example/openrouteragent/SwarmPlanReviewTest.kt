@@ -277,7 +277,7 @@ class SwarmPlanReviewTest {
             listOf(proposal.agents[0], proposal.agents[1].copy(skills = listOf("python", "rust"))), .5, 12, "m")
         assertEquals("this server has no skill \"rust\" for UX Writer; remove it", launchRefusal("agents.1.skills.1: unknown skill", spec))
         assertEquals("this server has no skill number 4 for Lead; remove it", launchRefusal("agents.0.skills.3: unknown skill", spec))
-        assertEquals("only one agent can use the sandbox shell; turn it off for UX Writer",
+        assertEquals("only one agent can be the VPS Build Verifier. Remove access for UX Writer",
             launchRefusal("agents.1.enableShell: only one agent can use the shell", spec))
         assertEquals("Lead, catalogId: unknown library agent", launchRefusal("agents.0.catalogId: unknown library agent", spec))
         // Anything not about one of these agents comes back as it was.
