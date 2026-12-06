@@ -4,10 +4,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeout
-import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
-import okhttp3.Request
-import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
@@ -228,14 +225,8 @@ internal class ConversationClient(private val http: OkHttpClient = chatHttpClien
     ): SideReply {
         val key = target.apiKey.trim()
         require(key.isNotEmpty()) { "Add your ${target.label} API key in Settings first." }
-        val builder = Request.Builder().url(target.url)
-            .header("Authorization", "Bearer $key")
-            .header("Accept", "text/event-stream")
-        if (target.openRouter) builder.openRouterAttribution()
-        val request = builder
-            .post(conversationRequestBody(target, systemPrompt, history, prompt).toString()
-                .toRequestBody("application/json".toMediaType()))
-            .build()
+        val request = plainChatRequest(target.url, key, target.openRouter,
+            conversationRequestBody(target, systemPrompt, history, prompt), "text/event-stream")
         return streamChatCompletion(http, request, target.label, key, onText)
     }
 }
@@ -307,7 +298,7 @@ internal suspend fun runConversation(
     } catch (failure: Exception) {
         stop = ConversationStop.Error
         error = plan.targets.map { it.apiKey }.filter(String::isNotBlank)
-            .fold(failure.message ?: "The model request failed.") { message, key -> message.withoutKey(key) }
+            .fold(failure.message ?: "The model request failed.") { message, key -> message.redact(key) }
     } finally {
         onEvent(ConversationEvent.Done(stop ?: ConversationStop.Stopped, error))
     }

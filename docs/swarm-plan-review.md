@@ -15,7 +15,8 @@ Request body:
   "prompt": "the user's own words",
   "maxBudget": 0.5,
   "maxTurns": 12,
-  "defaultModel": "provider/model-id"
+  "defaultModel": "provider/model-id",
+  "outputType": "miniapp"
 }
 ```
 
@@ -64,7 +65,7 @@ Response body (`200`):
 
 ## 2. Approve: the existing `POST /v1/swarms`
 
-Approval goes through the launch endpoint that already exists, so no second new route is needed. The approved plan becomes `goal`, and the approved agents, in order, become `agents`. Two optional fields are added, and each agent may carry four more. They are left out entirely on a direct launch, so the fixed-team launch body is byte-for-byte what it was.
+Approval goes through the launch endpoint that already exists, so no second new route is needed. The approved plan becomes `goal`, and the approved agents, in order, become `agents`. Two optional fields are added, and each agent may carry four more. They are left out entirely on a direct launch, which does carry a `deliverable` for the output chosen on New swarm.
 
 ```json
 {
@@ -112,7 +113,7 @@ What the server should do with it:
 - Exactly one agent has `entrypoint: true`. Ids are unique; the app adds `-2`, `-3` to duplicates. Agents the user added have ids made from their name.
 - An agent with `isNew: false` keeps its library `id`, but its name, role, description, instructions or model may have been edited for this run.
 - Saving approved new agents to the server's library is up to the server; the app doesn't ask for it.
-- `deliverable` (optional): the approved, possibly edited, end product. It is left out when the proposal had none or the user removed it, and on every direct launch.
+- `deliverable`: the approved, possibly edited, end product. The app always sends one, from plan review and from a direct (by-hand) launch alike.
 - Response is a `SwarmRun`, as today.
 - A `400` (`invalid_run_config`, `invalid_approval`) started nothing. The app shows the first entry of `details` (`path: message`, e.g. `deliverable.files.0: use a relative path such as index.html or src/app.py`) and keeps the review, so the user can fix it and approve again.
 
@@ -127,9 +128,13 @@ What the server should do with it:
 - Tests: `app/src/test/.../SwarmPlanReviewTest.kt` (wire, `toLaunch` and the deliverable) and `SwarmPlanReviewFlowTest.kt` (the launcher and review screens, failure states).
 
 
+## Chosen output
+
+New swarm has an **Output** choice, Mini app by default. The proposal request carries it as `outputType`; the server plans for it and forces the returned deliverable to that type. The app sets the deliverable to the chosen type too, so a server that ignores `outputType` cannot change it. A by-hand launch sends a deliverable of that type with no `acceptance`.
+
 ## Deliverable
 
-What a run promises to hand over. The proposal may carry one, the review lets the user edit or remove it, and the launch sends it back.
+What a run promises to hand over. The proposal may carry one, the review lets the user edit it or change its type, and the launch sends it back.
 
 ```json
 {
@@ -150,17 +155,18 @@ What a run promises to hand over. The proposal may carry one, the review lets th
 - `checks`, at most 12: `{"kind": "command", "command", "timeoutSeconds"?, "label"?}` runs in the server's sandbox when the lead finishes and passes on exit 0 (command up to 2000 characters, timeout 1 to 600 s). `{"kind": "exists" | "json" | "miniapp", "path"}` checks a file. The planner normally proposes only command checks, and only when `shellAvailable` is true. The app keeps `kind` as text, so a kind it doesn't know still decodes and is sent back unchanged.
 - `acceptance` (may be `null`): what done means, up to 1000 characters.
 
-In the review (`ui/swarm/SwarmPlanReview.kt`), the **Deliverable** section has type chips (Document, Website, Mini app, Code, Data), **Main file**, **Files, one per line**, **Done means** and, when the proposal says `shellAvailable` or already has command checks, **Check commands, one per line**. Editing the commands replaces only the command checks; a command left unchanged keeps its `timeoutSeconds` and `label`, and the other checks stay as the server proposed them. **Remove** drops the deliverable, so the launch sends none; **Add** starts an empty document deliverable. Before Approve is enabled, `Deliverable.forLaunch()` trims everything, drops blank lines, and refuses paths and sizes the server would reject.
+In the review (`ui/swarm/SwarmPlanReview.kt`), the **Deliverable** section has type chips (Mini app, Website, Document, Code, Data), **Main file**, **Files, one per line**, **Done means** and, when the proposal says `shellAvailable` or already has command checks, **Check commands, one per line**. Picking another type starts that type's files afresh (a mini app is `index.html` and `manifest.json`) and says the plan was written for the earlier one. Editing the commands replaces only the command checks; a command left unchanged keeps its `timeoutSeconds` and `label`, and the other checks stay as the server proposed them. Every run has a type; there is no "none". Before Approve is enabled, `Deliverable.forLaunch()` trims everything, drops blank lines, and refuses paths and sizes the server would reject.
 
 ### The deliverable in the result
 
-`GET /v1/swarms/:runId/result` adds three fields:
+`GET /v1/swarms/:runId/result` adds these fields:
 
 - `deliverable`: the run's deliverable as the server normalized it, or `null`.
 - `checks`: `null`, or `{"checkedAt", "attempt", "passed", "failed", "skipped", "results": [{"kind", "label", "path"?, "command"?, "status": "passed" | "failed" | "skipped", "detail"?}], "ranAtFinish"}`. `ranAtFinish: false` means the run ended some other way and the server worked out the file checks afterwards, skipping the command checks.
-- `miniApp`: `true` when the result can be downloaded as a mini app.
+- `miniApp`: `true` when the result can be downloaded as a mini app, which needs a page that passes the mini app rules.
+- `report`: the lead's report to the owner in full (cut at 8000 characters, and then it says so), only for a completed run; otherwise `null`.
 
-The result card shows one line such as "3 of 3 checks passed" or "1 of 4 checks failed" ("Worked out after the run ended" under it when `ranAtFinish` is false). Tapping it lists each check with Passed, Failed or Skipped, and a failed check's `detail` in a few monospace lines.
+Once the server marks the result `ended`, an ended run's card shows a **Handover** (`ui/swarm/SwarmHandover.kt`): the result's `report` in full ("The team left no report." without one; a server that sends no report gets its `summary` labelled as a preview), a **Next step** worked out by the app from the result, **Done meant** from `acceptance`, marked not tested (under the report, in the same short scrolling region), the failed mini app rules under the next step, and **Checked**, the counts by kind ("2 files exist · page follows mini app rules · nothing was run"). Until the final result arrives the card says it is being fetched, or offers Retry. Tapping the Checked line lists each check with Passed, Failed or Skipped, and a failed check's `detail` in a few monospace lines ("Worked out after the run ended" under it when `ranAtFinish` is false).
 
 When the run has ended and `miniApp` is true, the card offers **Add to mini apps**. It downloads `GET /v1/swarms/:runId/result/miniapp` (an `application/zip` `.miniapp`: `manifest.json`, `index.html` and maybe a few more files; `404 {"error": "not_a_miniapp"}` otherwise; same secret header as the other result calls, no key), installs it with `MiniAppRepository.inspectImport` and `installImport` (saved with network off, like any import), and opens it. The view model remembers which result version it installed, so a second tap says **Open mini app** and opens the same app instead of installing a copy.
 

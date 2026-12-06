@@ -44,11 +44,11 @@ internal fun showResultCard(state: SwarmResultState, ended: Boolean): Boolean =
  * The run's end result, above the tabs so it is the first thing seen when a run ends: the file to open first, how many files
  * there are, the lead's summary, and Open, Share and Save. Several files save and share as one zip; one file as itself.
  * While the run is live it shows the files written so far, quietly; once it ends it is the screen's main card.
- * When the run stated a deliverable, a line says how its checks went; an ended mini app result can be added to the mini apps
- * ([miniAppAdded]: it already was, so the button opens it).
+ * An ended run shows its handover ([HandoverSection]); when it stated a deliverable, a line says what was checked; an ended mini app
+ * result can be added to the mini apps ([miniAppAdded]: it already was, so the button opens it).
  */
 @Composable internal fun SwarmResultCard(state: SwarmResultState, ended: Boolean, work: String?, notice: String?, actions: ResultActions,
-    miniAppAdded: Boolean = false) {
+    miniAppAdded: Boolean = false, canContinue: Boolean = true) {
     val result = state.result
     val files = result?.files.orEmpty()
     val primary = result?.primaryFile
@@ -82,11 +82,10 @@ internal fun showResultCard(state: SwarmResultState, ended: Boolean): Boolean =
                 result != null && files.isEmpty() -> Text(if (ended) "The run ended without writing a result or a final answer. The board and timeline still have its work."
                     else "Nothing written yet.", style = MaterialTheme.typography.bodySmall)
             }
-            // The lead's own words on what it made, when the files aren't simply that answer.
-            if (result?.source == "files") result.summary?.takeIf { it.isNotBlank() }?.let {
+            // While the run is live, the lead's own words on what it made so far; once it ends, the whole handover.
+            if (!ended && result?.source == "files") result.summary?.takeIf { it.isNotBlank() }?.let {
                 Text(it.trim(), style = MaterialTheme.typography.bodySmall, maxLines = 3, overflow = TextOverflow.Ellipsis)
             }
-            result?.checks?.takeIf { it.total > 0 }?.let { ChecksSummary(it) }
             if (files.isNotEmpty()) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 val busyOpen = work == primary?.path
                 val busyWhole = work == WHOLE_RESULT
@@ -109,6 +108,16 @@ internal fun showResultCard(state: SwarmResultState, ended: Boolean): Boolean =
                     if (work == MINI_APP_RESULT) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = LocalContentColor.current)
                     else { Icon(StudioSymbols.MiniApps, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text(if (miniAppAdded) "Open mini app" else "Add to mini apps") }
                 }
+            // Only a result the server marks ended is handed over: one fetched mid-run would report things that aren't so.
+            if (ended && result != null) {
+                if (result.ended) HandoverSection(result, miniAppAdded, canContinue)
+                else Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(if (state.loading) "Getting the final result…" else state.error ?: "This is the result from before the run ended.",
+                        style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                    if (!state.loading) TextButton(onClick = actions.onRetry) { Icon(Icons.Default.Refresh, null, Modifier.size(16.dp)); Spacer(Modifier.width(4.dp)); Text("Retry") }
+                }
+            }
+            result?.checks?.takeIf { it.total > 0 }?.let { ChecksSummary(it) }
             notice?.let {
                 Row(Modifier.semantics { liveRegion = LiveRegionMode.Polite }, verticalAlignment = Alignment.CenterVertically) {
                     Text(it, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
@@ -118,18 +127,6 @@ internal fun showResultCard(state: SwarmResultState, ended: Boolean): Boolean =
         }
     }
     if (showFiles && result != null) ResultFilesSheet(result, work, actions) { showFiles = false }
-}
-
-/** "3 of 3 checks passed", "1 of 4 checks failed", "2 of 3 checks passed, 1 skipped" or "1 check skipped". */
-internal fun checksHeadline(report: DeliverableCheckReport): String {
-    val total = report.total
-    val noun = if (total == 1) "check" else "checks"
-    return when {
-        report.failed > 0 -> "${report.failed} of $total $noun failed"
-        report.skipped == 0 -> "${report.passed} of $total $noun passed"
-        report.passed == 0 -> "$total $noun skipped"
-        else -> "${report.passed} of $total $noun passed, ${report.skipped} skipped"
-    }
 }
 
 /** A failed check's output, a few lines at most: the first line (what failed) and the last ones (where the output ended). */
@@ -149,7 +146,7 @@ internal fun checkDetailPreview(detail: String, lines: Int = 4): String {
             Icon(if (failed) Icons.Default.Warning else Icons.Default.CheckCircle, null, Modifier.size(18.dp),
                 tint = if (failed) MaterialTheme.colorScheme.error else LocalContentColor.current)
             Column(Modifier.weight(1f)) {
-                Text(checksHeadline(report), style = MaterialTheme.typography.bodyMedium)
+                Text("Checked: ${checkedLine(report)}", style = MaterialTheme.typography.bodyMedium)
                 if (!report.ranAtFinish) Text("Worked out after the run ended", style = MaterialTheme.typography.bodySmall, color = faint)
             }
             Icon(if (open) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown, null, Modifier.size(20.dp))

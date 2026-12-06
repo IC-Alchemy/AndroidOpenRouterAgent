@@ -39,9 +39,6 @@ internal const val OPENROUTER_ONLY_NOTE = "Applies to OpenRouter models."
 /** A string field, or "" when it is missing or JSON null (optString would return "null"). */
 private fun JSONObject.text(key: String): String = if (isNull(key)) "" else optString(key)
 
-/** Hides a key in a message that may reach the screen. */
-internal fun String.redact(secret: String): String = if (secret.isBlank()) this else replace(secret.trim(), "[API key]")
-
 internal fun isOpenAiModel(id: String?): Boolean = id?.startsWith(OPENAI_MODEL_PREFIX) == true
 
 /** The model ID OpenAI expects: the app's ID without the prefix. */

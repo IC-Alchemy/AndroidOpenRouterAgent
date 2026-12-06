@@ -1,10 +1,16 @@
 package com.example.openrouteragent
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.requiredHeight
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import com.example.openrouteragent.data.swarm.*
 import com.example.openrouteragent.ui.swarm.*
 import kotlinx.serialization.json.*
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.height
 import org.junit.Assert.*
@@ -140,6 +146,53 @@ class SwarmScreensUiTest {
         assertEquals(msg, liveTraffic(listOf(msg), seenUpTo = 19, now = 10_100, connected = true))
         assertNull("old events replayed late are not live", liveTraffic(listOf(msg), seenUpTo = 19, now = 30_000, connected = true))
         assertNull("nothing animates while disconnected", liveTraffic(listOf(msg), seenUpTo = 19, now = 10_100, connected = false))
+    }
+
+    @Test fun denseTopologyFitsInsideTheCanvasWithRoomForTheHint() {
+        val nodes = List(12) { SwarmNode("agent-$it") } +
+            List(6) { SwarmNode("worker-$it", kind = NodeKind.OR_SUBAGENT, parentId = "agent-${it / 2}") }
+        val layout = topologyLayout(nodes, Size(320f, 210f), Density(1f), reserveHint = true)
+        nodes.forEachIndexed { index, node ->
+            val point = layout.points.getValue(node.id)
+            val position = layout.center + point * layout.scale
+            val footprint = 27f * layout.scale
+            assertTrue(position.x - footprint >= 0 && position.x + footprint <= 320)
+            assertTrue(position.y - footprint >= 0 && position.y + footprint <= 170)
+            assertTrue("${node.id} clears the board", point.getDistance() >= 76f - .1f)
+            nodes.drop(index + 1).forEach { other ->
+                assertTrue("${node.id} clears ${other.id}", (point - layout.points.getValue(other.id)).getDistance() >= 59.9f)
+            }
+        }
+    }
+
+    @Test @Config(qualifiers = "w320dp-h640dp")
+    fun topologyHidesHintOnPanAndResetRestoresAgentTapTargets() {
+        val nodes = listOf(SwarmNode("art", "Art Director"), SwarmNode("qa", "QA Engineer"),
+            SwarmNode("python", "Python Automation and Integration Engineer"), SwarmNode("front", "Frontend Engineer"))
+        var opened: String? = null
+        compose.setContent {
+            OpenRouterAgentTheme {
+                Box(Modifier.requiredHeight(440.dp)) {
+                    SwarmTopologyCanvas(SwarmSnapshot(SwarmRun("r"), nodes), emptyList(), live = false,
+                        onNode = { opened = it }, onEdge = {})
+                }
+            }
+        }
+        val graph = compose.onNodeWithContentDescription("Team graph:", substring = true)
+        val hint = compose.onNodeWithText("Pinch to zoom", substring = true)
+        val reset = compose.onNodeWithContentDescription("Reset view")
+        hint.assertExists()
+        reset.assertDoesNotExist()
+        graph.performTouchInput { swipe(center, center + Offset(width * .25f, 0f)) }
+        compose.mainClock.advanceTimeBy(250)
+        hint.assertDoesNotExist()
+        reset.assertHeightIsAtLeast(48.dp).performClick()
+        reset.assertDoesNotExist()
+        graph.performTouchInput {
+            val layout = topologyLayout(nodes, Size(width.toFloat(), height.toFloat()), compose.density, reserveHint = true)
+            click(layout.center + layout.points.getValue("python") * layout.scale)
+        }
+        assertEquals("python", opened)
     }
 
     @Test fun continueSheetKeepsTheRunsBackupAndACompletedRunNeedsANote() {

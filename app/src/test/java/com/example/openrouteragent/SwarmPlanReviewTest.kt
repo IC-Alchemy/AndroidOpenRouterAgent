@@ -1,6 +1,7 @@
 package com.example.openrouteragent
 
 import com.example.openrouteragent.data.swarm.*
+import com.example.openrouteragent.ui.swarm.startOverForm
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.*
 import okio.Buffer
@@ -35,6 +36,40 @@ class SwarmPlanReviewTest {
         assertTrue(decoded.agents[0].isNew)
         assertEquals("b", decoded.agents[1].name)
         assertFalse(decoded.agents[1].isNew)
+    }
+
+    @Test fun startingOverKeepsTheOutputChosenInReview() {
+        val draft = SwarmDraft(SwarmProposalRequest("Make a thing"), SwarmProposal(deliverable = Deliverable("website")))
+        val next = startOverForm(LauncherForm(goal = "typed"), draft)
+        assertEquals("website", next.output)
+        assertEquals("Make a thing", next.goal)
+    }
+
+    @Test fun miniAppReplacesWhateverWasProposed() {
+        val site = Deliverable("website", "index.html", listOf("index.html", "a.css"), listOf(DeliverableCheck(command = "serve")), "on 8080")
+        assertEquals(Deliverable("miniapp", "index.html", listOf("index.html", "manifest.json")), deliverableFor("miniapp", site))
+        assertEquals(site, deliverableFor("website", site))
+        assertEquals(Deliverable("document"), deliverableFor("document", site))
+        assertEquals(Deliverable("website", "index.html", listOf("index.html")), deliverableFor("website"))
+        assertEquals("Splits a bill.", deliverableFor("miniapp", Deliverable("miniapp", acceptance = "Splits a bill.")).acceptance)
+    }
+
+    @Test fun theChosenOutputWinsOverWhateverTheServerProposed() {
+        val site = proposal.copy(deliverable = Deliverable("website", "index.html", listOf("index.html")))
+        assertEquals(deliverableFor("miniapp"), site.withOutput("miniapp").deliverable)
+        assertEquals(deliverableFor("miniapp"), proposal.withOutput("miniapp").deliverable)
+    }
+
+    @Test fun theProposalRequestSaysWhichOutputWasChosen() {
+        val api = SwarmApiClient(SwarmServer("https://example.com/swarm", "test-secret"))
+        val request = api.proposeRequest(SwarmProposalRequest("x", .5, 12, "a/model"), "k")
+        val body = Buffer().also { requireNotNull(request.body).writeTo(it) }.readUtf8()
+        assertEquals("miniapp", Json.parseToJsonElement(body).jsonObject["outputType"]?.jsonPrimitive?.content)
+    }
+
+    @Test fun theResultCarriesTheOwnerReportWhenThereIsOne() {
+        assertEquals("What you got", swarmJson.decodeFromString<SwarmResult>("""{"runId":"r","report":"What you got"}""").report)
+        assertNull(swarmJson.decodeFromString<SwarmResult>("""{"runId":"r"}""").report)
     }
 
     @Test fun decodesProposalWithAndWithoutDeliverable() {

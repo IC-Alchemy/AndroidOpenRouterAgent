@@ -1,12 +1,8 @@
 package com.example.openrouteragent
 
-import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
-import okhttp3.Request
-import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
-import java.io.IOException
 
 /*
  * Side conversation: a separate chat in a panel over the main chat. It has its own requests and history, so a main
@@ -109,69 +105,6 @@ internal fun sideRequestBody(target: SideTarget, history: List<SideTextMessage>,
     return body
 }
 
-/** What a finished side request gave back. */
-internal data class SideReply(val text: String, val model: String?, val usage: TokenUsage?)
-
-/**
- * Reads a Chat Completions stream line by line (server-sent events). Text deltas go to [onText] as they arrive;
- * an error sent inside the stream throws. Comment lines such as OpenRouter's keep-alives are skipped.
- */
-internal class SideStreamReader(private val onText: (String) -> Unit = {}) {
-    private val text = StringBuilder()
-    private var model: String? = null
-    private var usage: TokenUsage? = null
-    var done = false
-        private set
-
-    fun line(raw: String) {
-        val line = raw.trimEnd('\r')
-        if (done || !line.startsWith("data:")) return
-        val data = line.removePrefix("data:").trim()
-        if (data.isEmpty()) return
-        if (data == "[DONE]") {
-            done = true
-            return
-        }
-        val chunk = runCatching { JSONObject(data) }.getOrNull() ?: return
-        sideStreamError(chunk)?.let { throw IOException(it) }
-        chunk.optString("model").takeIf(String::isNotBlank)?.let { model = it }
-        chunk.optJSONObject("usage")?.let { usage = parseSideUsage(it) ?: usage }
-        val choice = chunk.optJSONArray("choices")?.optJSONObject(0) ?: return
-        val delta = choice.optJSONObject("delta") ?: choice.optJSONObject("message")
-        val content = delta?.opt("content")
-        if (content is String && content.isNotEmpty()) {
-            text.append(content)
-            onText(text.toString())
-        }
-        if (choice.optString("finish_reason") == "error") throw IOException("The model stopped with an error.")
-    }
-
-    fun result(): SideReply {
-        if (text.isBlank()) throw IOException("The model returned an empty reply.")
-        return SideReply(text.toString(), model, usage)
-    }
-}
-
-internal fun sideStreamError(payload: JSONObject): String? = when (val error = payload.opt("error")) {
-    is JSONObject -> error.optString("message").ifBlank { "The provider returned an error." }
-    is String -> error.takeIf(String::isNotBlank)
-    else -> null
-}
-
-internal fun parseSideUsage(usage: JSONObject): TokenUsage? {
-    if (!usage.has("prompt_tokens") && !usage.has("completion_tokens")) return null
-    val input = usage.optInt("prompt_tokens")
-    val output = usage.optInt("completion_tokens")
-    return TokenUsage(
-        inputTokens = input,
-        outputTokens = output,
-        totalTokens = usage.optInt("total_tokens", input + output),
-        cost = if (usage.has("cost") && !usage.isNull("cost")) usage.optDouble("cost").takeUnless(Double::isNaN) else null,
-        cachedTokens = usage.optJSONObject("prompt_tokens_details")?.optInt("cached_tokens") ?: 0,
-        reasoningTokens = usage.optJSONObject("completion_tokens_details")?.optInt("reasoning_tokens") ?: 0,
-    )
-}
-
 /** Sends side requests. It shares nothing with the agent runtime, so it runs alongside a main chat run. */
 internal class SideConversationClient(
     private val http: OkHttpClient = chatHttpClient(),
@@ -186,13 +119,8 @@ internal class SideConversationClient(
         val provider = target.label
         val key = target.apiKey.trim()
         require(key.isNotEmpty()) { "Add your $provider API key in Settings first." }
-        val builder = Request.Builder().url(target.url)
-            .header("Authorization", "Bearer $key")
-            .header("Accept", "text/event-stream")
-        if (target.openRouter) builder.openRouterAttribution()
-        val request = builder
-            .post(sideRequestBody(target, history, context).toString().toRequestBody("application/json".toMediaType()))
-            .build()
+        val request = plainChatRequest(target.url, key, target.openRouter,
+            sideRequestBody(target, history, context), "text/event-stream")
         return streamChatCompletion(http, request, provider, key, onText)
     }
 }

@@ -2,6 +2,7 @@ package com.example.openrouteragent.ui.swarm
 
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
@@ -57,9 +58,7 @@ import com.example.openrouteragent.data.swarm.*
         val pending = draft
         if (pending != null) SwarmPlanReviewContent(pending, form, swarm::setForm, default, hasKey, busy, notice,
             providerName = provider.name, onDraft = swarm::editDraft, onPickModel = { pickingReview = it }, onPickAgentModel = { pickingAgent = true },
-            onPickBackup = { pickingBackup = true }, onStartOver = {
-                swarm.setForm(form.copy(goal = pending.request.prompt.ifBlank { form.goal })); swarm.discardDraft()
-            }, onApprove = onLaunch)
+            onPickBackup = { pickingBackup = true }, onStartOver = { swarm.setForm(startOverForm(form, pending)); swarm.discardDraft() }, onApprove = onLaunch)
         else SwarmLauncherContent(goals, proposal, team, swarm::setTeam, form, swarm::setForm, library,
             "planner: ${planner.model} (${planner.kind})", default, hasKey, providerName = provider.name,
             onSuggest = { swarm.suggestTeam(it, planner, provider, agentModel) },
@@ -106,6 +105,15 @@ internal fun LauncherForm.waitOrNull() = wait.toIntOrNull()?.takeIf { it > 0 }
 internal fun LauncherForm.limits(): RunLimits? {
     val amount = amountOrNull(); val limit = turnsOrNull(); val minutes = waitOrNull()
     return if (amount != null && limit != null && minutes != null) RunLimits(amount, limit, minutes) else null
+}
+
+/** What the owner will end up holding for each output, said before anything runs. */
+private fun outputHelp(type: String) = when (type) {
+    "miniapp" -> "One app you can add to Mini apps and open on this phone."
+    "website" -> "Web files. Several files arrive as a zip you unpack on a computer."
+    "document" -> "A document to read. Several files arrive as a zip."
+    "code" -> "Code files. Usually a zip you unpack on a computer."
+    else -> "Data files. Several files arrive as a zip."
 }
 
 private val hiringOptions = listOf(Hiring.OFF to "Off", Hiring.CATALOG to "Library only", Hiring.INVENT to "Invent")
@@ -218,7 +226,7 @@ private fun hiringHelp(h: Hiring) = when (h) {
                             onClick = {
                                 menu = false
                                 onForm(form.copy(title = g.title, goal = g.goal, budget = "%.2f".format(java.util.Locale.US, g.budget),
-                                    turns = g.turns.toString(), hiring = g.hiring, wait = g.questionWaitMinutes.toString()))
+                                    turns = g.turns.toString(), hiring = g.hiring, wait = g.questionWaitMinutes.toString(), output = g.output))
                             })
                     }
                 }
@@ -226,10 +234,15 @@ private fun hiringHelp(h: Hiring) = when (h) {
         }
         OutlinedTextField(goal, { onForm(form.copy(goal = it)) }, label = { Text("Goal") }, minLines = 3, maxLines = 8, modifier = Modifier.fillMaxWidth(),
             shape = MaterialTheme.shapes.medium)
+        SwarmSectionHeader("Output")
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            deliverableTypes.forEach { (type, label) -> FilterChip(form.output == type, { onForm(form.copy(output = type)) }, label = { Text(label) }) }
+        }
+        Text(outputHelp(form.output), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         SwarmRunSettings(form, onForm, defaultModel, onPickAgentModel, onPickBackup)
 
         // The main path: the server rewrites the goal as a plan and proposes a team, which the user reviews once.
-        Button(onClick = { limits?.let { onPlan(SwarmProposalRequest(goal.trim(), it.budget, it.turns, agentModel)) } },
+        Button(onClick = { limits?.let { onPlan(SwarmProposalRequest(goal.trim(), it.budget, it.turns, agentModel, form.output)) } },
             enabled = planBlocker == null && !planning, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
             if (planning) {
                 CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
@@ -273,7 +286,7 @@ private fun hiringHelp(h: Hiring) = when (h) {
                 }
                 SwarmTeamSection(proposal, draft, onDraft, library, agentModel, onPickModel, onLoadLibrary)
                 Button(onClick = { limits?.let { onLaunch(requireNotNull(team).toLaunch(goal, it.budget, it.turns, form.hiring, it.waitMinutes,
-                    form.backupModel ?: defaultModel)) } }, enabled = blocker == null,
+                    form.backupModel ?: defaultModel, form.output)) } }, enabled = blocker == null,
                     modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
                     Icon(Icons.Default.PlayArrow, null); Spacer(Modifier.width(8.dp)); Text("Launch swarm")
                 }
@@ -287,9 +300,13 @@ private fun hiringHelp(h: Hiring) = when (h) {
         AlertDialog(onDismissRequest = { naming = false }, title = { Text("Save goal") },
             text = { OutlinedTextField(name, { name = it }, label = { Text("Title") }, singleLine = true) },
             confirmButton = { TextButton(enabled = name.isNotBlank(), onClick = {
-                onSaveGoal(SwarmGoal(name.trim(), goal.trim(), form.amountOrNull() ?: 2.0, form.turnsOrNull() ?: 40, form.hiring, form.waitOrNull() ?: 10))
+                onSaveGoal(SwarmGoal(name.trim(), goal.trim(), form.amountOrNull() ?: 2.0, form.turnsOrNull() ?: 40, form.hiring, form.waitOrNull() ?: 10, output = form.output))
                 onForm(form.copy(title = name.trim())); naming = false
             }) { Text("Save") } },
             dismissButton = { TextButton(onClick = { naming = false }) { Text("Cancel") } })
     }
 }
+
+/** The launcher form after Start over in plan review: the planned goal comes back to be edited, with the output chosen there. */
+internal fun startOverForm(form: LauncherForm, draft: SwarmDraft): LauncherForm =
+    form.copy(goal = draft.request.prompt.ifBlank { form.goal }, output = draft.proposal.deliverable?.type ?: form.output)
