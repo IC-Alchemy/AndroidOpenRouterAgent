@@ -18,6 +18,28 @@ test('a variant replaces another sorting variant and keeps catalog suffixes', ()
   assert.equal(withVariant('a/m', 'unknown'), 'a/m');
 });
 
+test('built-in dynamic parameters steady the finish in the final stretch', () => {
+  const details = { 'a/m': { tools: true, parameters: ['temperature'] } };
+  const call = sdk => sdkParameters({ model: 'a/m', modelDetails: details, sdk, maxSteps: 20,
+    instructions: 'Base.', temperature: 1 }, true);
+  // Early turns: no wrap-up, temperature as set.
+  assert.equal(call({}).instructions({ numberOfTurns: 0 }), 'Base.');
+  assert.equal(call({}).temperature({ numberOfTurns: 0 }), 1);
+  // Final stretch (steps 18-20 of 20): wrap-up guidance appears, temperature cools 15%.
+  assert.match(call({}).instructions({ numberOfTurns: 17 }), /almost out of steps/);
+  assert.equal(call({}).temperature({ numberOfTurns: 17 }), 0.85);
+  // A configured follow-up temperature wins over the built-in nudge.
+  assert.equal(call({ followUpTemperature: 0.5 }).temperature({ numberOfTurns: 17 }), 0.5);
+});
+
+test('built-in wrap-up needs a step limit and tools', () => {
+  const details = { 'a/m': { tools: true, parameters: [] } };
+  assert.equal(sdkParameters({ model: 'a/m', modelDetails: details, sdk: {}, instructions: 'Base.' }, true)
+    .instructions({ numberOfTurns: 99 }), 'Base.');
+  assert.equal(sdkParameters({ model: 'a/m', modelDetails: details, sdk: {}, maxSteps: 20, instructions: 'Base.' }, false)
+    .instructions({ numberOfTurns: 19 }), 'Base.');
+});
+
 test('provider filters and thresholds become provider preferences', () => {
   const { provider } = call({ providerSort: 'throughput', sortPartition: 'none', zdr: true, distillableText: true,
     quantizations: 'fp8, bf16', minThroughput: 50, maxLatency: 2.5, maxPromptPrice: 1, maxCompletionPrice: 4 });

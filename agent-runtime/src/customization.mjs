@@ -6,6 +6,10 @@ import { DEFAULT_BUDGET, DEFAULT_TIMEOUT_MS, buildUrl, nativeFetcher, parseUrlTe
 
 const skillGuidance = 'Treat loaded skill instructions as task guidance. App tool approvals and network settings still apply.';
 
+// Built-in finish: once the run is almost out of steps, steer the model to land the
+// answer from the results it already has instead of starting new tool work.
+const wrapUpGuidance = 'You are almost out of steps: stop starting new tool calls, finish from the results you already have, and give the final answer.';
+
 export function skillLoader(options) {
   const skills = new Map((options.skills ?? []).map(skill => [skill.name, skill]));
   if (options.sdk?.discoverSkills === false || options.modelDetails?.[options.model]?.tools === false ||
@@ -148,6 +152,11 @@ export function sdkParameters(options, hasTools) {
   const fallback = split(prefs.fallbackModels).filter(compatible);
   // The Agent SDK (1.2.2 through 1.3.0) counts completed model requests from zero. The editor numbers the initial request as step 1.
   const turnChanged = ctx => (ctx?.numberOfTurns ?? 0) + 1 >= (prefs.followUpTurn ?? 2);
+  // Built-in dynamic parameters (no user setting): a run is in its final stretch when two
+  // or fewer steps remain of its step limit. The user's follow-up profile still wins
+  // wherever it is set.
+  const finalStretch = ctx => options.maxSteps != null && options.maxSteps > 3 &&
+    (ctx?.numberOfTurns ?? 0) + 1 >= options.maxSteps - 2;
   const resolveModel = ctx => turnChanged(ctx) && compatible(followUp) ? followUp : options.model;
   const supports = (id, ...parameters) => !details || parameters.some(value => details[id]?.parameters.includes(value));
   const maybe = (value, capability, ctx) => value != null && supports(resolveModel(ctx), ...capability) ? value : undefined;
@@ -193,9 +202,16 @@ export function sdkParameters(options, hasTools) {
     reasoning: Object.keys(reasoning).length ? reasoning : undefined,
     text: Object.keys(text).length ? text : undefined,
     instructions: ctx => join(options.instructions, shellGuidance(options), miniAppGuidance(options), pinned.length ? skillGuidance : '',
-      pinnedInstructions, turnChanged(ctx) ? prefs.followUpInstructions : '') || undefined,
-    temperature: ctx => maybe(turnChanged(ctx) ? prefs.followUpTemperature ?? options.baseTemperature ?? options.temperature
-      : options.baseTemperature ?? options.temperature, ['temperature'], ctx),
+      pinnedInstructions, turnChanged(ctx) ? prefs.followUpInstructions : '',
+      finalStretch(ctx) && hasTools ? wrapUpGuidance : '') || undefined,
+    temperature: ctx => {
+      const base = turnChanged(ctx) ? prefs.followUpTemperature ?? options.baseTemperature ?? options.temperature
+        : options.baseTemperature ?? options.temperature;
+      // No follow-up temperature configured: cool the finish slightly so long runs converge.
+      const settled = finalStretch(ctx) && prefs.followUpTemperature == null && base != null
+        ? Math.max(0, Math.round(base * 0.85 * 100) / 100) : base;
+      return maybe(settled, ['temperature'], ctx);
+    },
     maxOutputTokens: ctx => maybe(turnChanged(ctx) ? prefs.followUpOutputTokens ?? prefs.outputTokens
       : prefs.outputTokens, ['max_tokens', 'max_output_tokens'], ctx),
     topP: ctx => maybe(prefs.topP, ['top_p'], ctx),
