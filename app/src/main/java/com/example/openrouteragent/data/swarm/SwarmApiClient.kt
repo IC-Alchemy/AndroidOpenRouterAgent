@@ -75,15 +75,19 @@ internal class SwarmApiClient(private val server: SwarmServer, client: OkHttpCli
     suspend fun launch(spec: SwarmLaunch, key: String): SwarmRun = launch(spec, SwarmProvider.openRouter(key))
     suspend fun launch(spec: SwarmLaunch, provider: SwarmProvider): SwarmRun = execute(launchRequest(spec, provider))
     internal fun launchRequest(spec: SwarmLaunch, key: String): Request = launchRequest(spec, SwarmProvider.openRouter(key))
-    internal fun launchRequest(spec: SwarmLaunch, provider: SwarmProvider): Request =
-        provider.applyTo(request("v1","swarms")).post(body(swarmJson.encodeToString(spec))).build()
+    internal fun launchRequest(spec: SwarmLaunch, provider: SwarmProvider): Request {
+        val launch = spec.copy(goal = withAndroidMiniAppTarget(spec.goal, spec.deliverable?.type))
+        return provider.applyTo(request("v1","swarms")).post(body(swarmJson.encodeToString(launch))).build()
+    }
     /** Asks the server to improve the prompt into a plan and propose a team. Starts no run. See docs/swarm-plan-review.md. */
     suspend fun propose(spec: SwarmProposalRequest, key: String): SwarmProposal = propose(spec, SwarmProvider.openRouter(key))
     suspend fun propose(spec: SwarmProposalRequest, provider: SwarmProvider): SwarmProposal =
         execute(proposeRequest(spec, provider), planningHttp)
     internal fun proposeRequest(spec: SwarmProposalRequest, key: String): Request = proposeRequest(spec, SwarmProvider.openRouter(key))
-    internal fun proposeRequest(spec: SwarmProposalRequest, provider: SwarmProvider): Request =
-        provider.applyTo(request("v1","swarms","proposals")).post(body(swarmJson.encodeToString(spec))).build()
+    internal fun proposeRequest(spec: SwarmProposalRequest, provider: SwarmProvider): Request {
+        val proposal = spec.copy(prompt = withAndroidMiniAppTarget(spec.prompt, spec.outputType))
+        return provider.applyTo(request("v1","swarms","proposals")).post(body(swarmJson.encodeToString(proposal))).build()
+    }
     suspend fun library(): SwarmLibrary = execute(libraryRequest())
     internal fun libraryRequest(): Request = request("v1","catalog").build()
     suspend fun plan(request: PlanRequest, key: String): TeamPlan = plan(request, SwarmProvider.openRouter(key))

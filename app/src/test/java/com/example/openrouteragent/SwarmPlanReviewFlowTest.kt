@@ -53,7 +53,7 @@ class SwarmPlanReviewFlowTest {
     @Test fun miniAppIsTheOutputUntilTheOwnerPicksAnother() {
         showLauncher()
         compose.onNodeWithText("Mini app").performScrollTo().assertIsSelected()
-        compose.onNodeWithText("One app you can add to Mini apps and open on this phone.").assertExists()
+        compose.onNodeWithText("An offline app built to open on Android.").assertExists()
         compose.onNodeWithText("Website").performScrollTo().performClick()
         assertEquals("website", form.output)
         compose.onNodeWithText("Web files. Several files arrive as a zip you unpack on a computer.").assertExists()

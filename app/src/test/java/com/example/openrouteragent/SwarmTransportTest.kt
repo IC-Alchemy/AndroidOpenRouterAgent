@@ -34,6 +34,29 @@ class SwarmTransportTest {
         assertEquals("[]", agents[1].jsonObject["skills"].toString())
         assertFalse("skills" in agents[2].jsonObject)
     }
+    @Test fun AndroidIsTheOnlyTargetAtMiniAppPlanningAndLaunch() {
+        val api = SwarmApiClient(SwarmServer("https://example.com/swarm", "test-secret"))
+        fun payload(request: okhttp3.Request): String =
+            okio.Buffer().also { requireNotNull(request.body).writeTo(it) }.readUtf8()
+        val request = SwarmProposalRequest("Make a rhythm game")
+        val proposal = swarmJson.decodeFromString<SwarmProposalRequest>(payload(api.proposeRequest(request, "key")))
+        assertTrue(proposal.prompt.startsWith(request.prompt))
+        assertTrue(proposal.prompt.contains("Android System WebView on phones is the only target"))
+        assertTrue(proposal.prompt.contains("48px"))
+
+        val launch = SwarmLaunch("Revised plan", agents = emptyList(), originalPrompt = request.prompt,
+            deliverable = deliverableFor("miniapp"))
+        val sent = swarmJson.decodeFromString<SwarmLaunch>(payload(api.launchRequest(launch, "key")))
+        assertTrue(sent.goal.startsWith(launch.goal))
+        assertTrue(sent.goal.contains("launch offline"))
+        assertEquals(request.prompt, sent.originalPrompt)
+        assertEquals(sent, swarmJson.decodeFromString<SwarmLaunch>(payload(api.launchRequest(sent, "key"))))
+
+        val website = request.copy(outputType = "website")
+        assertEquals(website, swarmJson.decodeFromString<SwarmProposalRequest>(payload(api.proposeRequest(website, "key"))))
+        val document = launch.copy(deliverable = deliverableFor("document"))
+        assertEquals(document, swarmJson.decodeFromString<SwarmLaunch>(payload(api.launchRequest(document, "key"))))
+    }
     @Test fun resultRequestsCarryTheSecretButNoKey() {
         val api = SwarmApiClient(SwarmServer("https://example.com/swarm","test-secret"))
         assertEquals("/swarm/v1/swarms/r/result", api.resultRequest("r").url.encodedPath)

@@ -15,8 +15,10 @@ export function miniAppGuidance(options) {
     'or unpkg.com, for example <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>. ' +
     'The phone downloads it once and writes it into the file, so the app works offline. Pick a single-file build ' +
     '(UMD, IIFE or a bundled .min.js); ES modules that import other files, and fonts or images a stylesheet links, do ' +
-    'not load. No other external scripts, stylesheets or fonts. Design for a phone screen in light and dark mode with ' +
-    'touch targets of at least 44px. Store data with localStorage. fetch may call public HTTPS APIs that allow CORS ' +
+    'not load. No other external scripts, stylesheets or fonts. Android System WebView on phones is the only target. ' +
+    'Use a device-width viewport, fit 320–430 CSS px without horizontal scrolling, and keep controls reachable with ' +
+    '48px touch targets in portrait, landscape, and with the soft keyboard open. Provide touch equivalents for hover ' +
+    'and keyboard actions, and support light and dark mode. Store data with localStorage. fetch may call public HTTPS APIs that allow CORS ' +
     'and need no key. To change an existing app, read it with mini_app_read and save it with its id so the ' +
     'user\'s data is kept. If saving reports problems, fix them and save again.';
 }

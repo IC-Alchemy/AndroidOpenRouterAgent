@@ -130,7 +130,7 @@ What the server should do with it:
 
 ## Chosen output
 
-New swarm has an **Output** choice, Mini app by default. The proposal request carries it as `outputType`; the server plans for it and forces the returned deliverable to that type. The app sets the deliverable to the chosen type too, so a server that ignores `outputType` cannot change it. A by-hand launch sends a deliverable of that type with no `acceptance`.
+New swarm has an **Output** choice, Mini app by default. The proposal request carries it as `outputType`; the server plans for it and forces the returned deliverable to that type. The app sets the deliverable to the chosen type too, so a server that ignores `outputType` cannot change it. A by-hand launch sends a deliverable of that type with no `acceptance`. For Mini app output, the Android client includes its WebView, offline and touch requirements in the planner prompt and launch goal.
 
 ## Deliverable
 
@@ -166,9 +166,9 @@ In the review (`ui/swarm/SwarmPlanReview.kt`), the **Deliverable** section has t
 - `miniApp`: `true` when the result can be downloaded as a mini app, which needs a page that passes the mini app rules.
 - `report`: the lead's report to the owner in full (cut at 8000 characters, and then it says so), only for a completed run; otherwise `null`.
 
-Once the server marks the result `ended`, an ended run's card shows a **Handover** (`ui/swarm/SwarmHandover.kt`): the result's `report` in full ("The team left no report." without one; a server that sends no report gets its `summary` labelled as a preview), a **Next step** worked out by the app from the result, **Done meant** from `acceptance`, marked not tested (under the report, in the same short scrolling region), the failed mini app rules under the next step, and **Checked**, the counts by kind ("2 files exist · page follows mini app rules · nothing was run"). Until the final result arrives the card says it is being fetched, or offers Retry. Tapping the Checked line lists each check with Passed, Failed or Skipped, and a failed check's `detail` in a few monospace lines ("Worked out after the run ended" under it when `ranAtFinish` is false).
+Once the server marks the result `ended`, **Handover** opens a scrollable sheet with the lead's report, the next step, the acceptance criteria and their verification status, and each check and its outcome. An older server's summary is labelled as a preview. Until the final result arrives, the card shows fetch progress or a Retry button.
 
-When the run has ended and `miniApp` is true, the card offers **Add to mini apps**. It downloads `GET /v1/swarms/:runId/result/miniapp` (an `application/zip` `.miniapp`: `manifest.json`, `index.html` and maybe a few more files; `404 {"error": "not_a_miniapp"}` otherwise; same secret header as the other result calls, no key), installs it with `MiniAppRepository.inspectImport` and `installImport` (saved with network off, like any import), and opens it. The view model remembers which result version it installed, so a second tap says **Open mini app** and opens the same app instead of installing a copy.
+When the run has ended and `miniApp` is true, **Open mini app** downloads `GET /v1/swarms/:runId/result/miniapp` and installs and launches it in the Android app with network access disabled. The view model remembers the installed app for each result version and reuses it. **Result options** offers the raw HTML, file list, save and share actions as applicable.
 
 ## Initial assignments and sandbox access
 

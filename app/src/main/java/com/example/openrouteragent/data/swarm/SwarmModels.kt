@@ -89,6 +89,15 @@ internal object EventTypeSerializer : TolerantEnumSerializer<EventType>("EventTy
     @EncodeDefault(EncodeDefault.Mode.NEVER) val deliverable: Deliverable? = null)
 /** What a swarm aims at unless the owner picks something else: something that opens on this phone. */
 internal const val DEFAULT_OUTPUT = "miniapp"
+
+private const val ANDROID_MINI_APP_TARGET = "Android mini app requirements: Android System WebView on phones is the only target. " +
+    "Deliver a self-contained index.html and manifest.json that launch offline. Use a device-width viewport, " +
+    "adapt to the available WebView size without horizontal scrolling, and keep controls reachable at 320–430 CSS px. " +
+    "Use touch or pointer input and 48px controls. Provide touch equivalents for hover and keyboard actions. " +
+    "Check portrait, landscape, and the Android soft keyboard where relevant."
+
+internal fun withAndroidMiniAppTarget(text: String, outputType: String?): String =
+    if (outputType == DEFAULT_OUTPUT && ANDROID_MINI_APP_TARGET !in text) "$text\n\n$ANDROID_MINI_APP_TARGET" else text
 /** The deliverable types the server knows, in the order the launcher and the review offer them. */
 internal val DELIVERABLE_TYPES = listOf("miniapp", "website", "document", "code", "data")
 /**

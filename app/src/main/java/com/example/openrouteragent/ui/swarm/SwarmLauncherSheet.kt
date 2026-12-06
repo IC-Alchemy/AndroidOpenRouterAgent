@@ -61,7 +61,7 @@ import com.example.openrouteragent.data.swarm.*
             onPickBackup = { pickingBackup = true }, onStartOver = { swarm.setForm(startOverForm(form, pending)); swarm.discardDraft() }, onApprove = onLaunch)
         else SwarmLauncherContent(goals, proposal, team, swarm::setTeam, form, swarm::setForm, library,
             "planner: ${planner.model} (${planner.kind})", default, hasKey, providerName = provider.name,
-            onSuggest = { swarm.suggestTeam(it, planner, provider, agentModel) },
+            onSuggest = { swarm.suggestTeam(it, planner, provider, agentModel, form.output) },
             onPickModel = { picking = it }, onPickBackup = { pickingBackup = true }, onPickAgentModel = { pickingAgent = true },
             onSaveGoal = swarm::saveGoal, onDeleteGoal = swarm::deleteGoal, onLoadLibrary = swarm::loadLibrary, onLaunch = { onLaunch(it, null) },
             review = review, notice = notice, onPlan = { swarm.propose(it, provider, providerModels) })
@@ -109,7 +109,7 @@ internal fun LauncherForm.limits(): RunLimits? {
 
 /** What the owner will end up holding for each output, said before anything runs. */
 private fun outputHelp(type: String) = when (type) {
-    "miniapp" -> "One app you can add to Mini apps and open on this phone."
+    "miniapp" -> "An offline app built to open on Android."
     "website" -> "Web files. Several files arrive as a zip you unpack on a computer."
     "document" -> "A document to read. Several files arrive as a zip."
     "code" -> "Code files. Usually a zip you unpack on a computer."

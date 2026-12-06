@@ -136,7 +136,7 @@ internal class SwarmViewModel(application: Application) : AndroidViewModel(appli
      * The by-hand path: asks the server's library planner (POST /v1/swarms/plan) for a team. Any failure still yields the
      * starter team, with a one-line reason. This is not the plan review; see [propose].
      */
-    fun suggestTeam(goal: String, planner: PlannerChoice, provider: SwarmProvider, model: String) {
+    fun suggestTeam(goal: String, planner: PlannerChoice, provider: SwarmProvider, model: String, outputType: String) {
         proposing?.cancel()
         _proposal.value = Proposal.Loading
         proposing = viewModelScope.launch {
@@ -144,7 +144,7 @@ internal class SwarmViewModel(application: Application) : AndroidViewModel(appli
                 val server = withContext(Dispatchers.IO) { storage.loadSwarmServer() }
                 val client = SwarmSession.client(server)
                 val library = _library.value ?: client.library().also { _library.value = it }
-                val plan = client.plan(PlanRequest(goal.trim(), planner), provider)
+                val plan = client.plan(PlanRequest(withAndroidMiniAppTarget(goal.trim(), outputType), planner), provider)
                 val team = TeamDraft.fromPlan(plan, library, model)
                 _team.value = team
                 _proposal.value = Proposal.Ready(team, plan.costUsd)
@@ -193,7 +193,7 @@ internal class SwarmViewModel(application: Application) : AndroidViewModel(appli
                 return@work
             }
             _draft.value = SwarmDraft(request, proposal.copy(
-                originalPrompt = proposal.originalPrompt.ifBlank { request.prompt },
+                originalPrompt = request.prompt,
                 improvedPlan = proposal.improvedPlan.ifBlank { request.prompt }, agents = proposal.agents.withOneLead().withOneShell())
                 .withOutput(request.outputType))
             _review.value = PlanReview.Idle
