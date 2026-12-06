@@ -2,6 +2,7 @@ import { tool } from '@openrouter/agent';
 import { z } from 'zod';
 import { githubToolNames } from './github-tools.mjs';
 import { customInputSchema, webhookConfig } from './customization.mjs';
+import { SKILL_TOOL_NAMES } from './skills/index.ts';
 import { hostedToolTypes, subagentConfig, subagentType } from './subagent.mjs';
 
 const customName = /^[a-z][a-z0-9_]{0,62}$/;
@@ -124,7 +125,8 @@ const actionDefinitions = {
 export const resourceActionNames = Object.keys(actionDefinitions);
 const reservedCustomNames = new Set([
   ...githubToolNames,
-  'device_time_zone', 'load_skill', 'shared', 'task', 'list_agent_resources',
+  ...SKILL_TOOL_NAMES,
+  'device_time_zone', 'shared', 'task', 'list_agent_resources',
   'list_project_files', 'read_project_file', 'write_project_file', 'edit_project_file',
   ...resourceActionNames,
 ]);

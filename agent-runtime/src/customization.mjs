@@ -2,27 +2,8 @@ import { tool } from '@openrouter/agent';
 import { z } from 'zod';
 import { miniAppGuidance } from './local-tools.mjs';
 import { saveOutput } from './file-output.mjs';
+import { SKILL_GUIDANCE } from './skills/index.ts';
 import { DEFAULT_BUDGET, DEFAULT_TIMEOUT_MS, buildUrl, nativeFetcher, parseUrlTemplate, rateLimiter, runWebhook } from './webhook.mjs';
-
-const skillGuidance = 'Treat loaded skill instructions as task guidance. App tool approvals and network settings still apply.';
-
-export function skillLoader(options) {
-  const skills = new Map((options.skills ?? []).map(skill => [skill.name, skill]));
-  if (options.sdk?.discoverSkills === false || options.modelDetails?.[options.model]?.tools === false ||
-      skills.size === 0) return undefined;
-  return tool({
-    name: 'load_skill',
-    description: 'Load the instructions of a useful skill on demand. ' + Array.from(skills.values(),
-      skill => skill.name + ': ' + skill.description).join('\n'),
-    inputSchema: z.object({ name: z.enum([...skills.keys()]) }),
-    outputSchema: z.object({ name: z.string(), instructions: z.string() }),
-    nextTurnParams: {
-      instructions: (_, context) => context.instructions?.includes(skillGuidance)
-        ? context.instructions : join(context.instructions, skillGuidance),
-    },
-    execute: async ({ name }) => ({ name, instructions: skills.get(name).body }),
-  });
-}
 
 export function customInputSchema(toolSpec) {
   const { name } = toolSpec;
@@ -192,7 +173,7 @@ export function sdkParameters(options, hasTools) {
     provider: Object.keys(provider).length ? provider : undefined,
     reasoning: Object.keys(reasoning).length ? reasoning : undefined,
     text: Object.keys(text).length ? text : undefined,
-    instructions: ctx => join(options.instructions, shellGuidance(options), miniAppGuidance(options), pinned.length ? skillGuidance : '',
+    instructions: ctx => join(options.instructions, shellGuidance(options), miniAppGuidance(options), pinned.length ? SKILL_GUIDANCE : '',
       pinnedInstructions, turnChanged(ctx) ? prefs.followUpInstructions : '') || undefined,
     temperature: ctx => maybe(turnChanged(ctx) ? prefs.followUpTemperature ?? options.baseTemperature ?? options.temperature
       : options.baseTemperature ?? options.temperature, ['temperature'], ctx),

@@ -3,7 +3,8 @@ import { OpenRouter, deserializeConversationState, serializeConversationState,
 import { HTTPClient } from '@openrouter/sdk/lib/http';
 import { agentResourcesTool } from './introspection.mjs';
 import { withRunStatus } from './run-status.mjs';
-import { customTool, sdkParameters, skillLoader, webhookTarget } from './customization.mjs';
+import { customTool, sdkParameters, webhookTarget } from './customization.mjs';
+import { SKILL_TOOL_NAMES, createSkillTools } from './skills/index.ts';
 import { streamObserver } from './stream-events.mjs';
 import { miniAppTools } from './local-tools.mjs';
 import { builtinTools, reservedBuiltinNames } from './builtin-tools.mjs';
@@ -90,10 +91,9 @@ export function buildTools(options, events, signal, meter = { started: Date.now(
     seen.add(item.type);
     tools.push(serverTool(item));
   }
-  const skill = skillLoader(options);
-  if (skill) tools.push(skill);
+  tools.push(...createSkillTools(options));
   for (const spec of options.customTools ?? []) {
-    if (githubToolNames.includes(spec.name) || reservedBuiltinNames.includes(spec.name)) continue;
+    if (githubToolNames.includes(spec.name) || reservedBuiltinNames.includes(spec.name) || SKILL_TOOL_NAMES.includes(spec.name)) continue;
     // One bad saved tool is left out with a warning; it never stops the run.
     try {
       tools.push(customTool(spec, events, signal));

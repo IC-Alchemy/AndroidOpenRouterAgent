@@ -37,7 +37,7 @@ class AgentCustomizationTest {
         invalid.forEach { assertTrue(runCatching { parseSkill(it) }.isFailure) }
         val tool = CustomAgentTool(name = "safe_tool", description = "Format a response", value = "{{title}}")
         assertNull(tool.problem())
-        assertNotNull(tool.copy(name = "load_skill").problem())
+        assertNotNull(tool.copy(name = "list_skills").problem())
         assertNotNull(tool.copy(handler = "webhook", value = "http://example.com").problem())
         assertNotNull(tool.copy(schema = """{"type":"object","properties":{},"required":["missing"]}""").problem())
     }

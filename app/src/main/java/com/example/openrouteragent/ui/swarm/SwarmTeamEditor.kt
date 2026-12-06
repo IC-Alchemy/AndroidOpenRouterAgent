@@ -60,7 +60,7 @@ import com.example.openrouteragent.data.swarm.*
         }
     }
     if (adding) LibrarySheet(library, draft, onDismiss = { adding = false }, onRetry = onLoadLibrary) { entry ->
-        onDraft((draft ?: TeamDraft(emptyList())).add(entry, defaultModel, library?.shellAvailable == true)); adding = false
+        onDraft((draft ?: TeamDraft(emptyList())).add(entry, defaultModel)); adding = false
     }
 }
 
@@ -83,11 +83,11 @@ import com.example.openrouteragent.data.swarm.*
                     if (!a.lead) DropdownMenuItem(text = { Text("Make lead") }, leadingIcon = { Icon(Icons.Default.Star, null) },
                         onClick = { menu = false; onDraft(draft.makeLead(a.catalogId)) })
                     if (shellAvailable) DropdownMenuItem(
-                        text = { Text(if (a.enableShell) "Disable sandbox shell" else "Enable sandbox shell") },
+                        text = { Text(if (a.enableShell) "Remove VPS verifier access" else "Assign VPS Build Verifier") },
                         onClick = { menu = false; onDraft(draft.setShell(a.catalogId, !a.enableShell)) })
                 }
             }
-            if (a.enableShell) SwarmPill("Sandbox shell", MaterialTheme.colorScheme.secondary)
+            if (a.enableShell) SwarmPill("VPS Build Verifier", MaterialTheme.colorScheme.secondary)
             val sub = listOfNotNull(a.why.takeIf { it.isNotBlank() }, a.attachTo?.let { host ->
                 "on ${draft.agents.firstOrNull { it.catalogId == host }?.name ?: host}" }).joinToString(" · ")
             if (sub.isNotBlank()) Text(sub, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,

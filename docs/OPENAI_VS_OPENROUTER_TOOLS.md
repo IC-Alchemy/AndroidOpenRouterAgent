@@ -15,7 +15,7 @@ server-tool docs, November 2026.
 | Streaming | SSE `response.*` events | Same event names |
 
 Because the shapes match, every app tool that runs on the phone works unchanged with OpenAI models:
-device time zone, mini apps, `load_skill`, custom tools, subagents, GitHub and project file functions,
+device time zone, mini apps, skill tools (`Skill`, `load_skills`, `configure_skill`, `list_skills`), custom tools, subagents, GitHub and project file functions,
 and remote MCP (still asks before each call).
 
 ## Hosted (server-side) tools differ

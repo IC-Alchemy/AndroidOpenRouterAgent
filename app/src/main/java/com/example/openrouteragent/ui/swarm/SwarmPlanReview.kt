@@ -27,7 +27,7 @@ import com.example.openrouteragent.data.swarm.*
  * Approving launches a run with exactly what is on screen; nothing reaches the server as a run before that.
  * Every edit goes through [onDraft] into the view model, so the review survives closing the sheet or a failed launch.
  * Budget, turns, hiring and the models are the launcher's own run settings ([form]), not part of the proposal.
- * Each agent shows its skills as chips the owner can add and remove, and only one agent at a time can have the sandbox shell.
+ * The owner can edit each agent's skills and assign one VPS Build Verifier.
  */
 @Composable internal fun SwarmPlanReviewContent(draft: SwarmDraft, form: LauncherForm, onForm: (LauncherForm) -> Unit,
     defaultModel: String, hasKey: Boolean, busy: Boolean, notice: String?, providerName: String = "OpenRouter", onDraft: (SwarmDraft) -> Unit, onPickModel: (Int) -> Unit,
@@ -172,7 +172,7 @@ private val examplePrimary = mapOf("document" to "report.md", "website" to "inde
                 }
                 DropdownMenu(menu, { menu = false }) {
                     if (!lead) DropdownMenuItem(text = { Text("Make lead") }, leadingIcon = { Icon(Icons.Default.Star, null) }, onClick = { menu = false; onLead() })
-                    if (shellAvailable) DropdownMenuItem(text = { Text(if (a.enableShell) "Disable sandbox shell" else "Enable sandbox shell") },
+                    if (shellAvailable) DropdownMenuItem(text = { Text(if (a.enableShell) "Remove VPS verifier access" else "Assign VPS Build Verifier") },
                         onClick = { menu = false; onShell() })
                 }
             }
@@ -190,7 +190,7 @@ private val examplePrimary = mapOf("document" to "report.md", "website" to "inde
 
 /**
  * The agent's skills as compact chips. Tapping a skill removes it; Add skill offers the server's other skills, up to
- * [MAX_AGENT_SKILLS]. The shell agent also shows the automatic sandbox shell skill, which can't be removed here: it follows the
+ * [MAX_AGENT_SKILLS]. The VPS verifier shows an automatic skill that follows the
  * shell switch. A server from before skills ([all] empty) shows only that one.
  */
 @OptIn(ExperimentalLayoutApi::class)
@@ -202,7 +202,7 @@ private val examplePrimary = mapOf("document" to "report.md", "website" to "inde
     if (!a.enableShell && shown.isEmpty() && choices.isEmpty()) return
     val names = all.associate { it.id to it.name }
     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        if (a.enableShell) AutoSkillChip(all.firstOrNull { it.id in automatic }?.name ?: "Sandbox shell")
+        if (a.enableShell) AutoSkillChip("VPS Build Verifier")
         shown.forEach { id ->
             val name = names[id] ?: id
             InputChip(selected = false, onClick = { onRemove(id) },
@@ -245,7 +245,7 @@ private val examplePrimary = mapOf("document" to "report.md", "website" to "inde
 
 /**
  * Edits one agent, or adds one when [start] is null. An agent the user adds counts as new. [shellHolder] is the other agent that
- * has the sandbox shell, if any: saving with the shell on takes it from that agent.
+ * holds VPS verifier access, if any. Saving with access on transfers it from that agent.
  */
 @Composable private fun AgentEditor(start: ProposedAgent?, shellAvailable: Boolean, shellHolder: String?, onDismiss: () -> Unit,
     onSave: (ProposedAgent) -> Unit) {
@@ -269,9 +269,9 @@ private val examplePrimary = mapOf("document" to "report.md", "website" to "inde
                     minLines = 2, modifier = Modifier.fillMaxWidth())
                 if (shellAvailable) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
-                        Text("Sandbox shell")
-                        Text(if (enableShell && shellHolder != null) "Only one agent can use the shell. Saving turns it off for $shellHolder."
-                            else "Persistent server workspace with Bash, Python, pip and npm. Only one agent can use it.",
+                        Text("VPS Build Verifier")
+                        Text(if (enableShell && shellHolder != null) "Saving transfers VPS workspace access from $shellHolder."
+                            else "Give one agent access to the shared VPS workspace for project builds, tests and package installs.",
                             style = MaterialTheme.typography.bodySmall)
                     }
                     Switch(checked = enableShell, onCheckedChange = { enableShell = it })

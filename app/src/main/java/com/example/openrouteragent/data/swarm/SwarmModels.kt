@@ -69,7 +69,7 @@ internal object EventTypeSerializer : TolerantEnumSerializer<EventType>("EventTy
     /** A library agent the server picked; the server uses its own prompt and adds [instructions] as extra direction. */
     @EncodeDefault(EncodeDefault.Mode.NEVER) val catalogId: String? = null,
     @EncodeDefault(EncodeDefault.Mode.NEVER) val initialTask: String? = null,
-    @EncodeDefault(EncodeDefault.Mode.NEVER) val enableShell: Boolean = false,
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val enableShell: Boolean = false, // Optional VPS verifier grant.
     /**
      * Skill ids that replace the agent's skills. Left out (null) keeps a library agent's defaults and gives a new agent none,
      * which is also what a server from before skills does with it.
@@ -185,7 +185,7 @@ internal fun Deliverable.forLaunch(): Deliverable {
 @Serializable data class ContinueRequest(val maxBudget: Double? = null, val maxTurns: Int? = null, val backupModel: String? = null, val message: String? = null)
 /**
  * A skill from the server's list (GET /v1/catalog and every proposal): a short block of instructions added to an agent's prompt.
- * [auto] marks the built-in shell skill, which nobody assigns: it goes by itself to the one agent with the sandbox shell.
+ * [auto] marks a skill granted by the server, such as the VPS verifier skill.
  */
 @Serializable data class SwarmSkill(val id: String, val name: String = id, val summary: String = "", val auto: Boolean = false)
 /** The id of the built-in shell skill, in case a server leaves out [SwarmSkill.auto]. */
@@ -247,7 +247,7 @@ internal fun List<ProposedAgent>.withOneLead(): List<ProposedAgent> {
     val lead = leadIndex()
     return mapIndexed { i, a -> a.copy(entrypoint = i == lead) }
 }
-/** Only one agent per run may use the sandbox shell: the first one flagged keeps it and the others lose it. */
+/** Keep the first agent granted VPS verifier access. */
 internal fun List<ProposedAgent>.withOneShell(): List<ProposedAgent> {
     val shell = indexOfFirst { it.enableShell }
     return if (shell < 0) this else mapIndexed { i, a -> if (i == shell || !a.enableShell) a else a.copy(enableShell = false) }
@@ -340,7 +340,7 @@ internal fun launchRefusal(detail: String, spec: SwarmLaunch): String {
     return when {
         skill != null && message.trim() == "unknown skill" ->
             "this server has no skill ${agent.skills?.getOrNull(skill)?.let { "\"$it\"" } ?: "number ${skill + 1}"} for ${agent.name}; remove it"
-        field == "enableShell" -> "only one agent can use the sandbox shell; turn it off for ${agent.name}"
+        field == "enableShell" -> "only one agent can be the VPS Build Verifier. Remove access for ${agent.name}"
         else -> "${agent.name}, $field: $message"
     }
 }

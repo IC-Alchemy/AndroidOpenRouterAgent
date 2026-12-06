@@ -94,14 +94,15 @@ class SwarmTeamDraftTest {
         assertEquals("m", tool["model"]!!.jsonPrimitive.content)
         assertEquals("web_researcher", launch.agents[0].tools.single()["catalogId"]!!.jsonPrimitive.content)
     }
-    @Test fun onlyOneAgentGetsTheShell() {
+    @Test fun vpsVerifierIsAssignedExplicitlyToOneLocalAgent() {
         val library = testLibrary.copy(shellAvailable = true, agents = testLibrary.agents.map {
             if (it.id == "coder" || it.id == "reviewer") it.copy(shellRecommended = true) else it })
         val planned = TeamDraft.fromPlan(TeamPlan(PlanPick("producer"), listOf(PlanPick("coder"), PlanPick("reviewer"))), library, "m")
-        assertEquals(listOf("coder"), planned.agents.filter { it.enableShell }.map { it.catalogId })
-        // A newcomer that recommends the shell doesn't take it from the agent that has it.
-        val added = TeamDraft.fromPlan(TeamPlan(PlanPick("producer"), listOf(PlanPick("coder"))), library, "m")
-            .add(library.agents.first { it.id == "reviewer" }, "m", shellAvailable = true)
+        assertTrue(planned.agents.none { it.enableShell })
+        val singleMember = TeamDraft.fromPlan(TeamPlan(PlanPick("producer"), listOf(PlanPick("coder"))), library, "m")
+        val reviewer = library.agents.first { it.id == "reviewer" }
+        assertTrue(singleMember.add(reviewer, "m").agents.none { it.enableShell })
+        val added = singleMember.setShell("coder", true).add(reviewer, "m")
         assertEquals(listOf("coder"), added.agents.filter { it.enableShell }.map { it.catalogId })
         // Turning it on for one agent turns it off for the rest; workers never get it.
         val moved = added.setShell("producer", true)
