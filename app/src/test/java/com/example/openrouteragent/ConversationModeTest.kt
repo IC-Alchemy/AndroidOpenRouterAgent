@@ -298,7 +298,7 @@ class ConversationModeTest {
     fun aFailureEndsTheRunWithoutEchoingAnApiKey() = runTest {
         val events = mutableListOf<ConversationEvent>()
         val fake = FakeReply()
-        fake.failure = { SideRequestException("OpenRouter HTTP 401. bad key sk-or-secret") }
+        fake.failure = { ChatRequestException("OpenRouter HTTP 401. bad key sk-or-secret") }
         runConversation(plan(), fake.reply, { 0L }, { events += it }, handoffMillis = 0)
 
         val done = events.last() as ConversationEvent.Done
@@ -462,7 +462,7 @@ class ConversationModeTest {
                 val failure = try {
                     ConversationClient().reply(target, "sys", emptyList(), "hi") {}
                     null
-                } catch (e: SideRequestException) {
+                } catch (e: ChatRequestException) {
                     e.message
                 }
                 assertEquals("OpenRouter HTTP 429. Rate limited for [API key]", failure)

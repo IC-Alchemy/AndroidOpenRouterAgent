@@ -1,14 +1,10 @@
 package com.example.openrouteragent
 
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
+import kotlinx.coroutines.CancellationException
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
-import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
-import okhttp3.Request
-import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.TimeUnit
@@ -16,6 +12,7 @@ import java.util.concurrent.TimeUnit
 /** The model that writes chat titles on OpenRouter: DeepSeek, the same as the default chat model. */
 internal const val TITLE_MODEL = DEFAULT_MODEL
 internal const val MAX_TITLE_LENGTH = 60
+private const val MAX_TITLE_REPLY_BYTES = 1_000_000L
 
 private const val TITLE_INSTRUCTIONS = "You name chat conversations for a history list.\n" +
     "Reply with a title of 2 to 6 words that says what the conversation is about. Nothing else.\n" +
@@ -24,8 +21,8 @@ private const val TITLE_INSTRUCTIONS = "You name chat conversations for a histor
 /**
  * Short chat titles. A new chat is titled from its first prompt right away; then one cheap, non-streaming call asks
  * for a short title: DeepSeek on OpenRouter when the chat uses an OpenRouter model, or the chat's own model on its own
- * provider (OpenAI (direct) or a saved provider) with that provider's key. It never throws: no key, an error or an
- * empty reply all give "".
+ * provider (OpenAI (direct) or a saved provider) with that provider's key. A failure never throws: no key, an error or
+ * an empty reply all give "".
  */
 internal class ChatTitler(
     private val http: OkHttpClient = OkHttpClient.Builder()
@@ -45,20 +42,13 @@ internal class ChatTitler(
         val url = if (target.openRouter) baseUrl.newBuilder().addPathSegments("chat/completions").build()
             else target.url.toHttpUrlOrNull()?.takeIf { it.isHttps } ?: return ""
         val body = if (target.openRouter) titleRequest(text) else titleRequest(text, target.model, target)
-        return withContext(Dispatchers.IO) {
-            runCatching {
-                val request = Request.Builder()
-                    .url(url)
-                    .header("Authorization", "Bearer $key")
-                    .header("Accept", "application/json")
-                    .apply { if (target.openRouter) openRouterAttribution() }
-                    .post(body.toString().toRequestBody("application/json".toMediaType()))
-                    .build()
-                http.newCall(request).execute().use { response ->
-                    if (!response.isSuccessful) return@runCatching ""
-                    titleFromResponse(response.body?.string().orEmpty())
-                }
-            }.getOrDefault("")
+        return try {
+            val request = plainChatRequest(url.toString(), key, target.openRouter, body)
+            cleanChatTitle(completeChat(http, request, target.label, key, MAX_TITLE_REPLY_BYTES))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            ""
         }
     }
 }
@@ -85,18 +75,6 @@ internal fun titleRequest(prompt: String, model: String = TITLE_MODEL, target: C
         .put(JSONObject().put("role", "system").put("content", TITLE_INSTRUCTIONS))
         .put(JSONObject().put("role", "user").put("content", "First message of the conversation:\n$prompt")))
 }
-
-/** The title in a chat/completions reply, cleaned, or "". */
-internal fun titleFromResponse(body: String): String = runCatching {
-    val message = JSONObject(body).optJSONArray("choices")?.optJSONObject(0)?.optJSONObject("message")
-        ?: return@runCatching ""
-    val content = when (val value = message.opt("content")) {
-        is String -> value
-        is JSONArray -> (0 until value.length()).joinToString("") { value.optJSONObject(it)?.optString("text").orEmpty() }
-        else -> ""
-    }
-    cleanChatTitle(content)
-}.getOrDefault("")
 
 /** The model's reply as one clean line of at most [MAX_TITLE_LENGTH] characters, or "". */
 internal fun cleanChatTitle(text: String): String {
