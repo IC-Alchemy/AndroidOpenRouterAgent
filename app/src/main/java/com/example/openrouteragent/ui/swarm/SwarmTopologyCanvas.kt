@@ -296,9 +296,11 @@ internal fun liveTraffic(events: List<SwarmEvent>, seenUpTo: Long, now: Long, co
 
 private fun Modifier.topologyGrid() = drawWithCache {
     val spacing = 16.dp.toPx()
+    val columns = (size.width / spacing).toInt()
+    val rows = (size.height / spacing).toInt()
     val dots = buildList {
-        for (column in 0 until (size.width / spacing).toInt()) {
-            for (row in 0 until (size.height / spacing).toInt()) {
+        for (column in 0 until columns) {
+            for (row in 0 until rows) {
                 add(Offset((column + .5f) * spacing, (row + .5f) * spacing))
             }
         }
