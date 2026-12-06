@@ -13,7 +13,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.openrouteragent.*
 import com.example.openrouteragent.data.swarm.*
@@ -96,7 +95,7 @@ import java.util.*
         if (node != null) {
             AgentMonogram(node.name, size = 44.dp, ring = stateColor(node.state))
             Column(Modifier.weight(1f)) {
-                Text(node.name, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                Text(node.name, style = MaterialTheme.typography.titleLarge,
                     modifier = Modifier.semantics { heading() })
                 Telemetry(listOfNotNull(node.model.ifBlank { "—" }, node.answeredBy?.let { "last turn answered by $it" }, usd(node.costUsd),
                     "${compactTokens(node.promptTokens + node.completionTokens)} tok").joinToString(" · "))
