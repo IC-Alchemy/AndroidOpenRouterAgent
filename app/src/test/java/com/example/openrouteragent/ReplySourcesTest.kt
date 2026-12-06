@@ -58,6 +58,7 @@ class ReplySourcesTest {
         composeRule.onNodeWithText("OpenRouter Docs - Web Search").assertDoesNotExist()
         composeRule.onNodeWithText("Searched: OpenRouter web search results").assertDoesNotExist()
 
+        composeRule.onNodeWithText("Details").performClick()
         composeRule.onNodeWithText("2 sources · 1 search").performClick()
         composeRule.onNodeWithText("Searched: OpenRouter web search results").assertIsDisplayed()
         composeRule.onNodeWithText("OpenRouter Docs - Web Search").assertIsDisplayed()

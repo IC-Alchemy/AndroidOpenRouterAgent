@@ -78,6 +78,7 @@ class SwarmScreensUiTest {
         compose.setContent { OpenRouterAgentTheme { InspectorBody(snap, events, "lead", null, readOnly = false, busy = false, notice = null,
             onAction = { actions += it }, onStop = {}, onOpenItem = {}) } }
         compose.onNodeWithText("Planning the filter.").assertExists()
+        compose.onNodeWithText("Details").performScrollTo().performClick()
         compose.onNodeWithText("Write artifact · completed").assertExists()
         compose.onNodeWithText("TOOL_START", substring = true).assertDoesNotExist()
         compose.onNodeWithText("Colour?").assertExists()

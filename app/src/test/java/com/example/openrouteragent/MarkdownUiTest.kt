@@ -82,7 +82,8 @@ class MarkdownUiTest {
 
     @Test
     fun liveReplyRendersMarkdownAndHonorsTheToggle() {
-        val progress = AgentProgress(started = 1L, lastEvent = 2L, timeline = listOf(LiveBlock.Answer("Streaming **now**")))
+        val progress = AgentProgress(started = 1L, lastEvent = 2L, answer = "Streaming **now**",
+            timeline = listOf(LiveBlock.Answer("Streaming **now**")))
         composeRule.setContent {
             OpenRouterAgentTheme(darkTheme = true) {
                 Column {
@@ -93,6 +94,28 @@ class MarkdownUiTest {
         }
         composeRule.onNodeWithText("Streaming now").assertIsDisplayed()
         composeRule.onNodeWithText("Streaming **now**").assertIsDisplayed()
+    }
+
+    @Test
+    fun aHalfStreamedReplyStillRendersAsBlocks() {
+        val half = """
+            ## Result
+
+            | Key | Value |
+            |-----|------:|
+            | a   | 1
+
+            ```kt
+            println(42)
+        """.trimIndent()
+        val progress = AgentProgress(started = 1L, lastEvent = 2L, answer = half, phase = "answering",
+            timeline = listOf(LiveBlock.Answer(half)))
+        composeRule.setContent { OpenRouterAgentTheme(darkTheme = true) { LiveAgentReply(progress) } }
+
+        composeRule.onNodeWithText("Result").assertIsDisplayed()
+        composeRule.onNodeWithText("Value").assertIsDisplayed()
+        composeRule.onNodeWithText("kt").assertIsDisplayed()
+        composeRule.onNodeWithText("println(42)").assertIsDisplayed()
     }
 
     // Link hit-testing needs real glyph positions, which legacy graphics fakes.

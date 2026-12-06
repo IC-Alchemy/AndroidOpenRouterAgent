@@ -298,16 +298,17 @@ class PrecisionStudioUiTest {
 
         composeRule.onNodeWithText("Run simulation").assertIsDisplayed()
         composeRule.onNodeWithText("Simulation complete.").assertIsDisplayed()
-        // The footer shows only the cost until tapped, then the model and token details.
-        composeRule.onNodeWithText("$0.0042").performScrollTo().assertIsDisplayed()
+        // The header carries the model and the cost; the long usage lines are behind Details.
+        composeRule.onNodeWithText("claude-3.7-sonnet").assertIsDisplayed()
+        composeRule.onNodeWithText("$0.0042").assertIsDisplayed()
         composeRule.onNodeWithText("Model: anthropic/claude-3.7-sonnet").assertDoesNotExist()
-        composeRule.onNodeWithContentDescription("Reply cost").performScrollTo().performClick()
+        composeRule.onNodeWithText("Details").performScrollTo().performClick()
         composeRule.onNodeWithText("Model: anthropic/claude-3.7-sonnet").performScrollTo().assertIsDisplayed()
 
-        // Reasoning and sandbox runs share one folded row until it is opened.
+        // Reasoning and sandbox runs each fold into their own row until it is opened.
         composeRule.onAllNodesWithText("Sandbox run 1").assertCountEquals(0)
-        composeRule.onAllNodesWithText("Reasoning").assertCountEquals(0)
-        composeRule.onNodeWithText("Reasoning · 2 sandbox runs · 1 failed · 1 file").performScrollTo().performClick()
+        composeRule.onAllNodesWithText("Checked distribution parameters.").assertCountEquals(0)
+        composeRule.onNodeWithText("2 sandbox runs · 1 failed · 1 file").performScrollTo().performClick()
         composeRule.waitForIdle()
 
         // Expand reasoning rail
@@ -336,12 +337,14 @@ class PrecisionStudioUiTest {
             step = 2,
             phase = "reasoning",
             model = "claude-3.7-sonnet",
+            answer = "Partial stream",
             streamedChars = 1_280L,
             timeline = listOf(
                 LiveBlock.Thinking("Analyzing sandbox environment"),
                 LiveBlock.Answer("Partial stream"),
             ),
         )
+        var showReasoning by mutableStateOf(true)
 
         composeRule.setContent {
             OpenRouterAgentTheme(darkTheme = true) {
@@ -354,8 +357,7 @@ class PrecisionStudioUiTest {
                         onActivity = {},
                         onFollow = {},
                     )
-                    LiveAgentReply(progress = progress, interrupted = false, showReasoning = true)
-                    LiveAgentReply(progress = progress, interrupted = false, showReasoning = false)
+                    LiveAgentReply(progress = progress, interrupted = false, showReasoning = showReasoning)
                 }
             }
         }
@@ -363,18 +365,30 @@ class PrecisionStudioUiTest {
         composeRule.onNodeWithText("Model is reasoning").assertIsDisplayed()
         composeRule.onNodeWithContentDescription("Jump to latest").assertIsDisplayed()
         composeRule.onNodeWithContentDescription("Run activity").assertIsDisplayed()
-        composeRule.onAllNodesWithText("Thought").assertCountEquals(1)
-        composeRule.onNodeWithText("Thought").performScrollTo().assertIsDisplayed().assertHeightIsAtLeast(48.dp)
-        composeRule
+        composeRule.onNodeWithText("Partial stream").performScrollTo().assertIsDisplayed()
+
+        // Reasoning is folded behind Details, then behind its own row.
+        composeRule.onNodeWithText("Details").performScrollTo().performClick()
+        composeRule.onNodeWithText("Thought").performScrollTo().assertIsDisplayed()
+        val reasoningRow = composeRule
             .onAllNodes(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Collapsed"))
-            .assertCountEquals(1)
+        reasoningRow.assertCountEquals(1)
+        reasoningRow[0].assertHeightIsAtLeast(48.dp)
         composeRule.onAllNodesWithText("Analyzing sandbox environment").assertCountEquals(0)
-        composeRule.onNodeWithText("Thought").performClick()
+        reasoningRow[0].performClick()
         composeRule
             .onAllNodes(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Expanded"))
-            .assertCountEquals(1)
+            .assertCountEquals(2)
         composeRule.onNodeWithText("Analyzing sandbox environment").performScrollTo().assertIsDisplayed()
-        composeRule.onAllNodesWithText("Partial stream")[0].performScrollTo().assertIsDisplayed()
+
+        // With the flag off there is no row to open at all.
+        composeRule.runOnIdle { showReasoning = false }
+        composeRule
+            .onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.StateDescription))
+            .assertCountEquals(1)
+        composeRule.onNodeWithText("Thought").assertDoesNotExist()
+        composeRule.onAllNodesWithText("Analyzing sandbox environment").assertCountEquals(0)
+
         assertEquals(
             StudioLightColorScheme.onErrorContainer,
             agentResponseReportContentColor(isWarningCard = true, colors = StudioLightColorScheme),
@@ -391,7 +405,8 @@ class PrecisionStudioUiTest {
         composeRule.mainClock.autoAdvance = false
         composeRule.setContent {
             OpenRouterAgentTheme {
-                AgentRunStatus(progress, waitingForApproval = false, following = true, onActivity = {}, onFollow = {})
+                AgentRunStatus(progress, waitingForApproval = false, following = true, headerFields = emptyList(),
+                    onActivity = {}, onFollow = {})
             }
         }
         composeRule.mainClock.advanceTimeByFrame()
@@ -423,9 +438,13 @@ class PrecisionStudioUiTest {
         val progress = AgentProgress(started = 0L, phase = "reasoning", summary = thinking)
         composeRule.setContent { OpenRouterAgentTheme { LiveAgentReply(progress, showReasoning = true) } }
 
+        composeRule.onNodeWithText("Details").performClick()
+        // The card's own status line and the reasoning row both say what the model is doing.
+        composeRule.onAllNodesWithText("Thinking…").assertCountEquals(2)
         composeRule.onAllNodesWithText("Beginning of reasoning.", substring = true).assertCountEquals(0)
         composeRule.onNodeWithText("Newest ending.", substring = true).assertIsDisplayed()
-        composeRule.onNodeWithText("Thinking…").performClick()
+
+        composeRule.onAllNodesWithText("Thinking…")[1].performClick()
         composeRule.onNodeWithText("Beginning of reasoning.", substring = true).assertIsDisplayed()
     }
 

@@ -233,4 +233,20 @@ class AgentCustomizationTest {
         assertNull(original.settingsError())
         assertNotNull(original.copy(sdk = original.sdk.copy(advancedJson = """{"apiKey":"no"}""")).settingsError())
     }
+
+    @Test
+    fun theChosenReplyHeaderFieldsSurviveSavingAndAnOldChatStillDecodes() {
+        val chosen = listOf(ReplyHeaderField.Speed.key, ReplyHeaderField.Context.key)
+        val saved = Json.encodeToString(AgentConfig.serializer(), AgentConfig(sdk = SdkSettings(replyHeaderFields = chosen)))
+        assertEquals(chosen, Json.decodeFromString(AgentConfig.serializer(), saved).sdk.replyHeaderFields)
+        assertEquals(DEFAULT_REPLY_HEADER_FIELDS, Json.decodeFromString(AgentConfig.serializer(), "{}").sdk.replyHeaderFields)
+
+        val old = """{"id":"r1","isUser":false,"text":"Older reply"}"""
+        val entry = Json { ignoreUnknownKeys = true }.decodeFromString(ChatEntry.serializer(), old)
+        assertNull(entry.tokensPerSecond)
+        assertNull(entry.durationMillis)
+        assertNull(entry.contextPercent)
+        assertNull(entry.step)
+        assertEquals(emptyList<ReplyHeaderFact>(), replyHeaderFacts(entry).selectedFields(DEFAULT_REPLY_HEADER_FIELDS))
+    }
 }

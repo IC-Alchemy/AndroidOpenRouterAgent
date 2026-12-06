@@ -77,11 +77,18 @@ class ModerationReportUiTest {
             }
         }
 
+        // Copy reply sits in the header; read-aloud and Report are folded behind Details.
+        composeRule.onAllNodes(hasText("Copy reply") or hasContentDescription("Copy reply")).assertCountEquals(1)
+        composeRule.onAllNodes(hasText("Report") or hasContentDescription("Report")).assertCountEquals(0)
+        composeRule.onAllNodesWithText("Details").assertCountEquals(3)
+
+        val toggles = composeRule.onAllNodesWithText("Details")
+        toggles[0].performClick()
+        toggles[1].performClick()
+        toggles[2].performClick()
+
         val reportButtons = composeRule.onAllNodes(hasText("Report") or hasContentDescription("Report"))
         reportButtons.assertCountEquals(3)
-        // Copy reply only appears on the normal card, suppressed on error and moderated cards.
-        composeRule.onAllNodes(hasText("Copy reply") or hasContentDescription("Copy reply")).assertCountEquals(1)
-
         reportButtons[0].performClick()
         reportButtons[1].performClick()
         reportButtons[2].performClick()
@@ -149,6 +156,7 @@ class ModerationReportUiTest {
             }
 
             composeRule.onNodeWithText("Questionable AI reply").assertIsDisplayed()
+            composeRule.onNodeWithText("Details").performClick()
             composeRule.onNode(hasText("Report") or hasContentDescription("Report")).performClick()
 
             composeRule.onNodeWithText("Report response").assertIsDisplayed()

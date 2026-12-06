@@ -273,6 +273,7 @@ internal fun StudioRailBlock(
 /**
  * A row that opens to show more, with the chevron, the 48dp target and the screen-reader state every disclosure in the
  * app shares. [key] keys the open state, so a row keeps its place in a list that reorders as a reply streams.
+ * [collapsed] is drawn under the header while the row is shut, for a row that has something worth a glance.
  */
 @Composable
 internal fun StudioDisclosure(
@@ -281,6 +282,7 @@ internal fun StudioDisclosure(
     showLabel: String = "Show details",
     hideLabel: String = "Hide details",
     header: @Composable RowScope.() -> Unit,
+    collapsed: @Composable ColumnScope.() -> Unit = {},
     content: @Composable ColumnScope.() -> Unit,
 ) {
     var expanded by rememberSaveable(key) { mutableStateOf(false) }
@@ -319,6 +321,13 @@ internal fun StudioDisclosure(
                 modifier = Modifier.fillMaxWidth().padding(bottom = StudioSpacing.sm),
                 verticalArrangement = Arrangement.spacedBy(StudioSpacing.sm),
                 content = content,
+            )
+        }
+        if (!expanded) {
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(bottom = StudioSpacing.xs),
+                verticalArrangement = Arrangement.spacedBy(StudioSpacing.xs),
+                content = collapsed,
             )
         }
     }

@@ -4,20 +4,16 @@ import android.os.SystemClock
 import android.widget.FrameLayout
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.foundation.layout.Arrangement
@@ -45,7 +41,6 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -70,6 +65,7 @@ internal fun AgentRunStatus(
     waitingForApproval: Boolean,
     following: Boolean,
     providerName: String = "OpenRouter",
+    headerFields: List<String> = DEFAULT_REPLY_HEADER_FIELDS,
     onActivity: () -> Unit,
     onFollow: () -> Unit,
 ) {
@@ -85,35 +81,44 @@ internal fun AgentRunStatus(
             delay(METER_REFRESH_MS)
         }
     }
+    // Whatever the reply's own header shows is left off this line, so no number is ever drawn twice.
+    val inHeader = headerFields.mapNotNull(ReplyHeaderField::fromKey).toSet()
     val idle = ((now - progress.lastEvent) / 1_000).coerceAtLeast(0)
-    val runningTime = ((now - progress.started) / 1_000).coerceAtLeast(0)
     val status = if (waitingForApproval) "Waiting for your approval" else progress.status(providerName)
-    val duration = if (runningTime < 60) "${runningTime}s" else "${runningTime / 60}m ${runningTime % 60}s"
-    val meta = listOfNotNull("step ${progress.step}", duration,
-        "idle ${idle}s".takeIf { !waitingForApproval && idle >= 12 }).joinToString(" · ")
+    val meta = listOfNotNull(
+        "step ${progress.step}".takeIf { ReplyHeaderField.Step !in inHeader },
+        formatDuration(now - progress.started).takeIf { ReplyHeaderField.Elapsed !in inHeader },
+        "idle ${idle}s".takeIf { !waitingForApproval && idle >= 12 },
+    ).joinToString(" · ")
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     // One thin line: the reply is what people came to read, so the run's telemetry stays out of its way.
     Surface(color = MaterialTheme.colorScheme.surfaceContainerLow, modifier = Modifier.widthIn(max = 840.dp).fillMaxWidth()) {
         Row(Modifier.fillMaxWidth().heightIn(min = 36.dp).padding(start = 14.dp, end = 2.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             CircularProgressIndicator(Modifier.size(11.dp), strokeWidth = 1.5.dp)
-            RunMeter(shownRate, now)
+            if (ReplyHeaderField.Speed !in inHeader && ReplyHeaderField.TotalTokens !in inHeader) {
+                RunMeter(shownRate, now)
+            }
             Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(status, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f, fill = false))
-                Text(meta, style = MaterialTheme.typography.labelSmall, fontFamily = FontFamily.Monospace,
-                    color = muted, maxLines = 1, softWrap = false)
-            }
-            progress.context?.let { snapshot ->
-                val color = when {
-                    snapshot.percent >= 90 -> MaterialTheme.colorScheme.error
-                    snapshot.percent >= 80 -> MaterialTheme.colorScheme.tertiary
-                    else -> muted
+                if (meta.isNotEmpty()) {
+                    Text(meta, style = MaterialTheme.typography.labelSmall, fontFamily = FontFamily.Monospace,
+                        color = muted, maxLines = 1, softWrap = false)
                 }
-                Text("ctx ${if (snapshot.estimated) "~" else ""}${snapshot.percent}% · ${compactCount(snapshot.promptTokens)}/${compactCount(snapshot.budget.usable)}",
-                    modifier = Modifier.clickable(onClick = onActivity), color = color,
-                    style = MaterialTheme.typography.labelSmall, maxLines = 1, softWrap = false)
+            }
+            if (ReplyHeaderField.Context !in inHeader) {
+                progress.context?.let { snapshot ->
+                    val color = when {
+                        snapshot.percent >= 90 -> MaterialTheme.colorScheme.error
+                        snapshot.percent >= 80 -> MaterialTheme.colorScheme.tertiary
+                        else -> muted
+                    }
+                    Text("ctx ${if (snapshot.estimated) "~" else ""}${snapshot.percent}% · ${compactCount(snapshot.promptTokens)}/${compactCount(snapshot.budget.usable)}",
+                        modifier = Modifier.clickable(onClick = onActivity), color = color,
+                        style = MaterialTheme.typography.labelSmall, maxLines = 1, softWrap = false)
+                }
             }
             if (!following) CompactIconAction("Jump to latest", Icons.Default.KeyboardArrowDown, onFollow)
             CompactIconAction("Run activity", StudioSymbols.Activity, onActivity)
@@ -163,7 +168,8 @@ internal fun RunMeter(rate: TokenRate, now: Long) {
 @Composable
 internal fun LiveAgentReply(progress: AgentProgress, interrupted: Boolean = false, showReasoning: Boolean = false,
     onShowReasoning: ((Boolean) -> Unit)? = null, renderMarkdown: Boolean = true, onRetry: (() -> Unit)? = null,
-    onRetryWithoutTools: (() -> Unit)? = null, onActivity: (() -> Unit)? = null, onContinue: (() -> Unit)? = null) {
+    onRetryWithoutTools: (() -> Unit)? = null, onActivity: (() -> Unit)? = null, onContinue: (() -> Unit)? = null,
+    headerFields: List<String> = DEFAULT_REPLY_HEADER_FIELDS) {
     // Interrupted turns restored from storage have no timeline, only the joined text.
     val blocks = progress.timeline.ifEmpty {
         listOfNotNull(progress.summary.takeIf { it.isNotBlank() }?.let { LiveBlock.Thinking(it) },
@@ -172,8 +178,58 @@ internal fun LiveAgentReply(progress: AgentProgress, interrupted: Boolean = fals
     // The model is reasoning but no reasoning text is streaming yet, or the provider keeps it private.
     val silentThinking = !interrupted && progress.phase == "reasoning" && blocks.lastOrNull() !is LiveBlock.Thinking
     if (!interrupted && blocks.isEmpty() && !silentThinking) return
-    OutlinedSection(title = if (interrupted) "Run interrupted" else null) {
-        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    var now by remember(progress.started) { mutableLongStateOf(SystemClock.elapsedRealtime()) }
+    if (!interrupted) {
+        LaunchedEffect(progress.started) {
+            while (isActive) {
+                now = SystemClock.elapsedRealtime()
+                delay(METER_REFRESH_MS)
+            }
+        }
+    }
+    var expanded by rememberSaveable("details ${progress.started}") { mutableStateOf(false) }
+    val colors = MaterialTheme.colorScheme
+    val facts = remember(progress, now, headerFields) {
+        liveReplyHeaderFacts(progress, now).selectedFields(headerFields)
+    }
+    val live = !interrupted && !silentThinking
+    ReplyCard(
+        facts = facts,
+        dotColor = if (interrupted) colors.tertiary else colors.primary,
+        containerColor = colors.surfaceContainerLow,
+        borderColor = if (interrupted) colors.tertiary else colors.outlineVariant,
+        expanded = expanded,
+        onToggleDetails = { expanded = !expanded },
+        text = {
+            if (progress.answer.isNotBlank()) {
+                ReplyText(progress.answer, renderMarkdown = renderMarkdown,
+                    style = MaterialTheme.typography.bodyLarge, color = colors.onSurface,
+                    keepSelectionOnReplacement = live)
+            } else if (!interrupted) {
+                Row(verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    CircularProgressIndicator(Modifier.size(12.dp), strokeWidth = 1.5.dp)
+                    Text(
+                        text = when {
+                            progress.detail == "hidden" -> "Thinking privately · the provider does not share its reasoning"
+                            progress.phase == "reasoning" -> "Thinking…"
+                            else -> progress.status()
+                        },
+                        style = MaterialTheme.typography.labelMedium,
+                        color = colors.onSurfaceVariant,
+                    )
+                }
+            }
+            if (interrupted) {
+                Text("Run interrupted", style = MaterialTheme.typography.labelMedium, color = colors.tertiary)
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    onContinue?.let { Button(onClick = it) { Text("Continue") } }
+                    onRetry?.let { TextButton(onClick = it) { Text("Retry") } }
+                    onRetryWithoutTools?.let { TextButton(onClick = it) { Text("Retry without tools") } }
+                }
+            }
+        },
+        details = {
             // Back-to-back tool calls fold into one row, so a run of many commands never pushes the reply off screen.
             liveBlockRuns(blocks, absorbThinking = !showReasoning).forEach { run ->
                 val tools = run.mapNotNull { (blocks[it] as? LiveBlock.ToolCall)?.let { call -> progress.tool(call.id) } }
@@ -181,40 +237,25 @@ internal fun LiveAgentReply(progress: AgentProgress, interrupted: Boolean = fals
                 key(progress.timelineOffset + run.first) {
                     if (tools.size > 1) LiveToolGroup(tools)
                     else run.forEach { index ->
-                        val live = !interrupted && !silentThinking && index == blocks.lastIndex
+                        val isLive = live && index == blocks.lastIndex
                         when (val block = blocks[index]) {
-                            is LiveBlock.Thinking -> ThinkingBlock(block.text, live, showReasoning, onShowReasoning)
+                            is LiveBlock.Thinking -> ThinkingBlock(block.text, isLive, showReasoning, onShowReasoning)
                             is LiveBlock.ToolCall -> progress.tool(block.id)?.let { LiveToolRow(it) }
-                            is LiveBlock.Answer -> ReplyText(block.text, renderMarkdown = renderMarkdown,
-                                keepSelectionOnReplacement = live)
+                            // The answer is the card's own text, so it is not drawn a second time here.
+                            is LiveBlock.Answer -> Unit
                         }
                     }
                 }
             }
-            if (silentThinking) Row(verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                CircularProgressIndicator(Modifier.size(12.dp), strokeWidth = 1.5.dp)
-                Text(if (progress.detail == "hidden") "Thinking privately · the provider does not share its reasoning"
-                    else "Thinking…", style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-        }
-        if (interrupted) {
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                onContinue?.let { androidx.compose.material3.Button(onClick = it) { Text("Continue") } }
-                onRetry?.let { TextButton(onClick = it) { Text("Retry") } }
-                onRetryWithoutTools?.let { TextButton(onClick = it) { Text("Retry without tools") } }
-            }
-            onActivity?.let { SymbolAction("Run activity", StudioSymbols.Activity, it) }
-        }
-    }
+            if (interrupted) onActivity?.let { SymbolAction("Run activity", StudioSymbols.Activity, it) }
+        },
+    )
 }
 
 private const val LIVE_THINKING_TAIL = 520
 
 @Composable
 private fun ThinkingBlock(text: String, live: Boolean, show: Boolean, onShow: ((Boolean) -> Unit)?) {
-    var expanded by rememberSaveable { mutableStateOf(false) }
     if (!show) {
         if (live) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             CircularProgressIndicator(Modifier.size(12.dp), strokeWidth = 1.5.dp)
@@ -228,33 +269,31 @@ private fun ThinkingBlock(text: String, live: Boolean, show: Boolean, onShow: ((
         railColor = MaterialTheme.colorScheme.primary,
         modifier = Modifier.fillMaxWidth(),
     ) {
-        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
-            .semantics { stateDescription = if (expanded) "Expanded" else "Collapsed" }
-            .clickable(role = Role.Button) { expanded = !expanded },
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            if (live) CircularProgressIndicator(Modifier.size(12.dp), strokeWidth = 1.5.dp)
-            Text(if (live) "Thinking…" else "Thought", style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-            onShow?.let { TextButton(onClick = { it(false) }) { Text("Hide") } }
-            Icon(if (expanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
-                contentDescription = null, modifier = Modifier.size(18.dp))
-        }
-        val style = MaterialTheme.typography.bodySmall.copy(fontStyle = FontStyle.Italic)
-        val color = MaterialTheme.colorScheme.onSurfaceVariant
-        when {
-            expanded -> CopyableText(
+        StudioDisclosure(
+            key = "thinking",
+            showLabel = "Show reasoning",
+            hideLabel = "Hide reasoning",
+            header = {
+                if (live) CircularProgressIndicator(Modifier.size(12.dp), strokeWidth = 1.5.dp)
+                Text(if (live) "Thinking…" else "Thought", style = MaterialTheme.typography.labelMedium,
+                    modifier = Modifier.weight(1f))
+                onShow?.let { TextButton(onClick = { it(false) }) { Text("Hide") } }
+            },
+            collapsed = {
+                // While the model reasons, the newest words are the ones worth a glance.
+                if (live) Text(
+                    if (text.length > LIVE_THINKING_TAIL) "…" + text.takeLast(LIVE_THINKING_TAIL).trimStart()
+                    else text.trim(),
+                    style = MaterialTheme.typography.bodySmall.copy(fontStyle = FontStyle.Italic),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            },
+        ) {
+            CopyableText(
                 text.trim(),
-                modifier = Modifier.padding(bottom = 8.dp),
-                style = style,
-                color = color,
+                style = MaterialTheme.typography.bodySmall.copy(fontStyle = FontStyle.Italic),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
                 keepSelectionOnReplacement = live,
-            )
-            live -> Text(
-                if (text.length > LIVE_THINKING_TAIL) "…" + text.takeLast(LIVE_THINKING_TAIL).trimStart()
-                else text.trim(),
-                modifier = Modifier.padding(bottom = 8.dp),
-                style = style,
-                color = color,
             )
         }
     }
@@ -308,33 +347,21 @@ internal fun toolGroupSummary(tools: List<LiveTool>): String {
 /** Several tool calls in one row. Opening it lists each call, newest at the bottom. */
 @Composable
 private fun LiveToolGroup(tools: List<LiveTool>) {
-    var expanded by rememberSaveable { mutableStateOf(false) }
     val active = tools.any { it.status !in finishedToolStatuses }
     val failed = tools.any { it.status in failedToolStatuses }
-    Column(Modifier.fillMaxWidth()) {
-        Row(Modifier.fillMaxWidth().heightIn(min = 40.dp)
-            .semantics { stateDescription = if (expanded) "Expanded" else "Collapsed" }
-            .clickable(role = Role.Button, onClickLabel = if (expanded) "Hide tool calls" else "Show tool calls") {
-                expanded = !expanded
-            },
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Box(Modifier.size(16.dp), contentAlignment = Alignment.Center) {
-                when {
-                    active -> CircularProgressIndicator(Modifier.size(12.dp), strokeWidth = 1.5.dp)
-                    failed -> Text("✕", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.error)
-                    else -> Text("✓", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
-                }
-            }
+    StudioDisclosure(
+        key = "group ${tools.first().id}",
+        showLabel = "Show tool calls",
+        hideLabel = "Hide tool calls",
+        header = {
+            Box(Modifier.size(16.dp), contentAlignment = Alignment.Center) { ToolStateGlyph(active, failed) }
             Text(toolGroupSummary(tools), style = MaterialTheme.typography.labelMedium, maxLines = 1,
                 overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-            Icon(if (expanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
-                contentDescription = null, modifier = Modifier.size(18.dp))
-        }
-        if (expanded) {
-            Column(Modifier.fillMaxWidth().heightIn(max = 320.dp).verticalScroll(rememberScrollState())
-                .padding(start = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                tools.forEach { tool -> key(tool.id) { LiveToolRow(tool) } }
-            }
+        },
+    ) {
+        Column(Modifier.fillMaxWidth().heightIn(max = 320.dp).verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            tools.forEach { tool -> key(tool.id) { LiveToolRow(tool) } }
         }
     }
 }
@@ -342,33 +369,39 @@ private fun LiveToolGroup(tools: List<LiveTool>) {
 /** One tool call in the live timeline: a spinner while it runs, its streaming input or result underneath. */
 @Composable
 private fun LiveToolRow(tool: LiveTool) {
-    var expanded by rememberSaveable { mutableStateOf(false) }
     val active = tool.status !in finishedToolStatuses
-    val failed = tool.status in setOf("failed", "cancelled", "timed_out", "expired", "declined", "stopped")
-    Row(Modifier.fillMaxWidth().clickable(role = Role.Button) { expanded = !expanded }.padding(vertical = 2.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Box(Modifier.padding(top = 2.dp).size(16.dp), contentAlignment = Alignment.Center) {
-            when {
-                active -> CircularProgressIndicator(Modifier.size(12.dp), strokeWidth = 1.5.dp)
-                failed -> Text("✕", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.error)
-                else -> Text("✓", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
-            }
-        }
-        Column(Modifier.weight(1f)) {
+    val failed = tool.status in failedToolStatuses
+    val detail = tool.detail?.takeIf { it.isNotBlank() }
+    val mono = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace)
+    val color = MaterialTheme.colorScheme.onSurfaceVariant
+    StudioDisclosure(
+        key = "tool ${tool.id}",
+        showLabel = "Show tool call",
+        hideLabel = "Hide tool call",
+        header = {
+            Box(Modifier.size(16.dp), contentAlignment = Alignment.Center) { ToolStateGlyph(active, failed) }
             Text("${tool.name} · ${tool.status.replace('_', ' ')}", style = MaterialTheme.typography.labelMedium,
-                maxLines = 1, overflow = TextOverflow.Ellipsis)
-            tool.detail?.takeIf { it.isNotBlank() }?.let { detail ->
-                val mono = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace)
-                val color = MaterialTheme.colorScheme.onSurfaceVariant
-                if (expanded) CopyableText(detail, style = mono, color = color, keepSelectionOnReplacement = active)
-                else {
-                    val line = detail.replace(whitespace, " ").trim()
-                    // While the model writes the input, the newest part is the interesting part.
-                    Text(if (active && line.length > 180) "…" + line.takeLast(180) else line, style = mono, color = color,
-                        maxLines = 2, overflow = TextOverflow.Ellipsis)
-                }
+                maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+        },
+        collapsed = {
+            if (detail != null) {
+                val line = detail.replace(whitespace, " ").trim()
+                // While the model writes the input, the newest part is the interesting part.
+                Text(if (active && line.length > 180) "…" + line.takeLast(180) else line, style = mono, color = color,
+                    maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
-        }
+        },
+    ) {
+        if (detail != null) CopyableText(detail, style = mono, color = color, keepSelectionOnReplacement = active)
+    }
+}
+
+@Composable
+private fun ToolStateGlyph(active: Boolean, failed: Boolean) {
+    when {
+        active -> CircularProgressIndicator(Modifier.size(12.dp), strokeWidth = 1.5.dp)
+        failed -> Text("✕", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.error)
+        else -> Text("✓", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
     }
 }
 
