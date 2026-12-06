@@ -15,14 +15,14 @@ class SwarmPlanReviewTest {
 
     @Test fun proposeSendsKeyAndSecretToProposalsPath() {
         val api = SwarmApiClient(SwarmServer("https://example.com/swarm", "test-secret"))
-        val request = api.proposeRequest(SwarmProposalRequest("make me an app", .5, 12, "a/model"), "test-router-key")
+        val request = api.proposeRequest(SwarmProposalRequest("make me a website", .5, 12, "a/model", outputType = "website"), "test-router-key")
         assertEquals("/swarm/v1/swarms/proposals", request.url.encodedPath)
         assertEquals("POST", request.method)
         assertEquals("test-router-key", request.header("X-OpenRouter-Key"))
         assertEquals("test-secret", request.header("X-Swarm-Dev-Secret"))
         val body = Buffer().also { requireNotNull(request.body).writeTo(it) }.readUtf8()
         val json = Json.parseToJsonElement(body).jsonObject
-        assertEquals("make me an app", json["prompt"]?.jsonPrimitive?.content)
+        assertEquals("make me a website", json["prompt"]?.jsonPrimitive?.content)
         assertEquals("a/model", json["defaultModel"]?.jsonPrimitive?.content)
         assertFalse(api.planningHttp.followRedirects)
     }

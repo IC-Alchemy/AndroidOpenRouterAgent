@@ -1,7 +1,9 @@
 package com.example.openrouteragent
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.material3.Text
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.unit.dp
@@ -30,7 +32,7 @@ class SwarmHandoverTest {
     @Test fun theNextStepComesFromWhatIsReallyThere() {
         assertEquals("There is nothing to open. Tap Continue to try again.", nextStep(result("miniapp", files = false), false))
         assertEquals("Tap Open mini app.", nextStep(result("miniapp", miniApp = true), true))
-        assertEquals("Tap Add to mini apps. It runs offline on this phone.", nextStep(result("miniapp", miniApp = true), false))
+        assertEquals("Tap Open mini app to add it and launch it offline.", nextStep(result("miniapp", miniApp = true), false))
         assertEquals("This run didn't produce a working mini app page. Tap Continue and ask the team to fix it.", nextStep(result("miniapp"), false))
         assertEquals("These are website files. Save zip and unpack it on a computer.", nextStep(result("website", zip = true), false))
         assertEquals("Tap Open to view the page.", nextStep(result("website"), false))
@@ -93,43 +95,67 @@ class SwarmHandoverTest {
             nextStep(result("miniapp", source = "answer"), false))
     }
 
-    @Test fun aMiniAppThatFailsTheRulesListsThemUnderTheNextStep() {
+    @Test fun aMiniAppThatFailsTheRulesListsThemInTheHandover() {
         show(result("miniapp", checks = DeliverableCheckReport(failed = 1,
             results = listOf(DeliverableCheckResult(kind = "miniapp", status = "failed", detail = "loads a script from another file")))))
-        compose.onNodeWithText("Failed rules: loads a script from another file").assertExists()
+        compose.onNodeWithText("loads a script from another file").assertDoesNotExist()
+        compose.onNodeWithText("Handover").performClick()
+        compose.onNodeWithText("loads a script from another file").assertIsDisplayed()
     }
 
-    @Test @Config(qualifiers = "w360dp-h640dp") fun aLongHandoverKeepsTheActionsOnASmallScreen() {
-        val long = (1..60).joinToString(System.lineSeparator().takeLast(1)) { "Report line $it." }
+    @Test @Config(qualifiers = "w360dp-h640dp") fun aLongHandoverLeavesRoomForTheTabsAndTheirContent() {
+        val report = (1..60).joinToString("\n") { "Report line $it." }
+        val result = result("miniapp", miniApp = true, report = report, acceptance = "It works. ".repeat(100),
+            checks = DeliverableCheckReport(passed = 12, results = List(12) { check("exists") }))
         compose.setContent {
             OpenRouterAgentTheme {
                 Column(Modifier.fillMaxSize()) {
-                    Spacer(Modifier.height(130.dp)) // the screen's top bar and run bar
-                    SwarmResultCard(SwarmResultState("r", result("miniapp", miniApp = true, report = long, acceptance = "It works. ".repeat(100))),
-                        true, null, null, ResultActions({}, {}, {}, {}, {}))
+                    Spacer(Modifier.height(130.dp))
+                    SwarmResultCard(SwarmResultState("r", result), true, null, null, ResultActions({}, {}, {}, {}, {}))
+                    Text("Team")
+                    Box(Modifier.weight(1f).fillMaxWidth().testTag("team-content"))
                 }
             }
         }
-        compose.onNodeWithText("Add to mini apps").assertIsDisplayed()
-        compose.onNodeWithText("Open").assertIsDisplayed()
-        compose.onNodeWithText("Next step: Tap Add to mini apps", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("Open mini app").assertIsDisplayed()
+        compose.onNodeWithText("Team").assertIsDisplayed()
+        compose.onNodeWithTag("team-content").assertHeightIsAtLeast(240.dp)
+        compose.onNodeWithText("Report line 60.", substring = true).assertDoesNotExist()
+        compose.onNodeWithText("Checked:", substring = true).assertDoesNotExist()
     }
 
-    @Test fun anEndedRunHandsOverTheReportTheNextStepAndWhatWasNotTested() {
-        val report = (1..8).joinToString(System.lineSeparator().takeLast(1)) { "Report line $it." }
+    @Test fun miniAppsOpenInTheHostAndKeepTheSourceInResultOptions() {
+        var miniAppOpened = false
+        var sourcePath: String? = null
+        compose.setContent {
+            OpenRouterAgentTheme {
+                SwarmResultCard(SwarmResultState("r", result("miniapp", miniApp = true)), true, null, null,
+                    ResultActions({ sourcePath = it }, {}, {}, {}, {}, onAddMiniApp = { miniAppOpened = true }))
+            }
+        }
+        compose.onNodeWithText("Open mini app").performClick()
+        compose.runOnIdle { assertEquals(true, miniAppOpened); assertEquals(null, sourcePath) }
+        compose.onNodeWithContentDescription("Result options").performClick()
+        compose.onNodeWithText("Open HTML file").performClick()
+        compose.runOnIdle { assertEquals("index.html", sourcePath) }
+    }
+
+    @Test fun theHandoverSheetKeepsTheReportNextStepAndChecks() {
+        val report = (1..8).joinToString("\n") { "Report line $it." }
         show(result("miniapp", miniApp = true, report = report, summary = "Report line 1.", acceptance = "Splits a bill."))
-        compose.onNodeWithText("Handover").assertExists()
+        compose.onNodeWithText("Handover").performClick()
         compose.onNodeWithText("Report line 8.", substring = true).assertExists()
-        compose.onNodeWithText("Next step: Tap Add to mini apps. It runs offline on this phone.").assertExists()
+        compose.onNodeWithText("Next step: Tap Open mini app to add it and launch it offline.").assertExists()
         compose.onNodeWithText("Done meant: Splits a bill. (not tested automatically)").assertExists()
         compose.onNodeWithText("Checked: Nothing was checked").assertExists()
-        compose.onNodeWithText("Handover").performClick()
+        compose.onNodeWithContentDescription("Close handover").performClick()
         compose.onNodeWithText("Report line 8.", substring = true).assertDoesNotExist()
-        compose.onNodeWithText("Next step: Tap Add to mini apps. It runs offline on this phone.").assertExists()
+        compose.onNodeWithText("Open mini app").assertIsDisplayed()
     }
 
     @Test fun aRunWithNoReportSaysSo() {
         show(result("code", status = "ERROR", summary = "an old answer"))
+        compose.onNodeWithText("Handover").performClick()
         compose.onNodeWithText("The team left no report.").assertExists()
         compose.onNodeWithText("an old answer").assertDoesNotExist()
         compose.onNodeWithText("Done meant", substring = true).assertDoesNotExist()
@@ -137,6 +163,7 @@ class SwarmHandoverTest {
 
     @Test fun anOlderServerShowsItsPreviewAndSaysSo() {
         show(result(summary = "Short preview."))
+        compose.onNodeWithText("Handover").performClick()
         compose.onNodeWithText("Preview (update the server for the full report)").assertExists()
         compose.onNodeWithText("Short preview.").assertExists()
     }

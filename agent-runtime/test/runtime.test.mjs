@@ -783,6 +783,8 @@ test('mini app tools reach Android through the local bridge and carry build guid
     const names = requests[0].tools.map(tool => tool.name ?? tool.type);
     assert.deepEqual(names.filter(name => name.startsWith('mini_app_')), ['mini_app_list', 'mini_app_read', 'mini_app_save']);
     assert.match(requests[0].instructions, /one complete HTML file/);
+    assert.match(requests[0].instructions, /Android System WebView on phones is the only target/);
+    assert.match(requests[0].instructions, /48px touch targets/);
     assert.match(requests[0].instructions, /themeColor/);
     assert.match(requests[0].instructions, /iconSvg/);
     assert.match(requests[0].instructions, /custom HTML modals instead of alert\(\), confirm\(\) or prompt\(\)/);

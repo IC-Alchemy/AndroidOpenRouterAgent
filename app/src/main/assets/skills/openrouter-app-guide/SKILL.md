@@ -47,6 +47,9 @@ Cloud swarm is a development feature for running a cooperative team on the swarm
 
 ### Set up and launch
 
+1. Use a running compatible swarm server (https://github.com/IC-Alchemy/swarm-server) behind HTTPS and an OpenRouter key saved in the app. Direct OpenAI and custom provider keys/models are not used by Cloud swarm.
+2. Open Settings → Swarm (Dev). Enter the trusted server's HTTPS base URL and its dev secret, tap Test connection and Save swarm. Do not put credentials in the URL or chat.
+3. Open Tools & apps → Cloud swarm → New swarm. Type one goal or select Choose a goal. The star saves a reusable goal and its output, budget, turns, hiring and wait settings. **Output** says what the run hands over: Mini app (the default; an offline app built for Android), Website, Document, Code or Data. Website, Code and multi-file results arrive as files or a zip. The chosen output overrides conflicting wording in the goal.
 1. Save an OpenRouter key in the app. Direct OpenAI keys and models are not used by Cloud swarm.
 2. Open Settings → Swarm. Enter the dev secret, tap Test connection and Save swarm. Do not put the secret in chat.
 3. Open Tools & apps → Cloud swarm → New swarm. Type one goal or select Choose a goal. The star saves a reusable goal and its output, budget, turns, hiring and wait settings. **Output** says what the run hands over: Mini app (the default; one offline page you can add to Mini apps), Website, Document, Code or Data. Website, Code and multi-file results arrive as files or a zip. The chosen output overrides conflicting wording in the goal.
@@ -56,7 +59,7 @@ Cloud swarm is a development feature for running a cooperative team on the swarm
 
 ### Monitor, steer and recover
 
-- When a run ends, the Result card shows a **Handover**: the lead's report (what you got, how to use it, limits), the next step, what "done" meant (not tested automatically) and what was checked. The checks confirm files and mini app rules; only command checks run anything. **Add to mini apps** appears only for a mini app page that passes the rules.
+- When a run ends, use **Open mini app** to install and launch a playable result in the Android app. **Handover** opens a scrollable sheet with the lead’s report, next step and checks. Open **Result options** to access the source files, save or share them.
 - Topology shows agents and message edges. Tap a local agent to inspect live output, messages and activity, send a message, answer a question, pause, resume or stop it. Hosted workers/advisors are read-only; manage the parent. Live model swapping is not supported.
 - Timeline shows events and a replay scrubber. Analytics shows reported cost, tokens, message relationships and the shared board. Replay is read-only; choose Back to live to steer the active run. The app only shows events and visible output the server supplies, not invented private reasoning.
 - FYI questions do not block; important questions wait up to the configured time, then proceed with a stated assumption (other agents may be slowed); critical questions pause the run until resolved. Answer through the banner or agent inspector. Late noncritical answers can arrive as messages.
