@@ -2,6 +2,8 @@ import { tool } from '@openrouter/agent';
 import { z } from 'zod';
 import { miniAppGuidance } from './local-tools.mjs';
 import { saveOutput } from './file-output.mjs';
+import { batteryState, deviceReader, formFactor, localeInfo, meteredAtStart, networkState,
+  sensitiveContentDetected, toolErrorDetected } from './device-context.mjs';
 import { DEFAULT_BUDGET, DEFAULT_TIMEOUT_MS, buildUrl, nativeFetcher, parseUrlTemplate, rateLimiter, runWebhook } from './webhook.mjs';
 
 const skillGuidance = 'Treat loaded skill instructions as task guidance. App tool approvals and network settings still apply.';
@@ -157,6 +159,61 @@ export function sdkParameters(options, hasTools) {
   // wherever it is set.
   const finalStretch = ctx => options.maxSteps != null && options.maxSteps > 3 &&
     (ctx?.numberOfTurns ?? 0) + 1 >= options.maxSteps - 2;
+  // Built-in device context (no user setting): live telemetry from the Android bridge,
+  // refreshed on every turn and falling back to the snapshot taken when the run started.
+  // Without a snapshot (tests, non-Android shells) every device adjustment stays off.
+  const device = deviceReader(options);
+  const locale = localeInfo();
+  const modality = options.inputModality?.source === 'speech_recognizer' ||
+      options.inputModality?.source === 'assistant_trigger' ? 'speech'
+    : options.inputModality?.source === 'soft_keyboard' ||
+      options.inputModality?.source === 'hardware_keyboard' ? 'keyboard' : null;
+  const asrConfidence = typeof options.inputModality?.asrConfidence === 'number'
+    ? options.inputModality.asrConfidence : null;
+  const hasFailure = ctx => toolErrorDetected(ctx);
+  const longRun = ctx => (ctx?.numberOfTurns ?? 0) + 1 >= 3;
+  // Self-healing escalation: a failed tool call, or a loop that reaches turn 3 without
+  // finishing. The sampling tightening below applies on either trigger; the diagnostic
+  // wording only ever appears when an error was actually seen. The final stretch keeps
+  // its own cooling, so a long run is never tightened twice.
+  const escalate = ctx => hasFailure(ctx) || (longRun(ctx) && !finalStretch(ctx));
+  const privacyOn = ctx => {
+    const d = device(ctx);
+    return d?.workProfile === true || sensitiveContentDetected(ctx, options);
+  };
+  const deviceGuidance = ctx => {
+    const parts = [];
+    if (hasFailure(ctx)) parts.push('A tool call just failed: read the error message, fix the malformed fields ' +
+      '(use full ISO-8601 timestamps with a timezone offset), and retry the call cleanly instead of repeating it.');
+    // Only when the run has a step limit: without one there is no budget to converge against.
+    else if (longRun(ctx) && !finalStretch(ctx) && options.maxSteps != null) parts.push('This run has gone several ' +
+      'turns: converge on the answer from the results you already have.');
+    if (privacyOn(ctx)) parts.push('This turn is handled under strict data controls: do not ask for or repeat ' +
+      'sensitive personal data.');
+    if (modality === 'speech') {
+      parts.push('This prompt was spoken: reply in conversational prose suitable for text-to-speech — no markdown, ' +
+        'tables, or lists.');
+      if (asrConfidence != null && asrConfidence < 0.8) parts.push('The speech transcription may contain mistakes: ' +
+        'infer the likely intended words silently; do not ask about them or correct the user.');
+    }
+    const d = device(ctx);
+    if (!d) return parts.join('\n\n');
+    if (d.carMode) parts.push('You are driving (Android Auto): reply in 1–2 short spoken sentences, no markdown, ' +
+      'tables, lists, or URLs.');
+    if (d.talkBack) parts.push('TalkBack is on: use linear read-aloud prose — no tables, ASCII art, emoji, or URLs. ' +
+      'Start with a one-sentence summary, then numbered steps.');
+    else if (typeof d.fontScale === 'number' && d.fontScale >= 1.3) parts.push('Use short paragraphs.');
+    if (d.calendarGranted === false) parts.push('Calendar permission is not granted: do not try to read calendar ' +
+      'events. Tell the user to grant calendar permission in Settings if they want calendar access.');
+    const form = formFactor(d);
+    if (form === 'tablet') parts.push('This is a large-screen device: structured detail and tables are welcome.');
+    else if (form === 'phone') parts.push('Keep answers compact and scannable.');
+    if (meteredAtStart(options)) parts.push('Web search is off on this metered connection: answer from knowledge ' +
+      'and say search is unavailable rather than trying it.');
+    parts.push(`User locale ${locale.tag}, timezone ${locale.timeZone}, ${locale.metric ? 'metric' : 'imperial'} ` +
+      `units, ${locale.currency}.`);
+    return parts.join('\n\n');
+  };
   const resolveModel = ctx => turnChanged(ctx) && compatible(followUp) ? followUp : options.model;
   const supports = (id, ...parameters) => !details || parameters.some(value => details[id]?.parameters.includes(value));
   const maybe = (value, capability, ctx) => value != null && supports(resolveModel(ctx), ...capability) ? value : undefined;
@@ -182,6 +239,7 @@ export function sdkParameters(options, hasTools) {
   if (prefs.providerFallback) provider.allowFallbacks = prefs.providerFallback === 'on';
   if (prefs.requireParameters) provider.requireParameters = true;
   if (prefs.dataCollection) provider.dataCollection = prefs.dataCollection;
+  const baseProvider = Object.keys(provider).length ? provider : undefined;
   const reasoning = { ...map(advanced.reasoning) };
   if (prefs.reasoning === 'off') reasoning.enabled = false;
   else if (prefs.reasoning) reasoning.effort = prefs.reasoning;
@@ -198,38 +256,108 @@ export function sdkParameters(options, hasTools) {
     prefs.followUpTemperature != null);
   const parameters = {
     ...advanced,
-    provider: Object.keys(provider).length ? provider : undefined,
+    provider: ctx => {
+      const d = device(ctx);
+      const net = networkState(d);
+      const slowNet = net === 'roaming' ||
+        (typeof d?.downstreamKbps === 'number' && d.downstreamKbps < 2000);
+      const priv = privacyOn(ctx);
+      if (!priv && !slowNet) return baseProvider;
+      const out = { ...(baseProvider ?? {}) };
+      if (priv) {
+        // Strict data controls: only providers that do not train on data, no fallbacks.
+        out.dataCollection = 'deny';
+        out.allowFallbacks = false;
+      }
+      if (slowNet && !prefs.providerSort) {
+        // Slow or roaming connection: route for latency.
+        out.sort = 'latency';
+        out.preferredMaxLatency = 1500;
+      }
+      return out;
+    },
     reasoning: Object.keys(reasoning).length ? reasoning : undefined,
     text: Object.keys(text).length ? text : undefined,
     instructions: ctx => join(options.instructions, shellGuidance(options), miniAppGuidance(options), pinned.length ? skillGuidance : '',
       pinnedInstructions, turnChanged(ctx) ? prefs.followUpInstructions : '',
-      finalStretch(ctx) && hasTools ? wrapUpGuidance : '') || undefined,
+      finalStretch(ctx) && hasTools ? wrapUpGuidance : '', deviceGuidance(ctx)) || undefined,
     temperature: ctx => {
       const base = turnChanged(ctx) ? prefs.followUpTemperature ?? options.baseTemperature ?? options.temperature
         : options.baseTemperature ?? options.temperature;
+      // A configured follow-up temperature wins over every built-in nudge.
+      if (turnChanged(ctx) && prefs.followUpTemperature != null) return maybe(prefs.followUpTemperature, ['temperature'], ctx);
+      // Built-in temperatures are ceilings: the lowest applicable one wins, and a lower
+      // user setting is never raised. Failure first (diagnostic precision), then driving,
+      // TalkBack, then the input-modality default (only when the user never set one).
+      const d = device(ctx);
+      const candidates = [];
+      if (escalate(ctx)) candidates.push(0.1);
+      if (d?.carMode) candidates.push(0.2);
+      if (d?.talkBack) candidates.push(0.35);
+      if (modality === 'speech' && base == null) candidates.push(0.45);
+      else if (modality === 'keyboard' && base == null) candidates.push(0.7);
+      let settled = candidates.length ? Math.min(...candidates, base ?? Infinity) : base;
       // No follow-up temperature configured: cool the finish slightly so long runs converge.
-      const settled = finalStretch(ctx) && prefs.followUpTemperature == null && base != null
-        ? Math.max(0, Math.round(base * 0.85 * 100) / 100) : base;
+      if (!candidates.length && finalStretch(ctx) && prefs.followUpTemperature == null && settled != null)
+        settled = Math.max(0, Math.round(settled * 0.85 * 100) / 100);
       return maybe(settled, ['temperature'], ctx);
     },
-    maxOutputTokens: ctx => maybe(turnChanged(ctx) ? prefs.followUpOutputTokens ?? prefs.outputTokens
-      : prefs.outputTokens, ['max_tokens', 'max_output_tokens'], ctx),
-    topP: ctx => maybe(prefs.topP, ['top_p'], ctx),
+    maxOutputTokens: ctx => {
+      const user = turnChanged(ctx) ? prefs.followUpOutputTokens ?? prefs.outputTokens : prefs.outputTokens;
+      if (user != null) return maybe(user, ['max_tokens', 'max_output_tokens'], ctx);
+      // No user cap: the most constrained applicable built-in cap wins. A user-set cap
+      // is never lowered by these.
+      const d = device(ctx);
+      const caps = [];
+      if (modality === 'speech') caps.push(240);
+      else if (modality === 'keyboard') caps.push(1800);
+      if (d?.talkBack) caps.push(450);
+      if (d?.carMode) caps.push(120);
+      const batt = batteryState(d);
+      if (batt === 'critical') caps.push(250);
+      else if (batt === 'low') caps.push(800);
+      else if (d?.charging) caps.push(2048);
+      const net = networkState(d);
+      if (net === 'roaming') caps.push(220);
+      else if (net === 'metered') caps.push(500);
+      else if (net === 'fast') caps.push(2500);
+      const form = formFactor(d);
+      if (form === 'phone') caps.push(1024);
+      else if (form === 'tablet') caps.push(2048);
+      if (!caps.length) return undefined;
+      return maybe(Math.min(...caps), ['max_tokens', 'max_output_tokens'], ctx);
+    },
+    topP: ctx => maybe(escalate(ctx) ? Math.min(prefs.topP ?? 1, 0.85) : prefs.topP, ['top_p'], ctx),
     topK: ctx => maybe(prefs.topK, ['top_k'], ctx),
     frequencyPenalty: ctx => maybe(prefs.frequencyPenalty, ['frequency_penalty'], ctx),
     presencePenalty: ctx => maybe(prefs.presencePenalty, ['presence_penalty'], ctx),
     serviceTier: prefs.serviceTier || undefined,
     stop: stop.length ? stop : undefined,
     toolChoice: prefs.toolChoice === 'none' || hasTools ? prefs.toolChoice || undefined : undefined,
-    parallelToolCalls: prefs.parallelTools ? prefs.parallelTools === 'on' :
-      options.mcpUrl || (options.customTools ?? []).some(tool => tool.handler !== 'template') ? false : undefined,
+    parallelToolCalls: ctx => device(ctx)?.carMode ? false :
+      (prefs.parallelTools ? prefs.parallelTools === 'on' :
+        options.mcpUrl || (options.customTools ?? []).some(tool => tool.handler !== 'template') ? false : undefined),
+    metadata: ctx => {
+      const advMeta = map(advanced.metadata);
+      if (privacyOn(ctx)) return { ...advMeta, complianceMode: 'strict' };
+      return Object.keys(advMeta).length ? advMeta : undefined;
+    },
   };
 
   // Routing variants (:floor, :nitro, :exacto) go on every model ID sent; model details stay keyed by the base ID.
   const routed = id => withVariant(id, prefs.routingVariant);
   if (fallback.length) parameters.models = ctx => [...new Set([resolveModel(ctx), ...fallback].map(routed))];
   else parameters.model = adaptive ? ctx => routed(resolveModel(ctx)) : routed(options.model);
-  if (Object.keys(reasoning).length) parameters.reasoning = ctx =>
-    supports(resolveModel(ctx), 'reasoning', 'include_reasoning') ? reasoning : undefined;
+  const hasDevice = options.device != null || typeof globalThis.AndroidAgent?.deviceState === 'function';
+  if (Object.keys(reasoning).length || hasDevice) parameters.reasoning = ctx => {
+    if (!supports(resolveModel(ctx), 'reasoning', 'include_reasoning')) return undefined;
+    const out = { ...reasoning };
+    if (out.enabled === false) return out;
+    // A constrained battery caps reasoning effort: thinking is the most expensive part of a turn.
+    const batt = batteryState(device(ctx));
+    if (batt === 'critical') out.effort = 'none';
+    else if (batt === 'low' && out.effort !== 'none') out.effort = 'low';
+    return Object.keys(out).length ? out : undefined;
+  };
   return parameters;
 }

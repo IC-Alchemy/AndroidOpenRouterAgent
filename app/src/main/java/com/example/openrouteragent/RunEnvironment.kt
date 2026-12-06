@@ -1,13 +1,23 @@
 package com.example.openrouteragent
 
+import android.app.NotificationManager
+import android.app.UiModeManager
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.res.Configuration
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
+import android.os.BatteryManager
+import android.os.Build
 import android.os.PowerManager
 import android.os.SystemClock
+import android.os.UserManager
 import android.util.Log
+import android.view.accessibility.AccessibilityManager
 import kotlinx.coroutines.delay
+import org.json.JSONObject
 
 /** How far back a network change still counts as a likely cause of a dropped stream. */
 internal const val NETWORK_CHANGE_WINDOW_MILLIS = 120_000L
@@ -141,4 +151,99 @@ internal suspend fun waitForNetwork(
         if (now() >= deadline) return false
         delay(pollMillis)
     }
+}
+
+/**
+ * Live read-only device telemetry for the agent runtime's built-in dynamic parameters.
+ * Every field is best-effort: a failed read leaves that key out instead of breaking the
+ * snapshot. No new permissions are needed for any of these reads. The runtime reads it
+ * fresh on every turn through the WebView bridge, and the copy taken when the run starts
+ * travels in the run options as a fallback.
+ */
+internal fun deviceSnapshot(context: Context): JSONObject {
+    val out = JSONObject()
+    val app = context.applicationContext
+    try {
+        val battery = app.getSystemService(BatteryManager::class.java)
+        val level = battery?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY) ?: -1
+        if (level in 0..100) out.put("batteryLevel", level)
+        val sticky = app.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        val plugged = sticky?.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) ?: 0
+        out.put("charging", plugged != 0)
+    } catch (_: Exception) {
+    }
+    try {
+        val power = app.getSystemService(PowerManager::class.java)
+        out.put("powerSave", power?.isPowerSaveMode == true)
+        out.put("deviceIdle", power?.isDeviceIdleMode == true)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            out.put("thermal", when (power?.currentThermalStatus) {
+                PowerManager.THERMAL_STATUS_NONE -> "none"
+                PowerManager.THERMAL_STATUS_LIGHT -> "light"
+                PowerManager.THERMAL_STATUS_MODERATE -> "moderate"
+                PowerManager.THERMAL_STATUS_SEVERE -> "severe"
+                PowerManager.THERMAL_STATUS_CRITICAL, PowerManager.THERMAL_STATUS_EMERGENCY,
+                PowerManager.THERMAL_STATUS_SHUTDOWN -> "critical"
+                else -> "none"
+            })
+        }
+    } catch (_: Exception) {
+    }
+    try {
+        val connectivity = app.getSystemService(ConnectivityManager::class.java)
+        val caps = connectivity?.getNetworkCapabilities(connectivity.activeNetwork)
+        out.put("network", when {
+            caps == null -> "none"
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) -> "vpn"
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "wifi"
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "cellular"
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> "ethernet"
+            else -> "other"
+        })
+        out.put("metered", connectivity?.isActiveNetworkMetered() == true)
+        out.put("roaming", caps != null && !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_ROAMING))
+        val down = caps?.linkDownstreamBandwidthKbps ?: 0
+        if (down > 0) out.put("downstreamKbps", down)
+    } catch (_: Exception) {
+    }
+    try {
+        val uiMode = app.getSystemService(UiModeManager::class.java)
+        out.put("carMode", uiMode?.currentModeType == Configuration.UI_MODE_TYPE_CAR)
+    } catch (_: Exception) {
+    }
+    try {
+        val accessibility = app.getSystemService(AccessibilityManager::class.java)
+        out.put("talkBack", accessibility?.isTouchExplorationEnabled == true)
+    } catch (_: Exception) {
+    }
+    try {
+        val config = app.resources.configuration
+        out.put("fontScale", config.fontScale.toDouble())
+        out.put("smallestWidthDp", config.smallestScreenWidthDp)
+    } catch (_: Exception) {
+    }
+    try {
+        val notifications = app.getSystemService(NotificationManager::class.java)
+        out.put("dnd", when (notifications?.currentInterruptionFilter) {
+            NotificationManager.INTERRUPTION_FILTER_ALL -> "all"
+            NotificationManager.INTERRUPTION_FILTER_PRIORITY -> "priority_only"
+            NotificationManager.INTERRUPTION_FILTER_ALARMS -> "alarms_only"
+            NotificationManager.INTERRUPTION_FILTER_NONE -> "none"
+            else -> "all"
+        })
+        out.put("localHour", java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY))
+    } catch (_: Exception) {
+    }
+    try {
+        out.put("calendarGranted", app.checkSelfPermission(android.Manifest.permission.READ_CALENDAR) ==
+            android.content.pm.PackageManager.PERMISSION_GRANTED)
+    } catch (_: Exception) {
+    }
+    try {
+        val users = app.getSystemService(UserManager::class.java)
+        out.put("workProfile", users?.isManagedProfile == true)
+    } catch (_: Exception) {
+    }
+    out.put("foreground", AppVisibility.visible)
+    return out
 }

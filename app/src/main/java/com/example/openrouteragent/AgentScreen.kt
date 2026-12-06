@@ -119,6 +119,7 @@ fun OpenRouterAgentScreen(agent: AgentViewModel = viewModel()) {
     val savedPrompts = rememberSavedPrompts()
     val speech = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         val heard = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()?.trim()
+        val confidence = result.data?.getFloatArrayExtra(RecognizerIntent.EXTRA_CONFIDENCE_SCORES)?.firstOrNull()
         if (!heard.isNullOrEmpty()) {
             if (agent.conversation.isOpen) {
                 agent.conversation.topic = listOf(agent.conversation.topic.trim(), heard)
@@ -128,6 +129,7 @@ fun OpenRouterAgentScreen(agent: AgentViewModel = viewModel()) {
             } else {
                 agent.promptText = listOf(agent.promptText.trim(), heard).filter { it.isNotEmpty() }.joinToString(" ")
                 agent.promptFromVoice = true
+                agent.promptAsrConfidence = confidence
             }
         }
     }
@@ -137,7 +139,12 @@ fun OpenRouterAgentScreen(agent: AgentViewModel = viewModel()) {
         agent.replyToSpeak = null
     }
     // Clearing the composer means the next prompt is typed, so its reply isn't read aloud.
-    LaunchedEffect(agent.promptText.isBlank()) { if (agent.promptText.isBlank()) agent.promptFromVoice = false }
+    LaunchedEffect(agent.promptText.isBlank()) {
+        if (agent.promptText.isBlank()) {
+            agent.promptFromVoice = false
+            agent.promptAsrConfidence = null
+        }
+    }
     val voiceContext = LocalContext.current
     var viewingMedia by remember { mutableStateOf<ChatMedia?>(null) }
     val pickPhotos = rememberLauncherForActivityResult(

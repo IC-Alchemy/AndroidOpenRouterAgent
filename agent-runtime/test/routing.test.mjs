@@ -43,11 +43,11 @@ test('built-in wrap-up needs a step limit and tools', () => {
 test('provider filters and thresholds become provider preferences', () => {
   const { provider } = call({ providerSort: 'throughput', sortPartition: 'none', zdr: true, distillableText: true,
     quantizations: 'fp8, bf16', minThroughput: 50, maxLatency: 2.5, maxPromptPrice: 1, maxCompletionPrice: 4 });
-  assert.deepEqual(provider, {
+  assert.deepEqual(provider({}), {
     sort: { by: 'throughput', partition: 'none' }, zdr: true, enforceDistillableText: true,
     quantizations: ['fp8', 'bf16'], preferredMinThroughput: 50, preferredMaxLatency: 2.5,
     maxPrice: { prompt: '1', completion: '4' },
   });
-  assert.equal(call({ providerSort: 'price' }).provider.sort, 'price');
-  assert.equal(call({}).provider, undefined);
+  assert.equal(call({ providerSort: 'price' }).provider({}).sort, 'price');
+  assert.equal(call({}).provider({}), undefined);
 });
